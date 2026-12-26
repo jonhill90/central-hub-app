@@ -24,8 +24,9 @@ import {
 import { BrandIcon } from '../BrandIcon'
 import { roleOf } from '../RolePictogram'
 import { AgentAvatar } from './AgentAvatar'
-import { CustomizeStudio } from './CustomizeStudio'
 import { OrgChart, OverviewWidgetGrid } from './OverviewWidgetGrid'
+import { ensureRoutePageDoc } from '@/lib/hub-workspace-doc'
+import { useHubWorkspace } from '../studio/HubWorkspaceProvider'
 import type { LiveTelemetryResponse } from '@/app/api/v1/agents/live-telemetry/route'
 import type { DataMode } from './useLiveTelemetry'
 import type { NormalizedAgentProfile, ProfileTab, RunHistoryItem, SkillItem } from './AgentProfileData'
@@ -679,6 +680,7 @@ export function AgentBentoTabs({
   dataMode,
   liveTelemetry,
 }: AgentBentoTabsProps) {
+  const { doc, setDoc, openStudio } = useHubWorkspace()
   const open = (modal: BentoModalId) => () => onOpenModal(modal)
   const { work, model, context, harness } = profile
   const { active } = work
@@ -1778,9 +1780,56 @@ export function AgentBentoTabs({
   /* ---------------- Customize (Identity, Avatar, Runtime & Guardrails) ---------------- */
   const hosts = runtime.computeNodes.slice(0, 3)
 
+  const launchUnifiedAgentsStudio = () => {
+    const { doc: withRoute, page } = ensureRoutePageDoc(doc, '/agents', 'Agents')
+    if (withRoute !== doc) setDoc((prev) => ensureRoutePageDoc(prev, '/agents', 'Agents').doc, { history: false })
+    openStudio(page.id)
+  }
+
   return (
     <div className="apg-tab-layout apg-overview-scroll" key="customize">
-      <CustomizeStudio profile={profile} onOpenInstruction={onOpenInstruction} onOpenSheet={onOpenSheet} />
+      <article className="apg-panel is-static" data-testid="unified-studio-trigger-card">
+        <header className="apg-panel-head">
+          <div className="apg-panel-titles">
+            <h2 className="apg-panel-title">Unified Site-Wide Studio</h2>
+            <span className="apg-panel-meta">pack widgets · presets · floating dock</span>
+          </div>
+          <div className="apg-panel-tools">
+            {onOpenSheet && (
+              <button type="button" className="apg-filter" onClick={onOpenSheet}>
+                Agent Sheet
+              </button>
+            )}
+            <button
+              type="button"
+              className="hub-btn-primary"
+              data-testid="open-unified-agents-studio"
+              onClick={launchUnifiedAgentsStudio}
+            >
+              <Sparkles size={13} aria-hidden="true" />
+              <span>Customize in Studio</span>
+            </button>
+          </div>
+        </header>
+        <div className="apg-studio-body">
+          <p className="apg-muted">
+            Customize <strong>/agents</strong> directly inside the unified Central Hub Studio Mode with all discovered
+            integration pack widgets, 1-click presets, Click-to-Pick, and Draw-on-Screen annotations.
+          </p>
+          <div className="apg-swatch-row">
+            {profile.context.instructionFiles.slice(0, 3).map((file) => (
+              <button
+                key={file.id}
+                type="button"
+                className="apg-filter"
+                onClick={() => onOpenInstruction(file.id)}
+              >
+                {file.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      </article>
       <div className="apg-top-band">
         <ConsoleCard
           id="customize.runtime"

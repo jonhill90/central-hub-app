@@ -37,6 +37,42 @@ export type HubBlockType =
   | 'AgentProfileBuilder'
   | 'DrawingCanvas'
   | 'MarkdownNote'
+  | 'pack-widget'
+
+export const PACK_WIDGET_KINDS = [
+  'stat-strip',
+  'status-list',
+  'data-table',
+  'log-stream',
+  'timeline',
+  'key-value',
+  'action-bar',
+  'live-feed',
+] as const
+
+export type PackWidgetKind = (typeof PACK_WIDGET_KINDS)[number]
+
+const PACK_WIDGET_KIND_ALIASES: Record<string, PackWidgetKind> = {
+  'stat-strip': 'stat-strip',
+  'status-list': 'status-list',
+  'data-table': 'data-table',
+  'log-stream': 'log-stream',
+  'log-tail': 'log-stream',
+  timeline: 'timeline',
+  'key-value': 'key-value',
+  'markdown-card': 'key-value',
+  'action-bar': 'action-bar',
+  'live-feed': 'live-feed',
+  'chart-line': 'stat-strip',
+}
+
+export function normalizePackWidgetKind(kind: unknown): PackWidgetKind {
+  if (typeof kind === 'string') {
+    const mapped = PACK_WIDGET_KIND_ALIASES[kind.trim().toLowerCase()]
+    if (mapped) return mapped
+  }
+  return 'stat-strip'
+}
 
 export interface HubBlock {
   id: string
@@ -291,7 +327,158 @@ export const BLOCK_CATALOG: BlockCatalogEntry[] = [
       tone: 'neutral',
     },
   },
+  {
+    type: 'pack-widget',
+    label: 'Pack Widget',
+    category: 'Data & BI',
+    desc: 'First-class widget from any discovered integration pack (all 8 typed kinds)',
+    defaultProps: {
+      packId: 'docker',
+      widgetId: 'engine-stats',
+      title: 'Docker Engine Summary',
+      kind: 'stat-strip',
+      colSpan: 4,
+      description: 'Live or manifest-ready integration pack widget',
+      accent: '',
+      dataSource: 'pack-manifests',
+      packName: 'Docker',
+      status: 'manifest_ready',
+    },
+  },
 ]
+
+const VALID_HUB_BLOCK_TYPES = new Set<string>(BLOCK_CATALOG.map((c) => c.type))
+
+export function clampColSpan(value: unknown, fallback = 4): number {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return fallback
+  return Math.max(1, Math.min(12, Math.round(n)))
+}
+
+export function normalizeBlock(raw: unknown): HubBlock | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const rec = raw as Record<string, unknown>
+  const type = typeof rec.type === 'string' && VALID_HUB_BLOCK_TYPES.has(rec.type) ? (rec.type as HubBlockType) : null
+  if (!type) return null
+  const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : `blk-${type.toLowerCase()}-${Math.random().toString(36).slice(2, 8)}`
+  const rawProps = rec.props && typeof rec.props === 'object' && !Array.isArray(rec.props) ? (rec.props as Record<string, unknown>) : {}
+  const props: Record<string, string | number> = {}
+  for (const [k, v] of Object.entries(rawProps)) {
+    if (typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))) props[k] = v
+  }
+  if (type === 'pack-widget') {
+    const packId = String(props.packId || rawProps.pack_id || 'docker').trim() || 'docker'
+    const widgetId = String(props.widgetId || rawProps.widget_id || 'engine-stats').trim() || 'engine-stats'
+    const title = String(props.title || `${packId}: ${widgetId}`).trim() || 'Pack Widget'
+    const kind = normalizePackWidgetKind(props.kind ?? rawProps.primitive)
+    const colSpan = clampColSpan(props.colSpan ?? rawProps.w, 4)
+    props.packId = packId
+    props.widgetId = widgetId
+    props.title = title
+    props.kind = kind
+    props.colSpan = colSpan
+    if (props.packName === undefined) props.packName = packId
+    if (props.status === undefined) props.status = 'manifest_ready'
+    if (props.dataSource === undefined) props.dataSource = 'pack-manifests'
+  }
+  let slots: HubBlock[][] | undefined
+  if (type === 'Columns' && Array.isArray(rec.slots)) {
+    slots = rec.slots.map((col) =>
+      Array.isArray(col) ? col.map(normalizeBlock).filter((b): b is HubBlock => b !== null) : [],
+    )
+  }
+  return slots ? { id, type, props, slots } : { id, type, props }
+}
+
+export function makePackWidgetBlock(
+  pack: { pack_id: string; name?: string; status?: string; source?: string; measured?: boolean },
+  spec: { id: string; title: string; primitive?: string; description?: string },
+  colSpan?: number,
+): HubBlock {
+  const kind = normalizePackWidgetKind(spec.primitive)
+  const defaultSpan = colSpan ?? (kind === 'data-table' || kind === 'log-stream' ? 8 : kind === 'status-list' || kind === 'timeline' ? 6 : 4)
+  const safePack = pack.pack_id.toLowerCase().replace(/[^a-z0-9-]+/g, '-')
+  const safeSpec = spec.id.toLowerCase().replace(/[^a-z0-9-]+/g, '-')
+  return {
+    id: `blk-pw-${safePack}-${safeSpec}-${Math.random().toString(36).slice(2, 6)}`,
+    type: 'pack-widget',
+    props: {
+      packId: pack.pack_id,
+      widgetId: spec.id,
+      title: spec.title,
+      kind,
+      colSpan: clampColSpan(defaultSpan, 4),
+      description: spec.description ?? '',
+      accent: '',
+      dataSource: pack.measured ? 'loop-engine' : pack.source ?? 'pack-manifests',
+      packName: pack.name ?? pack.pack_id,
+      status: pack.status ?? (pack.measured ? 'live' : 'manifest_ready'),
+    },
+  }
+}
+
+export type DockLayoutOp =
+  | {
+      op: 'add_widget'
+      packId: string
+      widgetId: string
+      title: string
+      kind?: PackWidgetKind | string
+      colSpan?: number
+      packName?: string
+      description?: string
+      dataSource?: string
+      status?: string
+    }
+  | { op: 'remove_widget'; blockId?: string; query?: string }
+  | { op: 'move_widget'; blockId?: string; query?: string; direction: 'up' | 'down' | -1 | 1 }
+  | { op: 'apply_preset'; presetId: string; blocks: HubBlock[] }
+
+export function applyDockLayoutOp(doc: HubWorkspaceDoc, pageId: string, op: DockLayoutOp): HubWorkspaceDoc {
+  const page = doc.pages.find((p) => p.id === pageId || p.slug === pageId)
+  if (!page) return doc
+  const matchBlock = (blocks: HubBlock[], blockId?: string, query?: string): string | null => {
+    if (blockId && findBlockById(blocks, blockId)) return blockId
+    const q = (query ?? '').trim().toLowerCase()
+    if (!q) return null
+    for (const b of blocks) {
+      const hay = `${b.id} ${b.type} ${String(b.props.title || '')} ${String(b.props.packId || '')} ${String(b.props.widgetId || '')}`.toLowerCase()
+      if (hay.includes(q)) return b.id
+      if (b.slots) {
+        for (const col of b.slots) {
+          const hit = matchBlock(col, undefined, q)
+          if (hit) return hit
+        }
+      }
+    }
+    return null
+  }
+  let nextBlocks = page.blocks
+  if (op.op === 'add_widget') {
+    const blk = makePackWidgetBlock(
+      { pack_id: op.packId, name: op.packName, status: op.status, source: op.dataSource },
+      { id: op.widgetId, title: op.title, primitive: op.kind, description: op.description },
+      op.colSpan,
+    )
+    nextBlocks = [...page.blocks, blk]
+  } else if (op.op === 'remove_widget') {
+    const targetId = matchBlock(page.blocks, op.blockId, op.query)
+    if (!targetId) return doc
+    nextBlocks = deleteBlockById(page.blocks, targetId)
+  } else if (op.op === 'move_widget') {
+    const targetId = matchBlock(page.blocks, op.blockId, op.query)
+    if (!targetId) return doc
+    const delta: -1 | 1 = op.direction === 'up' || op.direction === -1 ? -1 : 1
+    nextBlocks = moveBlockById(page.blocks, targetId, delta)
+  } else if (op.op === 'apply_preset') {
+    nextBlocks = op.blocks.map((b) => normalizeBlock(b) ?? b)
+  }
+  if (nextBlocks === page.blocks) return doc
+  return {
+    ...doc,
+    pages: doc.pages.map((p) => (p.id === page.id ? { ...p, blocks: nextBlocks } : p)),
+  }
+}
 
 export function makeBlock(type: HubBlockType): HubBlock {
   const spec = BLOCK_CATALOG.find((c) => c.type === type) || BLOCK_CATALOG[0]

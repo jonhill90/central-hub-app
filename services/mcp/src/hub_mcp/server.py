@@ -21,7 +21,7 @@ from starlette.responses import JSONResponse
 
 from hub_mcp import (auth, box_score, c1, capability_manifest, capability_registry, chat, code_graph, connector_bridge,
                      gateway_policy, gateway_proxy, graph, intake, knowledge, loop_control, loops, memory_bridge,
-                     notebook, orient, paperclip, remote, signals, synergy, work)
+                     notebook, orient, paperclip, remote, signals, studio, synergy, work)
 
 mcp = MCPServer("hub-mcp")
 
@@ -886,6 +886,47 @@ if memory_bridge.enabled():
     mcp.tool()(memory_stats)
     if memory_bridge.write_enabled():
         mcp.tool()(memory_remember)
+
+
+# SPEC-0091: opt-in constrained 5-tool Studio Layout API (+ undo), registered only when HUB_MCP_STUDIO_ENABLED=1
+# (studio.py), preserving the default 39-tool inventory contract.
+def studio_list_widgets(room_id: str) -> dict:
+    """List widgets in a 12-column Studio room layout (GET /api/v1/studio/rooms/<room_id>/layout). Read-only."""
+    return studio.list_widgets(room_id)
+
+
+def studio_add_widget(room_id: str, widget: dict) -> dict:
+    """Admin only. Add a schema-validated widget to a Studio room layout."""
+    return studio.add_widget(room_id, widget)
+
+
+def studio_move_resize_widget(room_id: str, widget_id: str, x: int, y: int, w: int, h: int) -> dict:
+    """Admin only. Move or resize a widget within the 12-column Studio grid bounds."""
+    return studio.move_resize_widget(room_id, widget_id, x, y, w, h)
+
+
+def studio_remove_widget(room_id: str, widget_id: str) -> dict:
+    """Admin only. Remove a widget from a Studio room layout."""
+    return studio.remove_widget(room_id, widget_id)
+
+
+def studio_set_widget_props(room_id: str, widget_id: str, props: dict) -> dict:
+    """Admin only. Replace a widget's validated JSON props (no HTML or scripts)."""
+    return studio.set_widget_props(room_id, widget_id, props)
+
+
+def studio_undo_layout(room_id: str) -> dict:
+    """Admin only. Restore the previous Studio room layout snapshot from bounded undo history."""
+    return studio.undo_layout(room_id)
+
+
+if studio.enabled():
+    mcp.tool()(studio_list_widgets)
+    mcp.tool()(studio_add_widget)
+    mcp.tool()(studio_move_resize_widget)
+    mcp.tool()(studio_remove_widget)
+    mcp.tool()(studio_set_widget_props)
+    mcp.tool()(studio_undo_layout)
 
 
 @mcp.custom_route(HEALTH_PATH, methods=["GET"])

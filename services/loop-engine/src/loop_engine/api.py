@@ -416,6 +416,8 @@ from .step_timing import StepTimingStore
 from .intake import IntakeInvalid, IntakeStore
 from .tool_mastery import ToolMasteryInvalid, ToolMasteryStore
 from .effort_router import EffortRouterInvalid, route_effort
+from .prompt_compiler import PromptCompilerInvalid, compile_prompt
+from .studio_api import StudioLayoutInvalid, StudioLayoutStore, StudioWidgetNotFound
 from .trigger_bus import TriggerBus, TriggerBusInvalid
 from .leases import LIST_MAX as LEASES_MAX
 from .leases import SynergyRefused
@@ -998,6 +1000,10 @@ def make_handler(
                 return self._speedrun(method)
             if parts == ["api", "v1", "routing", "effort"]:
                 return self._effort_route(method)
+            if parts == ["api", "v1", "prompt", "compile"]:
+                return self._prompt_compile(method)
+            if len(parts) == 6 and parts[:4] == ["api", "v1", "studio", "rooms"] and parts[5] == "layout":
+                return self._studio_room_layout(method, urllib.parse.unquote(parts[4]), url.query)
             if parts == ["api", "v1", "events", "emit"]:
                 return self._event_emit(method)
             if parts == ["api", "v1", "events", "recent"]:
@@ -1974,6 +1980,36 @@ def make_handler(
             except EffortRouterInvalid as exc:
                 raise _Refused(400, str(exc)) from None
             return self._send(200, result)
+
+        def _prompt_compile(self, method: str) -> None:
+            if method != "POST":
+                raise _Refused(405, "method not allowed")
+            body = self._body(limit=MAX_BODY)
+            try:
+                packs_list = list_packs()
+            except Exception:
+                packs_list = []
+            try:
+                result = compile_prompt(body, packs=packs_list)
+            except (PromptCompilerInvalid, EffortRouterInvalid) as exc:
+                raise _Refused(400, str(exc)) from None
+            return self._send(200, result)
+
+        def _studio_room_layout(self, method: str, room_id: str, query: str) -> None:
+            if query:
+                raise _Refused(400, "studio room layout path takes no query")
+            store = StudioLayoutStore()
+            try:
+                if method == "GET":
+                    return self._send(200, store.list_widgets(room_id))
+                if method == "POST":
+                    body = self._body(limit=MAX_BODY)
+                    return self._send(200, store.dispatch_op(room_id, body))
+            except StudioLayoutInvalid as exc:
+                raise _Refused(400, str(exc)) from None
+            except StudioWidgetNotFound as exc:
+                raise _Refused(404, f"widget not found: {exc}") from None
+            raise _Refused(405, "method not allowed")
 
         def _event_emit(self, method: str) -> None:
             if method != "POST":

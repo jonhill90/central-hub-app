@@ -555,7 +555,9 @@ jobs:
           # HUB_MCP_REQUIRE_PG makes the PostgreSQL tests fail, not skip, when the server is missing.
           TEST_PG_DSN: host=127.0.0.1 port=5432 dbname=postgres user=postgres password=hub-mcp-ci-throwaway sslmode=disable
           HUB_MCP_REQUIRE_PG: "1"
-        run: PYTHONPATH=src "$RUNNER_TEMP/venv/bin/python" -B -m pytest -n auto -q -p no:cacheprovider -rs
+        run: |
+          PYTHONPATH=src "$RUNNER_TEMP/venv/bin/python" -B -m pytest -n auto -q -p no:cacheprovider -rs --ignore=tests/test_graph_pg.py
+          PYTHONPATH=src "$RUNNER_TEMP/venv/bin/python" -B -m pytest -q -p no:cacheprovider -rs tests/test_graph_pg.py
   loop-engine:
     needs: changes
     if: needs.changes.outputs.loop_engine == 'true'

@@ -276,14 +276,21 @@ class StepTimingStore:
         by_category: dict[str, dict[str, Any]] = {}
         bottlenecks: list[str] = []
         for cat in ALLOWED_CATEGORIES:
-            ms = cat_ms[cat]
-            share_pct = round((ms / total_measured_ms) * 100.0, 2) if total_measured_ms > 0 else None
-            is_bottleneck = bool(share_pct is not None and share_pct >= BOTTLENECK_THRESHOLD_PCT)
+            count = cat_count[cat]
+            if count == 0:
+                ms: int | None = None
+                share_pct: float | None = None
+                is_bottleneck = False
+            else:
+                ms = cat_ms[cat]
+                raw_share = (ms / total_measured_ms) * 100.0 if total_measured_ms > 0 else None
+                share_pct = round(raw_share, 2) if raw_share is not None else None
+                is_bottleneck = bool(raw_share is not None and raw_share >= BOTTLENECK_THRESHOLD_PCT)
             if is_bottleneck:
                 bottlenecks.append(cat)
             by_category[cat] = {
                 "duration_ms": ms,
-                "span_count": cat_count[cat],
+                "span_count": count,
                 "open_span_count": cat_open[cat],
                 "share_pct": share_pct,
                 "bottleneck": is_bottleneck,

@@ -98,7 +98,39 @@ def test_store_summary_flags_bottleneck_at_40_pct_and_excludes_open_spans(tmp_pa
         assert summary["by_category"]["ci"]["share_pct"] == 30.0
         assert summary["by_category"]["ci"]["bottleneck"] is False
         assert summary["by_category"]["deploy"]["open_span_count"] == 1
+        assert summary["by_category"]["deploy"]["duration_ms"] is None
+        assert summary["by_category"]["deploy"]["share_pct"] is None
+        assert summary["by_category"]["deploy"]["bottleneck"] is False
         assert set(summary["by_category"].keys()) == set(ALLOWED_CATEGORIES)
+    finally:
+        store.close()
+
+
+def test_bottleneck_uses_unrounded_share(tmp_path: Path) -> None:
+    store = StepTimingStore(tmp_path / "rounding.sqlite")
+    try:
+        # 39995 / 100000 = 39.995% -> rounds to 40.0%, must NOT be flagged as bottleneck
+        store.upsert_span({"span_id": "a", "step_name": "b", "category": "build", "duration_ms": 39995})
+        store.upsert_span({"span_id": "b", "step_name": "c", "category": "ci", "duration_ms": 60005})
+        summary = store.get_summary()
+        assert summary["by_category"]["build"]["share_pct"] == 40.0
+        assert summary["by_category"]["build"]["bottleneck"] is False
+        assert summary["bottlenecks"] == ["ci"]
+    finally:
+        store.close()
+
+
+def test_cli_step_timing_factory_wiring(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import argparse
+    from loop_engine import cli
+
+    db_path = tmp_path / "cli_timing.sqlite"
+    monkeypatch.setenv("LOOP_ENGINE_STEP_TIMING_DB", str(db_path))
+    factory = cli._step_timing_factory(argparse.Namespace(db=None))
+    store = factory()
+    try:
+        store.upsert_span({"span_id": "c1", "step_name": "build", "category": "build", "duration_ms": 1200})
+        assert store.get_summary()["total_measured_ms"] == 1200
     finally:
         store.close()
 

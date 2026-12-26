@@ -617,5 +617,6 @@ def test_legacy_backfill_and_unicode_dedupe(tmp_path: Path) -> None:
             }
         )
         assert other["disposition"] == "queued"
+        assert intake.compute_similarity("!!!!!", "!!!!!", "?????", "?????") == 0.0
     finally:
         reopened.close()

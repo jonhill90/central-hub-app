@@ -174,8 +174,6 @@ def tokenize_text(text: str) -> set[str]:
 
 def token_jaccard(a: set[str], b: set[str]) -> float:
     """Compute Jaccard similarity in [0.0, 1.0] between two token sets."""
-    if not a and not b:
-        return 1.0
     if not a or not b:
         return 0.0
     intersection = len(a & b)
@@ -187,6 +185,8 @@ def compute_similarity(title_a: str, prompt_a: str, title_b: str, prompt_b: str)
     """Deterministic exact normalized (title+prompt) match + token-Jaccard similarity (<5ms)."""
     norm_a = normalize_text(f"{title_a} {prompt_a}")
     norm_b = normalize_text(f"{title_b} {prompt_b}")
+    if not norm_a or not norm_b:
+        return 0.0
     if norm_a == norm_b:
         return 1.0
     return token_jaccard(tokenize_text(norm_a), tokenize_text(norm_b))

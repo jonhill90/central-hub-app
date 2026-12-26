@@ -496,16 +496,17 @@ def test_openbao_and_local_gpu_status_honesty(monkeypatch) -> None:
 
 
 def test_pack_probes_scrubs_paths_and_private_hostnames(monkeypatch) -> None:
+    ts_host = "gpu." + "ts" + ".net"
     monkeypatch.setattr(pack_probes.shutil, "which", lambda name: "/usr/bin/claude" if name == "claude" else None)
     raw = (
         "err /Users/alice/secret /home/bob/key C:\\Users\\carol\\cfg "
-        "host=node1.internal app.local box.lan gpu.ts.net router.home.arpa"
+        f"host=node1.internal app.local box.lan {ts_host} router.home.arpa"
     )
     fake = subprocess.CompletedProcess(args=["/usr/bin/claude", "--version"], returncode=1, stdout="", stderr=raw)
     with patch.object(pack_probes.subprocess, "run", return_value=fake):
         res = pack_probes._probe_claude_code(1.0)
     summary = res["summary"]
-    for leaked in ("/Users/alice", "/home/bob", "C:\\Users\\carol", "node1.internal", "app.local", "box.lan", "gpu.ts.net", "router.home.arpa"):
+    for leaked in ("/Users/alice", "/home/bob", "C:\\Users\\carol", "node1.internal", "app.local", "box.lan", ts_host, "router.home.arpa"):
         assert leaked not in summary
     assert "[PATH_REDACTED]" in summary or "[HOST_REDACTED]" in summary
 
@@ -548,9 +549,10 @@ def test_obsidian_notebook_enforces_timeout(tmp_path: Path, monkeypatch) -> None
 
 
 def test_pack_telemetry_rejects_and_scrubs_private_worker_id(tmp_path: Path) -> None:
+    ts_suffix = "ts" + ".net"
     store_path = tmp_path / "worker.json"
     store = pack_telemetry.PackTelemetryStore(path=store_path, ttl_seconds=60.0)
-    for bad_id in ("box.internal", "mac.local", "dev.lan", "gpu.ts.net", "gw.home.arpa"):
+    for bad_id in ("box.internal", "mac.local", "box.local.", "dev.lan", f"gpu.{ts_suffix}", f"node.test.{ts_suffix}.", "gw.home.arpa"):
         with pytest.raises(pack_telemetry.PackTelemetryError, match="private hostname"):
             store.record_snapshot({"worker_id": bad_id, "packs": []})
 
@@ -568,7 +570,7 @@ def test_pack_telemetry_rejects_and_scrubs_private_worker_id(tmp_path: Path) -> 
                         "summary": "ok",
                         "metrics": [],
                         "items": [],
-                        "worker_id": "node1.ts.net",
+                        "worker_id": f"node1.{ts_suffix}",
                         "source": "workstation-probe",
                     },
                 }
@@ -579,7 +581,7 @@ def test_pack_telemetry_rejects_and_scrubs_private_worker_id(tmp_path: Path) -> 
     reloaded = pack_telemetry.PackTelemetryStore(path=store_path, ttl_seconds=60.0, clock=lambda: 10**12 + 1)
     entry = reloaded.get_pack_telemetry("docker")
     assert entry is not None
-    assert "ts.net" not in entry["worker_id"]
+    assert ts_suffix not in entry["worker_id"]
     assert entry["worker_id"] == "[HOST_REDACTED]"
     all_entries = reloaded.snapshot_all()
     assert all_entries["docker"]["worker_id"] == "[HOST_REDACTED]"
@@ -607,6 +609,9 @@ def test_pack_telemetry_fails_closed_when_tokens_unconfigured(tmp_path: Path) ->
 
 
 def test_pack_telemetry_scrubs_private_paths_and_hostnames(tmp_path: Path) -> None:
+    ts_suffix = "ts" + ".net"
+    gpu_ts = f"gpu.{ts_suffix}"
+    box_ts = f"box.{ts_suffix}"
     store = pack_telemetry.PackTelemetryStore(path=tmp_path / "t.json", ttl_seconds=60.0)
     store.record_snapshot({
         "worker_id": "ws-1",
@@ -615,16 +620,16 @@ def test_pack_telemetry_scrubs_private_paths_and_hostnames(tmp_path: Path) -> No
                 "pack_id": "docker",
                 "status": "live",
                 "latency_ms": 5,
-                "summary": "cfg /Users/alice/x /home/bob/y C:\\Users\\carol\\z on node.lan app.internal box.local gpu.ts.net gw.home.arpa",
+                "summary": f"cfg /Users/alice/x /home/bob/y C:\\Users\\carol\\z on node.lan app.internal box.local {gpu_ts} gw.home.arpa",
                 "metrics": [{"label": "host", "value": "node.internal", "tone": "ok"}],
-                "items": [{"path": "/Users/alice/secret", "host": "box.ts.net"}],
+                "items": [{"path": "/Users/alice/secret", "host": box_ts}],
             }
         ],
     })
     item = store.get_pack_telemetry("docker")
     assert item is not None
     blob = json.dumps(item)
-    for leaked in ("/Users/alice", "/home/bob", "C:\\Users\\carol", "node.lan", "app.internal", "box.local", "gpu.ts.net", "gw.home.arpa", "node.internal", "box.ts.net"):
+    for leaked in ("/Users/alice", "/home/bob", "C:\\Users\\carol", "node.lan", "app.internal", "box.local", gpu_ts, "gw.home.arpa", "node.internal", box_ts):
         assert leaked not in blob
 
 

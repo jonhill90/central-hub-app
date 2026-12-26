@@ -214,3 +214,28 @@ def test_http_endpoints_contract_actors_and_limit_parsing(tmp_path, monkeypatch)
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_add_memory_atomic_rollback_and_nul_search(tmp_path: Path) -> None:
+    from loop_engine.jarvis import JarvisStore
+    store = JarvisStore(str(tmp_path / "jarvis.db"))
+    try:
+        # NUL bytes in search_memory never raise OperationalError.
+        assert store.search_memory("a\x00b") == []
+
+        # Force FTS insert failure via a trigger on the FTS5 shadow content table and verify rollback.
+        store._conn.execute(
+            """
+            CREATE TRIGGER fail_fts_insert
+            BEFORE INSERT ON jarvis_memory_fts_content
+            BEGIN
+                SELECT RAISE(ABORT, 'forced fts failure');
+            END;
+            """
+        )
+        with pytest.raises(Exception):
+            store.add_memory("n-rollback", "note", "Should Rollback", "Body text")
+        row = store._conn.execute("SELECT node_id FROM jarvis_nodes WHERE node_id = 'n-rollback'").fetchone()
+        assert row is None
+    finally:
+        store.close()

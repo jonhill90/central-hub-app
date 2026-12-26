@@ -88,8 +88,9 @@ def _normalize_actor(actor: str) -> str:
 
 
 def _escape_fts5_query(query: str) -> str:
-    """Quote every whitespace-delimited token so FTS5 operators/punctuation never throw OperationalError."""
-    tokens = [w for w in query.split() if w]
+    """Quote every whitespace-delimited token so FTS5 operators/punctuation/NUL bytes never throw OperationalError."""
+    cleaned = query.replace("\x00", " ")
+    tokens = [w for w in cleaned.split() if w]
     return " ".join('"' + w.replace('"', '""') + '"' for w in tokens)
 
 
@@ -137,11 +138,13 @@ class JarvisStore:
     def __init__(self, db_path: str | None = None) -> None:
         self.db_path = db_path or default_db_path()
         parent = Path(self.db_path).expanduser().resolve().parent
+        existed = parent.exists()
         parent.mkdir(parents=True, exist_ok=True)
-        try:
-            os.chmod(parent, 0o700)
-        except OSError:
-            pass
+        if not existed:
+            try:
+                os.chmod(parent, 0o700)
+            except OSError:
+                pass
         self._conn = sqlite3.connect(self.db_path, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
         try:
@@ -228,7 +231,8 @@ class JarvisStore:
             raise JarvisInvalidError("node_id and title are required")
         created_at = _now_iso()
         meta_json = json.dumps(metadata or {}, sort_keys=True)
-        with self._conn:
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
             self._conn.execute(
                 """
                 INSERT OR REPLACE INTO jarvis_nodes (node_id, node_type, title, body, metadata_json, created_at)
@@ -241,6 +245,10 @@ class JarvisStore:
                 "INSERT INTO jarvis_memory_fts (node_id, title, body) VALUES (?, ?, ?)",
                 (node_id, clean_title, clean_body),
             )
+            self._conn.execute("COMMIT")
+        except BaseException:
+            self._conn.execute("ROLLBACK")
+            raise
         return {"node_id": node_id, "node_type": node_type, "title": clean_title, "created_at": created_at}
 
     def search_memory(self, query: str, limit: int = 10) -> list[dict[str, Any]]:

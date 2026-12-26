@@ -412,6 +412,8 @@ from .handoffs import LIST_MAX as HANDOFFS_MAX
 from .handoffs import resume_payload
 from .intake import IntakeInvalid, IntakeStore
 from .tool_mastery import ToolMasteryInvalid, ToolMasteryStore
+from .effort_router import EffortRouterInvalid, route_effort
+from .trigger_bus import TriggerBus, TriggerBusInvalid
 from .leases import LIST_MAX as LEASES_MAX
 from .leases import SynergyRefused
 from .synergy import SynergyStore
@@ -752,6 +754,7 @@ def make_handler(
     mcp_token: str | None = None,
     intake_factory: Callable[[], IntakeStore] | None = None,
     mastery_factory: Callable[[], ToolMasteryStore] | None = None,
+    trigger_bus: TriggerBus | None = None,
 ) -> type:
     boxes = box_controller if box_controller is not None else BoxController()
     ttys = tty_sessions if tty_sessions is not None else TtySessions(boxes, store_factory=workbench_factory)  # off
@@ -953,6 +956,12 @@ def make_handler(
                 return self._mastery(method, parts[3:], url.query)
             if parts == ["api", "v1", "speedrun"]:
                 return self._speedrun(method)
+            if parts == ["api", "v1", "routing", "effort"]:
+                return self._effort_route(method)
+            if parts == ["api", "v1", "events", "emit"]:
+                return self._event_emit(method)
+            if parts == ["api", "v1", "events", "recent"]:
+                return self._events_recent(method, url.query)
             if parts[:1] == ["workbench"] and len(parts) >= 2 and parts[1] in SYNERGY_COLLECTIONS:  # spec 0082
                 return self._synergy(method, parts[1], parts[2:], url.query)
             if parts[:2] == ["workbench", "box-templates"]:
@@ -1899,6 +1908,56 @@ def make_handler(
                 raise _Refused(503, "feature intake is off: serve was started without an intake store")
             with contextlib.closing(intake_factory()) as store:
                 result = store.speedrun_summary()
+            return self._send(200, result)
+
+        # --- high-APM speed engine (W27-S2) ---------------------------------------------------------------------------
+
+        def _effort_route(self, method: str) -> None:
+            if method != "POST":
+                raise _Refused(405, "method not allowed")
+            body = self._body(limit=MAX_BODY)
+            try:
+                result = route_effort(body)
+            except EffortRouterInvalid as exc:
+                raise _Refused(400, str(exc)) from None
+            return self._send(200, result)
+
+        def _event_emit(self, method: str) -> None:
+            if method != "POST":
+                raise _Refused(405, "method not allowed")
+            if trigger_bus is None:
+                raise _Refused(503, "trigger bus is off: serve was started without a trigger bus")
+            actor = self._verified_actor()
+            body = self._body(limit=MAX_BODY)
+            if not isinstance(body, dict):
+                raise _Refused(400, "body must be a JSON object")
+            try:
+                result = trigger_bus.emit(
+                    body.get("event_type"),  # type: ignore[arg-type]
+                    body.get("payload", {}),
+                    actor=actor,
+                )
+            except TriggerBusInvalid as exc:
+                raise _Refused(400, str(exc)) from None
+            return self._send(201, result)
+
+        def _events_recent(self, method: str, query: str) -> None:
+            if self.headers.get("Content-Length", "0") not in ("", "0"):
+                self.close_connection = True
+            if method != "GET":
+                raise _Refused(405, "method not allowed")
+            if trigger_bus is None:
+                raise _Refused(503, "trigger bus is off: serve was started without a trigger bus")
+            params = urllib.parse.parse_qs(query, keep_blank_values=True)
+            unknown = set(params) - {"event_type", "limit"}
+            if unknown or any(len(v) != 1 for v in params.values()):
+                raise _Refused(400, "the query takes event_type and limit, once each")
+            event_type = params.get("event_type", [None])[0]
+            limit = _int(params["limit"][0], "limit", 1, 200) if "limit" in params else 50
+            try:
+                result = trigger_bus.list_recent(event_type=event_type, limit=limit)
+            except TriggerBusInvalid as exc:
+                raise _Refused(400, str(exc)) from None
             return self._send(200, result)
 
         # --- research & signal radar -----------------------------------------------------------------------------------
@@ -3008,6 +3067,7 @@ def make_server(
     mcp_token: str | None = None,
     intake_factory: Callable[[], IntakeStore] | None = None,
     mastery_factory: Callable[[], ToolMasteryStore] | None = None,
+    trigger_bus: TriggerBus | None = None,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
@@ -3038,7 +3098,7 @@ def make_server(
                      facts_factory, rag_factory, connector_probe, worker_token, vault, box_controller,
                      connector_executor, scheduler, tty_sessions, watch_relay, marketplace_import,
                      signals_factory, signal_transport, signal_system1, synergy_factory, mcp_token, intake_factory,
-                     mastery_factory),
+                     mastery_factory, trigger_bus),
     )
     server.daemon_threads = True
     return server

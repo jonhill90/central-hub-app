@@ -166,6 +166,44 @@ def test_store_upsert_merges_non_null_fields(tmp_path: Path) -> None:
         assert merged["input_tokens"] == 1000
         assert merged["roti_score"] == 10.0
         assert merged["pass_at_1"] is True
+
+        # Re-posting updated token count must recompute roti_score from merged row
+        updated = store.record(
+            {
+                "pr_id": "central-hub-app#190",
+                "harness": "agy",
+                "model": "gemini-helium-low",
+                "effort": "low",
+                "input_tokens": 9000,
+            }
+        )
+        assert updated["input_tokens"] == 9000
+        assert updated["output_tokens"] == 1000
+        assert updated["accepted_human_min_saved"] == 20.0
+        assert updated["roti_score"] == 2.0
+
+        # Posting tokens first, then minutes saved second must compute roti_score once complete
+        first = store.record(
+            {
+                "pr_id": "central-hub-app#191",
+                "harness": "agy",
+                "model": "gemini-helium-low",
+                "effort": "low",
+                "input_tokens": 1500,
+                "output_tokens": 500,
+            }
+        )
+        assert first["roti_score"] is None
+        second = store.record(
+            {
+                "pr_id": "central-hub-app#191",
+                "harness": "agy",
+                "model": "gemini-helium-low",
+                "effort": "low",
+                "accepted_human_min_saved": 10.0,
+            }
+        )
+        assert second["roti_score"] == 5.0
     finally:
         store.close()
 

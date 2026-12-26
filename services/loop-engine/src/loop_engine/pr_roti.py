@@ -334,6 +334,20 @@ class PrRotiStore:
                     "SELECT * FROM pr_roti_records WHERE pr_id = ?",
                     (clean["pr_id"],),
                 ).fetchone()
+                recomputed = compute_roti_score(
+                    row["accepted_human_min_saved"],
+                    row["input_tokens"],
+                    row["output_tokens"],
+                )
+                if recomputed != row["roti_score"]:
+                    self._conn.execute(
+                        "UPDATE pr_roti_records SET roti_score = ? WHERE pr_id = ?",
+                        (recomputed, clean["pr_id"]),
+                    )
+                    row = self._conn.execute(
+                        "SELECT * FROM pr_roti_records WHERE pr_id = ?",
+                        (clean["pr_id"],),
+                    ).fetchone()
                 self._conn.commit()
             except Exception:
                 self._conn.rollback()

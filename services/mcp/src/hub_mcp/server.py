@@ -20,7 +20,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from hub_mcp import (auth, c1, capability_registry, chat, code_graph, connector_bridge, gateway_policy, gateway_proxy,
-                     graph, knowledge, loop_control, loops, memory_bridge, notebook, orient, paperclip, remote, signals, synergy, work)
+                     graph, intake, knowledge, loop_control, loops, memory_bridge, notebook, orient, paperclip, remote, signals, synergy, work)
 
 mcp = MCPServer("hub-mcp")
 
@@ -632,6 +632,38 @@ if signals.enabled():
     mcp.tool()(signals_sources)
     mcp.tool()(signals_triage)
     mcp.tool()(signals_ingest)
+
+
+# Opt-in Event-Driven Feature Intake tools (W26-S1), registered only with HUB_MCP_INTAKE_ENABLED=1 (intake.py),
+# preserving the default 39-tool contract.
+def intake_submit(
+    title: str,
+    prompt: str,
+    source_harness: str,
+    target_repo: str | None = None,
+    priority: str = "p2",
+    tags: list[str] | None = None,
+) -> dict:
+    """Submit and classify a feature/task intake item (POST /api/v1/intake), persisting it with an immediate event.
+    Admin only and off unless HUB_MCP_LOOP_API_URL is set, as loop_start.
+    """
+    return intake.submit(title, prompt, source_harness, target_repo, priority, tags)
+
+
+def intake_list(
+    status: str | None = None,
+    source_harness: str | None = None,
+    limit: int = 50,
+) -> dict:
+    """List submitted feature intake items (GET /api/v1/intake), newest first, with optional status, source_harness,
+    and limit (1..200) filters. Read-only: any signed-in caller. Off unless HUB_MCP_LOOP_API_URL is set.
+    """
+    return intake.list_items(status, source_harness, limit)
+
+
+if intake.enabled():
+    mcp.tool()(intake_submit)
+    mcp.tool()(intake_list)
 
 
 # Spec 0082: opt-in zero-collision synergy tools, registered only with HUB_MCP_SYNERGY_ENABLED=1 (synergy.py),

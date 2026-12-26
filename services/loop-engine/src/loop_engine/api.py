@@ -410,6 +410,7 @@ from . import glossary as synergy_glossary
 from .handoffs import LIST_DEFAULT as HANDOFFS_DEFAULT
 from .handoffs import LIST_MAX as HANDOFFS_MAX
 from .handoffs import resume_payload
+from .intake import IntakeInvalid, IntakeStore
 from .leases import LIST_MAX as LEASES_MAX
 from .leases import SynergyRefused
 from .synergy import SynergyStore
@@ -597,6 +598,10 @@ def _mcp_route_allowed(method: str, parts: list[str]) -> tuple[bool, bool]:
         return True, False
     if len(parts) == 4 and parts[:3] == ["api", "v1", "packs"] and parts[3] and method == "GET":
         return True, False
+    if parts == ["api", "v1", "intake"] and method == "GET":
+        return True, False
+    if parts == ["api", "v1", "intake"] and method == "POST":
+        return True, True
     return False, False
 
 
@@ -701,6 +706,7 @@ def make_handler(
     signal_system1: System1Client | None = None,
     synergy_factory: Callable[[], SynergyStore] | None = None,
     mcp_token: str | None = None,
+    intake_factory: Callable[[], IntakeStore] | None = None,
 ) -> type:
     boxes = box_controller if box_controller is not None else BoxController()
     ttys = tty_sessions if tty_sessions is not None else TtySessions(boxes, store_factory=workbench_factory)  # off
@@ -894,6 +900,8 @@ def make_handler(
                 return self._studio_dashboards(method, parts[3:], url.query)
             if parts[:2] == ["workbench", "signals"]:
                 return self._signals(method, parts[2:], url.query)
+            if parts == ["api", "v1", "intake"]:
+                return self._intake(method, url.query)
             if parts[:1] == ["workbench"] and len(parts) >= 2 and parts[1] in SYNERGY_COLLECTIONS:  # spec 0082
                 return self._synergy(method, parts[1], parts[2:], url.query)
             if parts[:2] == ["workbench", "box-templates"]:
@@ -1688,6 +1696,38 @@ def make_handler(
                     saved, created = dashboards.put(store, dashboard_id, body, actor=actor)
                     return self._send(201 if created else 200, {"dashboard": saved})
                 return self._send(200, dashboards.delete(store, dashboard_id))
+
+        # --- event-driven feature intake (W26-S1) ----------------------------------------------------------------------
+
+        def _intake(self, method: str, query: str) -> None:
+            if method != "POST" and self.headers.get("Content-Length", "0") not in ("", "0"):
+                self.close_connection = True
+            if method not in ("GET", "POST"):
+                raise _Refused(405, "method not allowed")
+            if intake_factory is None:
+                raise _Refused(503, "feature intake is off: serve was started without an intake store")
+            if method == "POST":
+                actor = self._verified_actor()
+                body = self._body(limit=MAX_BODY)
+                try:
+                    with contextlib.closing(intake_factory()) as store:
+                        result = store.submit(body, actor=actor)
+                except IntakeInvalid as exc:
+                    raise _Refused(400, str(exc)) from None
+                return self._send(201, result)
+            params = urllib.parse.parse_qs(query, keep_blank_values=True)
+            unknown = set(params) - {"status", "source_harness", "limit"}
+            if unknown or any(len(v) != 1 for v in params.values()):
+                raise _Refused(400, "the query takes status, source_harness and limit, once each")
+            status = params.get("status", [None])[0]
+            source_harness = params.get("source_harness", [None])[0]
+            limit = _int(params["limit"][0], "limit", 1, 200) if "limit" in params else 50
+            try:
+                with contextlib.closing(intake_factory()) as store:
+                    result = store.list_items(status=status, source_harness=source_harness, limit=limit)
+            except IntakeInvalid as exc:
+                raise _Refused(400, str(exc)) from None
+            return self._send(200, result)
 
         # --- research & signal radar -----------------------------------------------------------------------------------
 
@@ -2794,6 +2834,7 @@ def make_server(
     signal_system1: System1Client | None = None,
     synergy_factory: Callable[[], SynergyStore] | None = None,
     mcp_token: str | None = None,
+    intake_factory: Callable[[], IntakeStore] | None = None,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
@@ -2823,7 +2864,7 @@ def make_server(
         make_handler(store_factory, token, quiet, dispatcher, workbench_factory, provider_probe, chat, work_factory,
                      facts_factory, rag_factory, connector_probe, worker_token, vault, box_controller,
                      connector_executor, scheduler, tty_sessions, watch_relay, marketplace_import,
-                     signals_factory, signal_transport, signal_system1, synergy_factory, mcp_token),
+                     signals_factory, signal_transport, signal_system1, synergy_factory, mcp_token, intake_factory),
     )
     server.daemon_threads = True
     return server

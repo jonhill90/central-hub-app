@@ -134,9 +134,9 @@ def validate_props(props: Any) -> dict[str, Any]:
         raise StudioLayoutInvalid("props must be a JSON object")
     _validate_props_value(props, 0)
     try:
-        encoded = json.dumps(props, sort_keys=True, separators=(",", ":"))
+        encoded = json.dumps(props, sort_keys=True, separators=(",", ":"), allow_nan=False)
     except (TypeError, ValueError):
-        raise StudioLayoutInvalid("props must be serializable JSON") from None
+        raise StudioLayoutInvalid("props must be serializable JSON (no NaN/Infinity)") from None
     if len(encoded.encode("utf-8")) > MAX_PROPS_BYTES:
         raise StudioLayoutInvalid(f"props must be at most {MAX_PROPS_BYTES} bytes")
     return json.loads(encoded)
@@ -188,7 +188,15 @@ def resolve_default_db_path() -> Path:
     configured = os.environ.get(DEFAULT_DB_ENV, "").strip()
     if configured:
         return Path(configured)
-    return Path.cwd() / "studio_layouts.sqlite3"
+    data_dir = Path("/data")
+    if data_dir.is_dir() and os.access(data_dir, os.W_OK):
+        return data_dir / "studio_layouts.sqlite3"
+    cwd = Path.cwd()
+    if os.access(cwd, os.W_OK):
+        return cwd / "studio_layouts.sqlite3"
+    import tempfile
+
+    return Path(tempfile.gettempdir()) / "studio_layouts.sqlite3"
 
 
 class StudioLayoutStore:

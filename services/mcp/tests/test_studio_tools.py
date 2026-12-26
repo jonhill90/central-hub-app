@@ -28,6 +28,7 @@ def test_studio_tools_register_and_dispatch_when_enabled(monkeypatch):
     monkeypatch.setattr(loop_control, "_call", lambda path, body, *a, **k: calls.append((path, body)) or {"ok": True})
 
     reloaded = importlib.reload(server)
+    tok = auth._caller.set(frozenset({"lab-admins"}))
     try:
         names = {t.name for t in asyncio.run(reloaded.mcp.list_tools())}
         expected = {
@@ -51,6 +52,7 @@ def test_studio_tools_register_and_dispatch_when_enabled(monkeypatch):
         assert calls[1][1] == {"op": "add_widget", "widget": {"id": "w1", "type": "stat-strip", "title": "A"}}
         assert calls[5][1] == {"op": "undo_layout"}
     finally:
+        auth._caller.reset(tok)
         monkeypatch.delenv(studio.ENABLED_ENV, raising=False)
         importlib.reload(server)
 

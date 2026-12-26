@@ -549,6 +549,11 @@ def _mcp_route_allowed(method: str, parts: list[str]) -> tuple[bool, bool]:
     """D-0073 rule 5: exact routes hub-mcp's tools call; returns (allowed, requires_verified_mcp_actor)."""
     if parts == ["graphs"] and method == "GET":
         return True, False
+    if len(parts) == 4 and parts[:2] == ["studio", "rooms"] and parts[2] and parts[3] == "layout":
+        if method == "GET":
+            return True, False
+        if method == "POST":
+            return True, True
     if parts == ["runs"] and method == "POST":
         return True, True
     if len(parts) == 3 and parts[0] == "runs" and parts[1] and parts[2] in ("steer", "answer", "resume") and method == "POST":

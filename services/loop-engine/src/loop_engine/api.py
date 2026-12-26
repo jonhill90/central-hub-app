@@ -413,6 +413,7 @@ from .handoffs import LIST_DEFAULT as HANDOFFS_DEFAULT
 from .handoffs import LIST_MAX as HANDOFFS_MAX
 from .handoffs import resume_payload
 from .box_score import BoxScoreStore
+from .pr_roti import PrRotiStore
 from .step_timing import StepTimingStore
 from .intake import IntakeInvalid, IntakeStore
 from .tool_mastery import ToolMasteryInvalid, ToolMasteryStore
@@ -789,6 +790,7 @@ def make_handler(
     trigger_bus: TriggerBus | None = None,
     box_score_factory: Callable[[], BoxScoreStore] | None = None,
     step_timing_factory: Callable[[], StepTimingStore] | None = None,
+    pr_roti_factory: Callable[[], PrRotiStore] | None = None,
 ) -> type:
     boxes = box_controller if box_controller is not None else BoxController()
     ttys = tty_sessions if tty_sessions is not None else TtySessions(boxes, store_factory=workbench_factory)  # off
@@ -1052,6 +1054,8 @@ def make_handler(
                 return self._timing_span(method)
             if parts == ["api", "v1", "timings", "summary"]:
                 return self._timing_summary(method, url.query)
+            if parts == ["api", "v1", "telemetry", "roti"]:
+                return self._telemetry_roti(method, url.query)
             if parts[:3] == ["api", "v1", "jarvis"]:
                 return self._jarvis(method, parts[3:], url.query)
             if parts[:1] == ["workbench"] and len(parts) >= 2 and parts[1] in SYNERGY_COLLECTIONS:  # spec 0082
@@ -2168,6 +2172,36 @@ def make_handler(
                     slice_id=params.get("slice_id", [None])[0],
                 )
             return self._send(200, result)
+
+        # --- passive real-PR ROTI telemetry (W36-S1 / SPEC-0101) ------------------------------------------------------
+
+        def _telemetry_roti(self, method: str, query: str) -> None:
+            if pr_roti_factory is None:
+                raise _Refused(503, "pr roti store is off: serve was started without a pr roti store")
+            if method == "POST":
+                actor = self._verified_actor()
+                body = self._body(limit=MAX_BODY)
+                try:
+                    with contextlib.closing(pr_roti_factory()) as store:
+                        result = store.record(body, actor=actor)
+                except ValueError as exc:
+                    raise _Refused(400, str(exc)) from None
+                return self._send(201, result)
+            if method == "GET":
+                if self.headers.get("Content-Length", "0") not in ("", "0"):
+                    self.close_connection = True
+                params = urllib.parse.parse_qs(query, keep_blank_values=True)
+                unknown = set(params) - {"harness", "model", "effort"}
+                if unknown or any(len(v) != 1 for v in params.values()):
+                    raise _Refused(400, "the query takes harness, model and effort, once each")
+                with contextlib.closing(pr_roti_factory()) as store:
+                    result = store.query(
+                        harness=params.get("harness", [None])[0],
+                        model=params.get("model", [None])[0],
+                        effort=params.get("effort", [None])[0],
+                    )
+                return self._send(200, result)
+            raise _Refused(405, "method not allowed")
 
         # --- blunt jarvis-core MVP (SPEC-0100) ------------------------------------------------------------------------
 
@@ -3343,6 +3377,7 @@ def make_server(
     trigger_bus: TriggerBus | None = None,
     box_score_factory: Callable[[], BoxScoreStore] | None = None,
     step_timing_factory: Callable[[], StepTimingStore] | None = None,
+    pr_roti_factory: Callable[[], PrRotiStore] | None = None,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
@@ -3374,7 +3409,7 @@ def make_server(
                      connector_executor, scheduler, tty_sessions, watch_relay, marketplace_import,
                      signals_factory, signal_transport, signal_system1, synergy_factory, mcp_token, intake_factory,
                      mastery_factory, trigger_bus,
-                     box_score_factory, step_timing_factory),
+                     box_score_factory, step_timing_factory, pr_roti_factory),
     )
     server.daemon_threads = True
     return server

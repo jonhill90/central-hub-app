@@ -427,6 +427,18 @@ def _step_timing_factory(args: argparse.Namespace) -> Callable[[], Any]:
     return lambda: StepTimingStore(db_path)
 
 
+def _pr_roti_factory(args: argparse.Namespace) -> Callable[[], Any]:
+    """serve's passive real-PR ROTI SQLite store, opened per request."""
+    import tempfile
+
+    from .pr_roti import PrRotiStore
+
+    db_path = os.environ.get("LOOP_ENGINE_PR_ROTI_DB", "").strip()
+    if not db_path:
+        db_path = getattr(args, "db", None) or os.path.join(tempfile.gettempdir(), "pr_roti.sqlite")
+    return lambda: PrRotiStore(db_path)
+
+
 def _signals_factory(args: argparse.Namespace) -> Callable[[], Any]:
     """serve's research & signal radar store, on the same database as its checkpoints, opened per request."""
     if not args.pg_dsn_env:
@@ -804,6 +816,7 @@ def _serve(args: argparse.Namespace) -> int:
             trigger_bus=trigger_bus,
             box_score_factory=_box_score_factory(args),
             step_timing_factory=_step_timing_factory(args),
+            pr_roti_factory=_pr_roti_factory(args),
             synergy_factory=_synergy_factory(args), mcp_token=mcp_token,
         )
     except (_Usage, StartupError, CheckpointError) as exc:

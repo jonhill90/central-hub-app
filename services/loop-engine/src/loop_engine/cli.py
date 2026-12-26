@@ -384,6 +384,16 @@ def _intake_factory(args: argparse.Namespace) -> Callable[[], Any]:
     return lambda: IntakeStore(db_path)
 
 
+def _mastery_factory(args: argparse.Namespace) -> Callable[[], Any]:
+    """serve's automated tool mastery SQLite store, opened per request."""
+    from .tool_mastery import ToolMasteryStore
+
+    db_path = os.environ.get("LOOP_ENGINE_MASTERY_DB", "").strip()
+    if not db_path:
+        db_path = getattr(args, "db", None) or "mastery.sqlite"
+    return lambda: ToolMasteryStore(db_path)
+
+
 def _signals_factory(args: argparse.Namespace) -> Callable[[], Any]:
     """serve's research & signal radar store, on the same database as its checkpoints, opened per request."""
     if not args.pg_dsn_env:
@@ -756,6 +766,7 @@ def _serve(args: argparse.Namespace) -> int:
             tty_sessions=ttys, watch_relay=watch,
             signals_factory=_signals_factory(args), signal_system1=_signal_system1(),
             intake_factory=_intake_factory(args),
+            mastery_factory=_mastery_factory(args),
             synergy_factory=_synergy_factory(args), mcp_token=mcp_token,
         )
     except (_Usage, StartupError, CheckpointError) as exc:

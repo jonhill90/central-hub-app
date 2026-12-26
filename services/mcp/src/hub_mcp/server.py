@@ -19,8 +19,9 @@ except ImportError:  # mcp 1.x
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from hub_mcp import (auth, c1, capability_registry, chat, code_graph, connector_bridge, gateway_policy, gateway_proxy,
-                     graph, intake, knowledge, loop_control, loops, memory_bridge, notebook, orient, paperclip, remote, signals, synergy, work)
+from hub_mcp import (auth, c1, capability_manifest, capability_registry, chat, code_graph, connector_bridge,
+                     gateway_policy, gateway_proxy, graph, intake, knowledge, loop_control, loops, memory_bridge,
+                     notebook, orient, paperclip, remote, signals, synergy, work)
 
 mcp = MCPServer("hub-mcp")
 
@@ -664,6 +665,21 @@ def intake_list(
 if intake.enabled():
     mcp.tool()(intake_submit)
     mcp.tool()(intake_list)
+
+
+# Opt-in Live Capability Manifest tool (W27-S3), registered only with HUB_MCP_CAPABILITY_MANIFEST_ENABLED=1
+# (capability_manifest.py), preserving the default 39-tool contract.
+def capability_manifest_read() -> dict:
+    """Return a compact, strictly secret-scrubbed live capability manifest (memory providers, Dual-Unlock packs,
+    registered connectors, and orthogonal equipped/available/evaluated flags).
+
+    Read-only: any signed-in caller. Registered only when HUB_MCP_CAPABILITY_MANIFEST_ENABLED=1.
+    """
+    return capability_manifest.get_manifest()
+
+
+if capability_manifest.enabled():
+    mcp.tool(name="capability_manifest")(capability_manifest_read)
 
 
 # Spec 0082: opt-in zero-collision synergy tools, registered only with HUB_MCP_SYNERGY_ENABLED=1 (synergy.py),

@@ -2,7 +2,7 @@
 id: D-0018
 kind: adr
 title: Integrate Antigravity via official CLI, ACP, and loopback Conversations API
-status: proposed
+status: accepted
 date: 2026-12-26
 created: 2026-12-26
 updated: 2026-12-26
@@ -12,6 +12,14 @@ consulted: []
 waits-on: []
 supersedes: []
 superseded-by:
+accepted-evidence:
+  approved-by: owner
+  approved-at: 2026-12-26T09:13:49Z
+  approved-commit: 8258dbaa14337fa69256f55d0a6ee5804aa0e702
+  approval-ref: "owner overnight approval directive (2026-12-26)"
+  approval-names: "D-0018 approved by owner overnight directive and authored in commit 8258dbaa14337fa69256f55d0a6ee5804aa0e702"
+  check: "merged on main in commit 8258dba with CI passing; accepted on 2026-12-26"
+  merged: "merged on main as 8258dba"
 revisit-when: Antigravity exposes a remote authenticated API that replaces loopback Conversations HTTP+JSON
 ---
 

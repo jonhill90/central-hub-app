@@ -2,7 +2,7 @@
 id: D-0016
 kind: adr
 title: Add event-driven intake, speedrun cockpit, effort auto-shifter, and trigger bus
-status: proposed
+status: accepted
 date: 2026-12-26
 created: 2026-12-26
 updated: 2026-12-26
@@ -12,6 +12,14 @@ consulted: []
 waits-on: []
 supersedes: []
 superseded-by:
+accepted-evidence:
+  approved-by: owner
+  approved-at: 2026-12-26T09:13:49Z
+  approved-commit: 42888eed14904b978327c1f41e6b13398e69d16e
+  approval-ref: "owner overnight approval directive (2026-12-26)"
+  approval-names: "D-0016 approved by owner overnight directive and authored in commit 42888eed14904b978327c1f41e6b13398e69d16e"
+  check: "merged on main in commit 42888ee with CI passing; accepted on 2026-12-26"
+  merged: "merged on main as 42888ee"
 revisit-when: an external message broker replaces the in-process trigger bus or effort routing moves to a separate service
 ---
 

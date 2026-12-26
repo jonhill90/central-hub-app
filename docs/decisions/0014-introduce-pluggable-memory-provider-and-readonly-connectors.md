@@ -2,7 +2,7 @@
 id: D-0014
 kind: adr
 title: Introduce pluggable memory provider interface and readonly connectors
-status: proposed
+status: accepted
 date: 2026-12-26
 created: 2026-12-26
 updated: 2026-12-26
@@ -12,6 +12,14 @@ consulted: []
 waits-on: []
 supersedes: []
 superseded-by:
+accepted-evidence:
+  approved-by: owner
+  approved-at: 2026-12-26T09:13:49Z
+  approved-commit: 42888eed14904b978327c1f41e6b13398e69d16e
+  approval-ref: "owner overnight approval directive (2026-12-26)"
+  approval-names: "D-0014 approved by owner overnight directive and authored in commit 42888eed14904b978327c1f41e6b13398e69d16e"
+  check: "merged on main in commit 42888ee with CI passing; accepted on 2026-12-26"
+  merged: "merged on main as 42888ee"
 revisit-when: hub-mcp needs write-capable connector execution or replaces SQLite FTS5 as the default local provider
 ---
 

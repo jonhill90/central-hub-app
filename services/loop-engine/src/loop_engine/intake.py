@@ -1,0 +1,515 @@
+"""Event-driven Feature Intake store, validator, and classifier (W26-S1).
+
+Pure Python stdlib + SQLite (WAL mode). Persists submitted intake items and emits an immediate
+``intake_events`` row inside the same transaction so downstream harnesses consume events without
+cron polling.
+
+Classification runs locally in <5ms via deterministic keyword/route rules. When
+``LOOP_ENGINE_SYSTEM1_URL`` is configured, an optional short-timeout (0.5s) HTTP call enriches the
+classification and fails open cleanly to the deterministic local result on any error or timeout.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sqlite3
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+SYSTEM1_URL_ENV = "LOOP_ENGINE_SYSTEM1_URL"
+DEFAULT_SYSTEM1_TIMEOUT = 0.5
+LIST_DEFAULT = 50
+LIST_MAX = 200
+
+TITLE_MAX = 200
+PROMPT_MAX = 8000
+REPO_MAX = 128
+TAGS_MAX = 20
+TAG_LEN_MAX = 48
+
+ALLOWED_PRIORITIES = ("p0", "p1", "p2", "p3")
+ALLOWED_STATUSES = ("new", "triaged", "queued", "dismissed", "promoted")
+HARNESS_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
+CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+_SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("openai_key", re.compile(r"\bsk-[A-Za-z0-9_-]{12,}")),
+    ("github_token", re.compile(r"\bghp_[A-Za-z0-9]{16,}")),
+    ("github_pat", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{16,}")),
+    ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("private_key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
+    ("slack_token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}")),
+)
+
+_CLASSIFIER_RULES: tuple[tuple[str, str, float, tuple[str, ...]], ...] = (
+    ("security", "security-review", 0.9, ("security", "auth", "oauth", "rbac", "secret", "vuln", "cve", "token", "tls", "xss", "csrf", "ssrf")),
+    ("infra", "infra", 0.85, ("terraform", "tofu", "ansible", "k8s", "kubernetes", "docker", "dns", "caddy", "nginx", "proxmox", "opnsense", "tailscale", "deploy", "ci")),
+    ("mcp", "hub-mcp", 0.85, ("mcp", "hub-mcp", "tool_inventory", "json-rpc", "streamable-http", "capability")),
+    ("ui", "web", 0.8, ("ui", "ux", "css", "react", "nextjs", "overlay", "dashboard", "frontend", "button", "modal", "page")),
+    ("bugfix", "triage", 0.8, ("bug", "fix", "crash", "error", "broken", "regression", "panic", "exception", "500", "404", "timeout", "fail")),
+    ("docs", "docs", 0.8, ("doc", "docs", "readme", "adr", "spec", "guide", "markdown", "runbook", "changelog")),
+    ("feature", "loop-engine", 0.75, ("feature", "add", "implement", "support", "create", "build", "intake", "endpoint", "api", "workflow")),
+)
+
+_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS intake_items (
+    intake_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    source_harness TEXT NOT NULL,
+    target_repo TEXT,
+    priority TEXT NOT NULL DEFAULT 'p2',
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'new',
+    category TEXT NOT NULL,
+    route TEXT NOT NULL,
+    confidence REAL NOT NULL,
+    classifier_mode TEXT NOT NULL,
+    actor TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS intake_events (
+    event_id TEXT PRIMARY KEY,
+    intake_id TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (intake_id) REFERENCES intake_items(intake_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_intake_items_status_created
+    ON intake_items(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_intake_items_harness_created
+    ON intake_items(source_harness, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_intake_events_intake
+    ON intake_events(intake_id, created_at ASC);
+"""
+
+
+class IntakeInvalid(ValueError):
+    """Raised when an intake payload or query fails validation. Never echoes secret values."""
+
+
+@dataclass(frozen=True)
+class ClassificationResult:
+    """Result of classifying an intake item."""
+
+    category: str
+    route: str
+    confidence: float
+    classifier_mode: str
+
+
+@dataclass(frozen=True)
+class IntakeItem:
+    """Persisted feature intake record."""
+
+    intake_id: str
+    title: str
+    prompt: str
+    source_harness: str
+    target_repo: str | None
+    priority: str
+    tags: list[str]
+    status: str
+    category: str
+    route: str
+    confidence: float
+    classifier_mode: str
+    actor: str | None
+    created_at: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class IntakeEvent:
+    """Immediate event emitted when an intake item is persisted."""
+
+    event_id: str
+    intake_id: str
+    event_type: str
+    payload: dict[str, Any]
+    created_at: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def contains_secret_literal(text: str) -> str | None:
+    """Return the matched secret rule name if ``text`` looks like a credential, else ``None``."""
+    for name, pattern in _SECRET_PATTERNS:
+        if pattern.search(text):
+            return name
+    return None
+
+
+def _reject_secrets(value: str, field_name: str) -> None:
+    match = contains_secret_literal(value)
+    if match is not None:
+        raise IntakeInvalid(f"{field_name} rejected: contains secret-like literal ({match})")
+
+
+def validate_intake_payload(payload: Any) -> dict[str, Any]:
+    """Validate and normalize an incoming ``POST /api/v1/intake`` JSON object."""
+    if not isinstance(payload, dict):
+        raise IntakeInvalid("body must be a JSON object")
+
+    allowed_keys = {"title", "prompt", "source_harness", "target_repo", "priority", "tags"}
+    unknown = set(payload) - allowed_keys
+    if unknown:
+        raise IntakeInvalid(f"unknown fields: {', '.join(sorted(unknown))}")
+
+    title = payload.get("title")
+    if not isinstance(title, str):
+        raise IntakeInvalid("title must be a non-empty string")
+    title = title.strip()
+    if not title or len(title) > TITLE_MAX or "\x00" in title or CONTROL_RE.search(title):
+        raise IntakeInvalid(f"title must be 1 to {TITLE_MAX} characters with no control characters")
+    _reject_secrets(title, "title")
+
+    prompt = payload.get("prompt")
+    if not isinstance(prompt, str):
+        raise IntakeInvalid("prompt must be a non-empty string")
+    prompt = prompt.strip()
+    if not prompt or len(prompt) > PROMPT_MAX or "\x00" in prompt:
+        raise IntakeInvalid(f"prompt must be 1 to {PROMPT_MAX} characters with no NUL byte")
+    _reject_secrets(prompt, "prompt")
+
+    source_harness = payload.get("source_harness")
+    if not isinstance(source_harness, str) or not HARNESS_RE.fullmatch(source_harness.strip()):
+        raise IntakeInvalid("source_harness must match [a-zA-Z0-9._-]{1,64}")
+    source_harness = source_harness.strip()
+    _reject_secrets(source_harness, "source_harness")
+
+    target_repo = payload.get("target_repo")
+    if target_repo is not None:
+        if not isinstance(target_repo, str):
+            raise IntakeInvalid("target_repo must be a string or null")
+        target_repo = target_repo.strip() or None
+        if target_repo is not None:
+            if len(target_repo) > REPO_MAX or "\x00" in target_repo or CONTROL_RE.search(target_repo):
+                raise IntakeInvalid(f"target_repo must be at most {REPO_MAX} characters with no control characters")
+            _reject_secrets(target_repo, "target_repo")
+
+    priority = payload.get("priority", "p2")
+    if not isinstance(priority, str) or priority.lower() not in ALLOWED_PRIORITIES:
+        raise IntakeInvalid(f"priority must be one of {', '.join(ALLOWED_PRIORITIES)}")
+    priority = priority.lower()
+
+    raw_tags = payload.get("tags", [])
+    if raw_tags is None:
+        raw_tags = []
+    if not isinstance(raw_tags, list) or len(raw_tags) > TAGS_MAX:
+        raise IntakeInvalid(f"tags must be a list of at most {TAGS_MAX} strings")
+    tags: list[str] = []
+    for idx, tag in enumerate(raw_tags):
+        if not isinstance(tag, str):
+            raise IntakeInvalid(f"tags[{idx}] must be a string")
+        cleaned = tag.strip()
+        if not cleaned or len(cleaned) > TAG_LEN_MAX or "\x00" in cleaned or CONTROL_RE.search(cleaned):
+            raise IntakeInvalid(f"tags[{idx}] must be 1 to {TAG_LEN_MAX} characters with no control characters")
+        _reject_secrets(cleaned, f"tags[{idx}]")
+        if cleaned not in tags:
+            tags.append(cleaned)
+
+    return {
+        "title": title,
+        "prompt": prompt,
+        "source_harness": source_harness,
+        "target_repo": target_repo,
+        "priority": priority,
+        "tags": tags,
+    }
+
+
+def classify_deterministic(title: str, prompt: str, tags: list[str] | None = None) -> ClassificationResult:
+    """Fast (<5ms) deterministic keyword/route classifier with zero network I/O."""
+    text = " ".join([title, prompt, *(tags or [])]).lower()
+    tokens = set(re.findall(r"[a-z0-9][a-z0-9_-]*", text))
+
+    best_category = "general"
+    best_route = "triage"
+    best_confidence = 0.5
+    best_hits = 0
+
+    for category, route, base_conf, keywords in _CLASSIFIER_RULES:
+        hits = sum(1 for kw in keywords if kw in tokens or kw in text)
+        if hits > best_hits:
+            best_hits = hits
+            best_category = category
+            best_route = route
+            best_confidence = round(min(0.99, base_conf + 0.03 * (hits - 1)), 2)
+
+    return ClassificationResult(
+        category=best_category,
+        route=best_route,
+        confidence=best_confidence,
+        classifier_mode="deterministic",
+    )
+
+
+def _is_valid_system1_url(url: str) -> bool:
+    parsed = urllib.parse.urlsplit(url)
+    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+
+
+def classify_intake(
+    title: str,
+    prompt: str,
+    tags: list[str] | None = None,
+    *,
+    system1_url: str | None = None,
+    timeout: float = DEFAULT_SYSTEM1_TIMEOUT,
+) -> ClassificationResult:
+    """Classify an intake item via optional System-1 HTTP endpoint, failing open to deterministic local rules."""
+    fallback = classify_deterministic(title, prompt, tags)
+    endpoint = system1_url if system1_url is not None else os.environ.get(SYSTEM1_URL_ENV, "").strip()
+    if not endpoint or not _is_valid_system1_url(endpoint):
+        return fallback
+
+    body = json.dumps({"title": title, "prompt": prompt, "tags": tags or []}).encode("utf-8")
+    req = urllib.request.Request(
+        endpoint,
+        data=body,
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - env-configured URL validated above
+            if not 200 <= resp.status < 300:
+                return fallback
+            raw = resp.read(16 * 1024)
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            return fallback
+        category = data.get("category")
+        route = data.get("route")
+        confidence = data.get("confidence")
+        if (
+            isinstance(category, str) and category.strip()
+            and isinstance(route, str) and route.strip()
+            and isinstance(confidence, (int, float)) and not isinstance(confidence, bool)
+            and 0.0 <= float(confidence) <= 1.0
+        ):
+            return ClassificationResult(
+                category=category.strip()[:64],
+                route=route.strip()[:64],
+                confidence=round(float(confidence), 3),
+                classifier_mode="system1",
+            )
+    except (urllib.error.URLError, TimeoutError, OSError, UnicodeDecodeError, ValueError):
+        return fallback
+    return fallback
+
+
+class IntakeStore:
+    """SQLite-backed store for event-driven feature intake items and immediate events."""
+
+    def __init__(self, db_path: str | Path) -> None:
+        self.db_path = str(db_path)
+        self._conn = sqlite3.connect(self.db_path, timeout=5.0)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA foreign_keys=ON")
+        self._conn.executescript(_SCHEMA_SQL)
+        self._conn.commit()
+
+    def close(self) -> None:
+        self._conn.close()
+
+    def submit(
+        self,
+        payload: dict[str, Any],
+        *,
+        actor: str | None = None,
+        system1_url: str | None = None,
+        system1_timeout: float = DEFAULT_SYSTEM1_TIMEOUT,
+    ) -> dict[str, Any]:
+        """Validate, classify, persist one intake item, and emit its immediate ``submitted`` event."""
+        clean = validate_intake_payload(payload)
+        classification = classify_intake(
+            clean["title"],
+            clean["prompt"],
+            clean["tags"],
+            system1_url=system1_url,
+            timeout=system1_timeout,
+        )
+        now = _utc_now()
+        intake_id = f"intk-{uuid.uuid4().hex[:16]}"
+        event_id = f"ievt-{uuid.uuid4().hex[:16]}"
+        item = IntakeItem(
+            intake_id=intake_id,
+            title=clean["title"],
+            prompt=clean["prompt"],
+            source_harness=clean["source_harness"],
+            target_repo=clean["target_repo"],
+            priority=clean["priority"],
+            tags=clean["tags"],
+            status="new",
+            category=classification.category,
+            route=classification.route,
+            confidence=classification.confidence,
+            classifier_mode=classification.classifier_mode,
+            actor=actor,
+            created_at=now,
+        )
+        event_payload = {
+            "intake_id": intake_id,
+            "source_harness": item.source_harness,
+            "priority": item.priority,
+            "category": item.category,
+            "route": item.route,
+            "classifier_mode": item.classifier_mode,
+        }
+        event = IntakeEvent(
+            event_id=event_id,
+            intake_id=intake_id,
+            event_type="submitted",
+            payload=event_payload,
+            created_at=now,
+        )
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO intake_items (
+                    intake_id, title, prompt, source_harness, target_repo, priority,
+                    tags_json, status, category, route, confidence, classifier_mode, actor, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    item.intake_id,
+                    item.title,
+                    item.prompt,
+                    item.source_harness,
+                    item.target_repo,
+                    item.priority,
+                    json.dumps(item.tags),
+                    item.status,
+                    item.category,
+                    item.route,
+                    item.confidence,
+                    item.classifier_mode,
+                    item.actor,
+                    item.created_at,
+                ),
+            )
+            self._conn.execute(
+                """
+                INSERT INTO intake_events (event_id, intake_id, event_type, payload_json, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (event.event_id, event.intake_id, event.event_type, json.dumps(event.payload), event.created_at),
+            )
+        return {"item": item.to_dict(), "event": event.to_dict()}
+
+    def list_items(
+        self,
+        *,
+        status: str | None = None,
+        source_harness: str | None = None,
+        limit: int = LIST_DEFAULT,
+    ) -> dict[str, Any]:
+        """List intake items newest first with optional ``status``, ``source_harness``, and ``limit`` filters."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= LIST_MAX:
+            raise IntakeInvalid(f"limit must be an integer from 1 to {LIST_MAX}")
+        if status is not None and status not in ALLOWED_STATUSES:
+            raise IntakeInvalid(f"status must be one of {', '.join(ALLOWED_STATUSES)}")
+        if source_harness is not None and not HARNESS_RE.fullmatch(source_harness):
+            raise IntakeInvalid("source_harness must match [a-zA-Z0-9._-]{1,64}")
+
+        clauses: list[str] = []
+        params: list[Any] = []
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status)
+        if source_harness is not None:
+            clauses.append("source_harness = ?")
+            params.append(source_harness)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(limit)
+
+        rows = self._conn.execute(
+            f"""
+            SELECT intake_id, title, prompt, source_harness, target_repo, priority,
+                   tags_json, status, category, route, confidence, classifier_mode, actor, created_at
+            FROM intake_items
+            {where}
+            ORDER BY created_at DESC
+            LIMIT ?
+            """,
+            params,
+        ).fetchall()
+        items = [
+            {
+                "intake_id": row["intake_id"],
+                "title": row["title"],
+                "prompt": row["prompt"],
+                "source_harness": row["source_harness"],
+                "target_repo": row["target_repo"],
+                "priority": row["priority"],
+                "tags": json.loads(row["tags_json"]),
+                "status": row["status"],
+                "category": row["category"],
+                "route": row["route"],
+                "confidence": row["confidence"],
+                "classifier_mode": row["classifier_mode"],
+                "actor": row["actor"],
+                "created_at": row["created_at"],
+            }
+            for row in rows
+        ]
+        return {
+            "items": items,
+            "count": len(items),
+            "limit": limit,
+            "filters": {"status": status, "source_harness": source_harness},
+        }
+
+    def list_events(self, intake_id: str | None = None, *, limit: int = LIST_DEFAULT) -> list[dict[str, Any]]:
+        """List emitted intake events (all or for one ``intake_id``)."""
+        if intake_id is not None:
+            rows = self._conn.execute(
+                """
+                SELECT event_id, intake_id, event_type, payload_json, created_at
+                FROM intake_events
+                WHERE intake_id = ?
+                ORDER BY created_at ASC
+                LIMIT ?
+                """,
+                (intake_id, limit),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                """
+                SELECT event_id, intake_id, event_type, payload_json, created_at
+                FROM intake_events
+                ORDER BY created_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [
+            {
+                "event_id": row["event_id"],
+                "intake_id": row["intake_id"],
+                "event_type": row["event_type"],
+                "payload": json.loads(row["payload_json"]),
+                "created_at": row["created_at"],
+            }
+            for row in rows
+        ]

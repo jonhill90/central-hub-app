@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server'
+import { readBearerToken } from './loop-control'
 
 const URL_ENV = 'LOOP_ENGINE_API_URL'
 const TIMEOUT_MS = 3000
+export const AGY_JOB_ID_RE = /^hj-[0-9a-f]{8,64}$/
 
 function loopEngineBaseUrl(): string | null {
   const raw = process.env[URL_ENV]?.trim()
@@ -16,6 +18,26 @@ function loopEngineBaseUrl(): string | null {
   }
 }
 
+function loopEngineHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const headers: Record<string, string> = { Accept: 'application/json', ...extra }
+  const token = readBearerToken()
+  if (token) headers.Authorization = `Bearer ${token}`
+  return headers
+}
+
+function sanitizeLiveTelemetry(raw: unknown): Record<string, string | number | boolean | null> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const out: Record<string, string | number | boolean | null> = {}
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === 'string' || typeof v === 'boolean' || v === null) {
+      out[k] = v
+    } else if (typeof v === 'number' && Number.isFinite(v)) {
+      out[k] = v
+    }
+  }
+  return Object.keys(out).length > 0 ? out : null
+}
+
 export function sanitizeAgyStatus(raw: unknown): Record<string, unknown> {
   const data = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const cli = data.cli && typeof data.cli === 'object' ? (data.cli as Record<string, unknown>) : {}
@@ -26,6 +48,10 @@ export function sanitizeAgyStatus(raw: unknown): Record<string, unknown> {
   const usage = data.usage && typeof data.usage === 'object' ? (data.usage as Record<string, unknown>) : {}
   const status =
     data.status === 'connected' || data.status === 'cli_available' ? data.status : 'not_connected'
+  const models = Array.isArray(data.models)
+    ? data.models.filter((m): m is string => typeof m === 'string' && m.length > 0 && m.length <= 128)
+    : undefined
+  const liveTelemetry = sanitizeLiveTelemetry(data.live_telemetry)
   return {
     harness: 'antigravity',
     status,
@@ -44,6 +70,14 @@ export function sanitizeAgyStatus(raw: unknown): Record<string, unknown> {
       measured: Boolean(usage.measured),
       summary: typeof usage.summary === 'string' ? usage.summary : null,
     },
+    ...(typeof data.connected === 'boolean' ? { connected: data.connected } : {}),
+    ...(typeof data.mode === 'string' ? { mode: data.mode } : {}),
+    ...(typeof data.worker_id === 'string' ? { worker_id: data.worker_id } : {}),
+    ...(typeof data.workers_online === 'number' && Number.isFinite(data.workers_online)
+      ? { workers_online: data.workers_online }
+      : {}),
+    ...(models ? { models } : {}),
+    ...(liveTelemetry ? { live_telemetry: liveTelemetry } : {}),
     ...(typeof data.reason === 'string' ? { reason: data.reason } : {}),
   }
 }
@@ -130,7 +164,7 @@ export async function proxyAgyGet(
   try {
     const res = await fetch(`${base}${path}`, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers: loopEngineHeaders(),
       cache: 'no-store',
       redirect: 'error',
       signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -144,6 +178,84 @@ export async function proxyAgyGet(
     return NextResponse.json(sanitized, { status: 200 })
   } catch {
     return NextResponse.json({ ...fallback, reason: 'loop_api_unreachable' }, { status: 200 })
+  }
+}
+
+export async function proxyAgyPostConversation(req: Request) {
+  let body: unknown
+  try {
+    body = await req.json()
+  } catch {
+    return NextResponse.json({ error: 'invalid_json' }, { status: 400 })
+  }
+  const base = loopEngineBaseUrl()
+  if (!base) {
+    return NextResponse.json(
+      { ok: false, status: 'not_connected', reason: 'loop_control_not_configured' },
+      { status: 503 },
+    )
+  }
+  try {
+    const res = await fetch(`${base}/api/v1/harnesses/agy/conversations`, {
+      method: 'POST',
+      headers: loopEngineHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(body),
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    })
+    const text = await res.text()
+    try {
+      const raw = JSON.parse(text) as unknown
+      return NextResponse.json(raw, { status: res.status })
+    } catch {
+      return NextResponse.json(
+        { ok: false, status: 'not_connected', reason: `upstream_${res.status}` },
+        { status: 502 },
+      )
+    }
+  } catch {
+    return NextResponse.json(
+      { ok: false, status: 'not_connected', reason: 'loop_api_unreachable' },
+      { status: 503 },
+    )
+  }
+}
+
+export async function proxyAgyJobGet(jobId: string) {
+  if (!AGY_JOB_ID_RE.test(jobId)) {
+    return NextResponse.json({ error: 'invalid_job_id' }, { status: 400 })
+  }
+  const base = loopEngineBaseUrl()
+  if (!base) {
+    return NextResponse.json(
+      { ok: false, status: 'not_connected', reason: 'loop_control_not_configured' },
+      { status: 503 },
+    )
+  }
+  try {
+    const res = await fetch(`${base}/api/v1/harnesses/agy/jobs/${encodeURIComponent(jobId)}`, {
+      method: 'GET',
+      headers: loopEngineHeaders(),
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    })
+    const text = await res.text()
+    try {
+      const raw = JSON.parse(text) as unknown
+      return NextResponse.json(raw, { status: res.status })
+    } catch {
+      return NextResponse.json(
+        { ok: false, status: 'not_connected', reason: `upstream_${res.status}` },
+        { status: 502 },
+      )
+    }
+  } catch {
+    return NextResponse.json(
+      { ok: false, status: 'not_connected', reason: 'loop_api_unreachable' },
+      { status: 503 },
+    )
   }
 }
 
@@ -174,7 +286,7 @@ export async function proxyPromptCompile(req: Request) {
   try {
     const res = await fetch(`${base}/api/v1/prompt/compile`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: loopEngineHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(body),
       cache: 'no-store',
       redirect: 'error',

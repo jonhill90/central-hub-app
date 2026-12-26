@@ -156,6 +156,15 @@ function readToken(loopback: boolean, env: Env, readFile: (f: string) => Buffer)
   return token
 }
 
+/** Read the optional bearer token from LOOP_ENGINE_API_TOKEN_FILE without throwing or logging it. */
+export function readBearerToken(env: Env = process.env, readFile: (f: string) => Buffer = readFileSync): string | null {
+  try {
+    return readToken(true, env, readFile)
+  } catch {
+    return null
+  }
+}
+
 /** 'off' (unset), 'misconfigured' or 'on': whether the pages offer the controls at all. Reads the token file, never shows it. */
 export function controlState(env: Env = process.env, readFile: (f: string) => Buffer = readFileSync): 'off' | 'misconfigured' | 'on' {
   if (!configured(env)) return 'off'

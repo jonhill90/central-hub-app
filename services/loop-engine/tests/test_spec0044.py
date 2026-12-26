@@ -797,8 +797,15 @@ def test_the_harness_routes_need_a_token_and_the_worker_token_reaches_only_the_w
                              ("GET", "/workbench/agents"), ("GET", "/runs"), ("POST", "/workbench/chat")):
             assert worker(method, path, {} if method == "POST" else None)[0] == 403, path
         listed = admin("GET", "/workbench/harness/workers")[1]
-        assert listed["online"] == 1 and listed["queue"]["by_harness"] == {"claude-acpx": 0, "codex-acpx": 0,
-                                                                           "gemini-acpx": 0}
+        assert listed["online"] == 1 and listed["queue"]["by_harness"] == {
+            "claude-acpx": 0,
+            "codex-acpx": 0,
+            "gemini-acpx": 0,
+            "antigravity": 0,
+            "hermes": 0,
+            "claude-code": 0,
+            "codex": 0,
+        }
         assert admin("GET", "/workbench/harness/jobs/hj-00000000") == (404, {"error": "no such job"})
         assert admin("GET", "/workbench/harness/jobs/not-a-job")[0] == 400
         assert admin("GET", "/workbench/harness/poll")[0] == 405

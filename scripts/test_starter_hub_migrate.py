@@ -147,3 +147,50 @@ def test_verify_rejects_path_traversal(tmp_path: Path, bad_path: str) -> None:
     assert res.returncode == 1
     err = json.loads(res.stdout)["error"]
     assert "traversal" in err or "invalid relative path" in err
+
+
+def test_import_rejects_symlink_manifest_and_destinations_even_on_dry_run(tmp_path: Path) -> None:
+    src_db = tmp_path / "src.db"
+    src_packs = tmp_path / "src_packs"
+    bundle = tmp_path / "bundle"
+    real_dst = tmp_path / "real_dst"
+    real_dst.mkdir()
+    link_db = tmp_path / "link.db"
+    link_db.symlink_to(real_dst / "target.db")
+    link_packs = tmp_path / "link_packs"
+    link_packs.symlink_to(real_dst)
+
+    _create_sample_db(src_db)
+    _create_sample_packs(src_packs)
+    assert _run_cli("export", "--db", str(src_db), "--packs-dir", str(src_packs), "--out", str(bundle)).returncode == 0
+
+    # Dry-run must catch symlink target_db
+    res = _run_cli("import", "--bundle", str(bundle), "--target-db", str(link_db), "--dry-run")
+    assert res.returncode == 1
+    assert "symlink" in json.loads(res.stdout)["error"]
+
+    # Dry-run must catch symlink target_packs_dir
+    dst_db = tmp_path / "dst.db"
+    res = _run_cli(
+        "import",
+        "--bundle",
+        str(bundle),
+        "--target-db",
+        str(dst_db),
+        "--target-packs-dir",
+        str(link_packs),
+        "--dry-run",
+    )
+    assert res.returncode == 1
+    assert "symlink" in json.loads(res.stdout)["error"]
+    assert not dst_db.exists()
+
+    # Symlink manifest.json must be rejected by verify
+    manifest_copy = tmp_path / "manifest_real.json"
+    manifest_path = bundle / "manifest.json"
+    manifest_copy.write_text(manifest_path.read_text(encoding="utf-8"), encoding="utf-8")
+    manifest_path.unlink()
+    manifest_path.symlink_to(manifest_copy)
+    res = _run_cli("verify", "--bundle", str(bundle))
+    assert res.returncode == 1
+    assert "symlink" in json.loads(res.stdout)["error"]

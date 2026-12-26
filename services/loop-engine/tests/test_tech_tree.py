@@ -56,3 +56,22 @@ def test_load_tech_tree_rejects_unknown_prerequisite(tmp_path: Path) -> None:
     )
     with pytest.raises(TechTreeError, match="unknown node"):
         load_tech_tree(tmp_path)
+
+
+def test_evaluate_tech_tree_defaults_to_empty_connected_set() -> None:
+    packs_dir = _repo_packs_dir()
+    result = evaluate_tech_tree(packs_dir)
+    assert result["counts"]["unlocked"] == 0
+    assert result["counts"]["next_available"] == 2
+    assert all(n["tier"] == 0 for n in result["next_available"])
+
+
+def test_load_tech_tree_rejects_unhashable_tier_type(tmp_path: Path) -> None:
+    bad = tmp_path / "tech-tree.json"
+    bad.write_text(
+        '{"schema_version":"1","tiers":[{"id":"t0","order":0,"title":"T0"}],'
+        '"nodes":[{"id":"a","pack_id":"a","tier":[0],"title":"A","requires":[]}]}',
+        encoding="utf-8",
+    )
+    with pytest.raises(TechTreeError, match="unknown tier"):
+        load_tech_tree(tmp_path)

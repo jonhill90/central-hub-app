@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .packs import default_packs_dir, list_packs
+from .packs import default_packs_dir
 
 TECH_TREE_FILENAME = "tech-tree.json"
 MAX_NEXT_AVAILABLE = 2
@@ -47,7 +47,7 @@ def load_tech_tree(packs_dir: Path | str | None = None) -> dict[str, Any]:
             raise TechTreeError(f"invalid or duplicate node id: {node_id!r}")
         if not isinstance(pack_id, str) or not pack_id:
             raise TechTreeError(f"invalid pack_id for node: {node_id!r}")
-        if tier not in tier_orders:
+        if not isinstance(tier, int) or isinstance(tier, bool) or tier not in tier_orders:
             raise TechTreeError(f"node {node_id!r} references unknown tier: {tier!r}")
         if not isinstance(requires, list) or not all(isinstance(r, str) for r in requires):
             raise TechTreeError(f"node {node_id!r} requires must be a list of strings")
@@ -69,7 +69,7 @@ def evaluate_tech_tree(
     """Compute unlocked nodes and up to ``max_next`` next available nodes."""
     tree = load_tech_tree(packs_dir=packs_dir)
     if installed_pack_ids is None:
-        installed = {p["id"] for p in list_packs(packs_dir=packs_dir)}
+        installed: set[str] = set()
     else:
         installed = set(installed_pack_ids)
 

@@ -979,8 +979,20 @@ def make_handler(
                     raise _Refused(405, "method not allowed")
                 if url.query:
                     raise _Refused(400, "GET /api/v1/tech-tree takes no query")
+                installed_ids: set[str] = set()
+                if workbench_factory is not None:
+                    with contextlib.closing(workbench_factory()) as wb_store:
+                        for plugin in wb_store.list_plugins():
+                            if not isinstance(plugin, dict):
+                                continue
+                            if plugin.get("enabled") is False:
+                                continue
+                            for key in ("pack_id", "id", "name"):
+                                val = plugin.get(key)
+                                if isinstance(val, str) and val.strip():
+                                    installed_ids.add(val.strip())
                 try:
-                    return self._send(200, evaluate_tech_tree())
+                    return self._send(200, evaluate_tech_tree(installed_pack_ids=installed_ids))
                 except TechTreeError as exc:
                     raise _Refused(500, str(exc)) from None
             if parts[:4] == ["api", "v1", "harnesses", "agy"]:

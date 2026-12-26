@@ -54,7 +54,23 @@ def _safe_relpath(raw: str) -> PurePosixPath:
     return rel
 
 
+def _check_no_symlink_components(path: Path, label: str = "path") -> None:
+    """Reject symlinks on the target path or any of its existing parent components."""
+    candidate = path if path.is_absolute() else Path.cwd() / path
+    cur = Path(candidate.anchor) if candidate.anchor else Path(".")
+    for part in candidate.parts[1:] if candidate.anchor else candidate.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise MigrationError(f"symlink not allowed in {label}: {part!r}")
+
+
 def _resolve_inside(root: Path, rel: PurePosixPath) -> Path:
+    _check_no_symlink_components(root, "root directory")
+    cur = root
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise MigrationError(f"symlink not allowed in bundle/target path: {rel.as_posix()!r}")
     root_resolved = root.resolve()
     candidate = (root_resolved / Path(*rel.parts)).resolve()
     try:
@@ -162,6 +178,7 @@ def export_bundle(db_path: Path, packs_dir: Path | None, out_dir: Path) -> dict[
         "files": files_meta,
     }
     manifest_path = out_dir / MANIFEST_FILENAME
+    _check_no_symlink_components(manifest_path, "manifest.json")
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return {
         "action": "export",
@@ -174,11 +191,12 @@ def export_bundle(db_path: Path, packs_dir: Path | None, out_dir: Path) -> dict[
 
 def verify_bundle(bundle_dir: Path) -> dict[str, Any]:
     """Verify manifest integrity, SHA-256 checksums, path safety, and SQLite health."""
-    if not bundle_dir.is_dir():
+    if bundle_dir.is_symlink() or not bundle_dir.is_dir():
         raise MigrationError(f"bundle directory not found: {bundle_dir}")
+    _check_no_symlink_components(bundle_dir, "bundle directory")
     manifest_path = bundle_dir / MANIFEST_FILENAME
-    if not manifest_path.is_file():
-        raise MigrationError(f"manifest not found: {MANIFEST_FILENAME}")
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        raise MigrationError(f"manifest not found or symlink: {MANIFEST_FILENAME}")
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -242,6 +260,21 @@ def import_bundle(
             pack_rel = _safe_relpath(raw_rel[len(prefix):])
             pack_entries.append((bundle_rel, pack_rel))
 
+    # Pre-flight validation of ALL destination paths BEFORE any write (including during --dry-run).
+    _check_no_symlink_components(target_db, "target_db")
+    if target_db.exists() and target_db.is_dir():
+        raise MigrationError(f"target_db is a directory: {target_db}")
+
+    validated_pack_copies: list[tuple[Path, Path]] = []
+    if target_packs_dir is not None:
+        _check_no_symlink_components(target_packs_dir, "target_packs_dir")
+        if target_packs_dir.exists() and not target_packs_dir.is_dir():
+            raise MigrationError(f"target_packs_dir is not a directory: {target_packs_dir}")
+        for bundle_rel, pack_rel in pack_entries:
+            src_file = _resolve_inside(bundle_dir, bundle_rel)
+            dst_file = _resolve_inside(target_packs_dir, pack_rel)
+            validated_pack_copies.append((src_file, dst_file))
+
     if dry_run:
         return {
             "action": "import",
@@ -251,6 +284,15 @@ def import_bundle(
             "would_import_pack_files": len(pack_entries),
         }
 
+    copied_packs = 0
+    if validated_pack_copies:
+        assert target_packs_dir is not None
+        target_packs_dir.mkdir(parents=True, exist_ok=True)
+        for src_file, dst_file in validated_pack_copies:
+            dst_file.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_file, dst_file)
+            copied_packs += 1
+
     bundle_db = _resolve_inside(bundle_dir, PurePosixPath(BUNDLE_DB_RELPATH))
     _backup_sqlite(bundle_db, target_db)
     imported_counts = _sqlite_table_counts(target_db)
@@ -258,16 +300,6 @@ def import_bundle(
         raise MigrationError(
             f"post-import table count mismatch: expected {verification['table_counts']}, got {imported_counts}"
         )
-
-    copied_packs = 0
-    if target_packs_dir is not None and pack_entries:
-        target_packs_dir.mkdir(parents=True, exist_ok=True)
-        for bundle_rel, pack_rel in pack_entries:
-            src_file = _resolve_inside(bundle_dir, bundle_rel)
-            dst_file = _resolve_inside(target_packs_dir, pack_rel)
-            dst_file.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src_file, dst_file)
-            copied_packs += 1
 
     return {
         "action": "import",

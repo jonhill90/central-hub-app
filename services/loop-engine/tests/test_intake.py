@@ -572,3 +572,50 @@ def test_concurrent_duplicate_submit_atomic_hit_count(tmp_path: Path) -> None:
         assert row["hit_count"] == 5
     finally:
         check.close()
+
+
+def test_legacy_backfill_and_unicode_dedupe(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy.sqlite"
+    store = IntakeStore(db_path)
+    first = store.submit(
+        {
+            "title": "日本語テスト",
+            "prompt": "重複検出のユニコード対応を確認する",
+            "source_harness": "agy",
+        }
+    )
+    # Simulate legacy row with empty normalized_text.
+    store._conn.execute("UPDATE intake_items SET normalized_text = '' WHERE intake_id = ?", (first["item"]["intake_id"],))
+    store.close()
+
+    # Re-opening must backfill normalized_text.
+    reopened = IntakeStore(db_path)
+    try:
+        row = reopened._conn.execute(
+            "SELECT normalized_text FROM intake_items WHERE intake_id = ?",
+            (first["item"]["intake_id"],),
+        ).fetchone()
+        assert row["normalized_text"] != ""
+
+        dup = reopened.submit(
+            {
+                "title": "日本語テスト",
+                "prompt": "重複検出のユニコード対応を確認する",
+                "source_harness": "codex",
+            }
+        )
+        assert dup["disposition"] == "merged_duplicate"
+        assert dup["matched_id"] == first["item"]["intake_id"]
+        assert dup["similarity_score"] == 1.0
+
+        # Non-matching Unicode item must NOT merge.
+        other = reopened.submit(
+            {
+                "title": "別のタスク",
+                "prompt": "まったく異なる内容のテスト",
+                "source_harness": "codex",
+            }
+        )
+        assert other["disposition"] == "queued"
+    finally:
+        reopened.close()

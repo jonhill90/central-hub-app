@@ -42,7 +42,7 @@ _OPEN_STATUSES = frozenset({"new", "triaged", "queued"})
 _SHIPPED_STATUSES = frozenset({"promoted", "shipped"})
 _OWNER_GATED_TAGS = frozenset({"owner-gated", "needs-you", "needs_you"})
 DEDUPE_JACCARD_THRESHOLD = 0.75
-_TOKEN_RE = re.compile(r"[a-z0-9]+")
+_TOKEN_RE = re.compile(r"\w+")
 HARNESS_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
 SAFE_SLUG_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 SYSTEM1_MAX_BYTES = 8192
@@ -418,6 +418,15 @@ class IntakeStore:
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_intake_items_norm_text ON intake_items(normalized_text)"
         )
+        # Backfill normalized_text for legacy rows so exact match works outside the 500-row Jaccard window.
+        missing = self._conn.execute(
+            "SELECT intake_id, title, prompt FROM intake_items WHERE normalized_text = ''"
+        ).fetchall()
+        if missing:
+            self._conn.executemany(
+                "UPDATE intake_items SET normalized_text = ? WHERE intake_id = ?",
+                [(normalize_text(f"{r['title']} {r['prompt']}"), r["intake_id"]) for r in missing],
+            )
 
     def close(self) -> None:
         self._conn.close()
@@ -436,23 +445,24 @@ class IntakeStore:
             repo_clause = "target_repo = ?"
             repo_params = (target_repo,)
 
-        # 1. Exact normalized match across ALL rows (no 500-row cap).
-        exact_row = self._conn.execute(
-            f"""
-            SELECT intake_id, title, prompt, source_harness, target_repo, priority,
-                   tags_json, status, category, route, confidence, classifier_mode,
-                   actor, hit_count, created_at
-            FROM intake_items
-            WHERE status IN ('new', 'triaged', 'queued', 'promoted', 'shipped')
-              AND {repo_clause}
-              AND normalized_text = ?
-            ORDER BY created_at DESC
-            LIMIT 1
-            """,
-            (*repo_params, norm_text),
-        ).fetchone()
-        if exact_row is not None:
-            return exact_row, 1.0
+        # 1. Exact normalized match across ALL rows (no 500-row cap). Guard against empty normalized text.
+        if norm_text:
+            exact_row = self._conn.execute(
+                f"""
+                SELECT intake_id, title, prompt, source_harness, target_repo, priority,
+                       tags_json, status, category, route, confidence, classifier_mode,
+                       actor, hit_count, created_at
+                FROM intake_items
+                WHERE status IN ('new', 'triaged', 'queued', 'promoted', 'shipped')
+                  AND {repo_clause}
+                  AND normalized_text = ?
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                (*repo_params, norm_text),
+            ).fetchone()
+            if exact_row is not None:
+                return exact_row, 1.0
 
         # 2. Fallback: token-Jaccard similarity over recent items scoped to same target_repo.
         rows = self._conn.execute(

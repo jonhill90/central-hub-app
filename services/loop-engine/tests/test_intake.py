@@ -380,3 +380,123 @@ def test_production_wiring_intake_factory_and_make_server(tmp_path: Path) -> Non
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_auto_dedupe_exact_jaccard_and_already_shipped(tmp_path: Path) -> None:
+    db_path = tmp_path / "dedupe.sqlite"
+    store = IntakeStore(db_path)
+    try:
+        first = store.submit(
+            {
+                "title": "Add speedrun cockpit view",
+                "prompt": "Build quick drop intake input and active splits list",
+                "source_harness": "agy",
+            }
+        )
+        assert first["disposition"] == "queued"
+        assert first["matched_id"] is None
+        assert first["similarity_score"] == 0.0
+        assert first["hit_count"] == 1
+        first_id = first["item"]["intake_id"]
+
+        # Exact normalized duplicate merges and increments hit_count without new row.
+        dup = store.submit(
+            {
+                "title": "  add SPEEDRUN cockpit view! ",
+                "prompt": "Build quick-drop intake input and active splits list.",
+                "source_harness": "codex",
+            }
+        )
+        assert dup["disposition"] == "merged_duplicate"
+        assert dup["matched_id"] == first_id
+        assert dup["similarity_score"] == 1.0
+        assert dup["hit_count"] == 2
+        assert store.list_items()["count"] == 1
+
+        # Token-Jaccard near-duplicate merges cleanly.
+        near = store.submit(
+            {
+                "title": "Add speedrun cockpit views",
+                "prompt": "Build quick drop intake input and active splits list today",
+                "source_harness": "claude",
+            }
+        )
+        assert near["disposition"] == "merged_duplicate"
+        assert near["matched_id"] == first_id
+        assert near["similarity_score"] >= intake.DEDUPE_JACCARD_THRESHOLD
+        assert near["hit_count"] == 3
+        assert store.list_items()["count"] == 1
+
+        # Mark item shipped and verify subsequent submission is dropped_already_shipped.
+        store._conn.execute("UPDATE intake_items SET status = 'shipped' WHERE intake_id = ?", (first_id,))
+        store._conn.commit()
+        shipped_dup = store.submit(
+            {
+                "title": "Add speedrun cockpit view",
+                "prompt": "Build quick drop intake input and active splits list",
+                "source_harness": "agy",
+            }
+        )
+        assert shipped_dup["disposition"] == "dropped_already_shipped"
+        assert shipped_dup["matched_id"] == first_id
+        assert shipped_dup["hit_count"] == 4
+        assert store.list_items()["count"] == 1
+
+        summary = store.speedrun_summary()
+        assert set(summary.keys()) == {"active_splits", "needs_you", "dedupe_stats"}
+        assert summary["dedupe_stats"] == {"queued": 1, "merged": 2, "dropped": 1}
+        assert summary["needs_you"] == []
+    finally:
+        store.close()
+
+
+def test_speedrun_api_sections_cap_and_owner_gated_filter(tmp_path: Path) -> None:
+    token = "speedrun-token-0123456789"
+    server, base_url, _ = _start_api_server(tmp_path, token=token, with_intake=True)
+    try:
+        headers = {"Authorization": f"Bearer {token}", "X-Central-Hub-Actor": "web:jon"}
+        distinct_items = [
+            ("Rotate Keycloak signing keys", "Update realm certificate expiry check in CI"),
+            ("Optimize PostgreSQL vacuum schedule", "Tune autovacuum cost limit for telemetry table"),
+            ("Document backup restore drill", "Record monthly snapshot recovery timings in runbook"),
+            ("Add Caddy rate limit header", "Expose retry after seconds on gateway throttling"),
+            ("Refactor Valkey cache prefix", "Namespace session entries by tenant identifier"),
+            ("Upgrade OpenTofu provider pin", "Bump cloudflare provider version inside lockfile"),
+            ("Audit MCP tool permissions", "Verify read only scopes for anonymous queries"),
+        ]
+        for i, (title, prompt) in enumerate(distinct_items):
+            tags = ["owner-gated"] if i == 0 else []
+            status, _ = _http_json(
+                f"{base_url}/api/v1/intake",
+                method="POST",
+                body={
+                    "title": title,
+                    "prompt": prompt,
+                    "source_harness": "agy",
+                    "tags": tags,
+                },
+                headers=headers,
+            )
+            assert status == 201
+
+        get_status, summary = _http_json(
+            f"{base_url}/api/v1/speedrun",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert get_status == 200
+        assert set(summary.keys()) == {"active_splits", "needs_you", "dedupe_stats"}
+        assert len(summary["active_splits"]) == 5
+        assert len(summary["needs_you"]) == 1
+        assert summary["needs_you"][0]["title"] == "Rotate Keycloak signing keys"
+        assert summary["dedupe_stats"]["queued"] == 7
+
+        post_status, _ = _http_json(
+            f"{base_url}/api/v1/speedrun",
+            method="POST",
+            body={},
+            headers=headers,
+        )
+        assert post_status == 405
+    finally:
+        server.shutdown()
+        server.server_close()

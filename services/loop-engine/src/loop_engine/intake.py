@@ -37,7 +37,12 @@ TAGS_MAX = 20
 TAG_LEN_MAX = 48
 
 ALLOWED_PRIORITIES = ("p0", "p1", "p2", "p3")
-ALLOWED_STATUSES = ("new", "triaged", "queued", "dismissed", "promoted")
+ALLOWED_STATUSES = ("new", "triaged", "queued", "dismissed", "promoted", "shipped")
+_OPEN_STATUSES = frozenset({"new", "triaged", "queued"})
+_SHIPPED_STATUSES = frozenset({"promoted", "shipped"})
+_OWNER_GATED_TAGS = frozenset({"owner-gated", "needs-you", "needs_you"})
+DEDUPE_JACCARD_THRESHOLD = 0.75
+_TOKEN_RE = re.compile(r"[a-z0-9]+")
 HARNESS_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
 SAFE_SLUG_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 SYSTEM1_MAX_BYTES = 8192
@@ -77,6 +82,7 @@ CREATE TABLE IF NOT EXISTS intake_items (
     confidence REAL NOT NULL,
     classifier_mode TEXT NOT NULL,
     actor TEXT,
+    hit_count INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL
 );
 
@@ -151,6 +157,48 @@ class IntakeEvent:
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def normalize_text(text: str) -> str:
+    """Lowercase and collapse non-alphanumeric characters to single spaces."""
+    return " ".join(_TOKEN_RE.findall(text.lower()))
+
+
+def tokenize_text(text: str) -> set[str]:
+    """Return normalized token set for fast pure-stdlib Jaccard similarity."""
+    tokens = _TOKEN_RE.findall(text.lower())
+    filtered = {t for t in tokens if len(t) >= 2}
+    return filtered if filtered else set(tokens)
+
+
+def token_jaccard(a: set[str], b: set[str]) -> float:
+    """Compute Jaccard similarity in [0.0, 1.0] between two token sets."""
+    if not a and not b:
+        return 1.0
+    if not a or not b:
+        return 0.0
+    intersection = len(a & b)
+    union = len(a | b)
+    return intersection / union if union else 0.0
+
+
+def compute_similarity(title_a: str, prompt_a: str, title_b: str, prompt_b: str) -> float:
+    """Deterministic exact normalized match + token-Jaccard similarity (<5ms)."""
+    norm_a = normalize_text(f"{title_a} {prompt_a}")
+    norm_b = normalize_text(f"{title_b} {prompt_b}")
+    if norm_a == norm_b:
+        return 1.0
+    if normalize_text(title_a) == normalize_text(title_b):
+        return 1.0
+    return token_jaccard(tokenize_text(norm_a), tokenize_text(norm_b))
+
+
+def _elapsed_seconds(created_at: str) -> int:
+    try:
+        dt = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+        return max(0, int((datetime.now(timezone.utc) - dt).total_seconds()))
+    except ValueError:
+        return 0
 
 
 def contains_secret_literal(text: str) -> str | None:
@@ -358,10 +406,39 @@ class IntakeStore:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA foreign_keys=ON")
         self._conn.executescript(_SCHEMA_SQL)
+        # Lightweight additive migration for pre-W27 SQLite files.
+        cols = {row["name"] for row in self._conn.execute("PRAGMA table_info(intake_items)").fetchall()}
+        if "hit_count" not in cols:
+            self._conn.execute("ALTER TABLE intake_items ADD COLUMN hit_count INTEGER NOT NULL DEFAULT 1")
         self._conn.commit()
 
     def close(self) -> None:
         self._conn.close()
+
+    def _find_duplicate(self, title: str, prompt: str) -> tuple[sqlite3.Row, float] | None:
+        rows = self._conn.execute(
+            """
+            SELECT intake_id, title, prompt, source_harness, target_repo, priority,
+                   tags_json, status, category, route, confidence, classifier_mode,
+                   actor, hit_count, created_at
+            FROM intake_items
+            WHERE status IN ('new', 'triaged', 'queued', 'promoted', 'shipped')
+            ORDER BY created_at DESC
+            LIMIT 500
+            """
+        ).fetchall()
+        best_row: sqlite3.Row | None = None
+        best_score = 0.0
+        for row in rows:
+            score = compute_similarity(title, prompt, row["title"], row["prompt"])
+            if score >= DEDUPE_JACCARD_THRESHOLD and score > best_score:
+                best_score = score
+                best_row = row
+                if score == 1.0:
+                    break
+        if best_row is None:
+            return None
+        return best_row, round(best_score, 4)
 
     def submit(
         self,
@@ -371,10 +448,72 @@ class IntakeStore:
         system1_url: str | None = None,
         system1_timeout: float = DEFAULT_SYSTEM1_TIMEOUT,
     ) -> dict[str, Any]:
-        """Validate, classify, persist one intake item, and emit its immediate ``submitted`` event."""
+        """Validate, auto-dedupe, classify, persist one intake item, and emit its immediate event."""
         clean = validate_intake_payload(payload)
         if actor is not None:
             _reject_secrets(actor, "actor")
+        now = _utc_now()
+        dup = self._find_duplicate(clean["title"], clean["prompt"])
+        if dup is not None:
+            matched_row, sim_score = dup
+            matched_id = matched_row["intake_id"]
+            is_shipped = matched_row["status"] in _SHIPPED_STATUSES
+            disposition = "dropped_already_shipped" if is_shipped else "merged_duplicate"
+            new_hit_count = int(matched_row["hit_count"] or 1) + 1
+            event_id = f"ievt-{uuid.uuid4().hex[:16]}"
+            event_payload = {
+                "intake_id": matched_id,
+                "disposition": disposition,
+                "matched_id": matched_id,
+                "similarity_score": sim_score,
+                "hit_count": new_hit_count,
+                "source_harness": clean["source_harness"],
+            }
+            event = IntakeEvent(
+                event_id=event_id,
+                intake_id=matched_id,
+                event_type=disposition,
+                payload=event_payload,
+                created_at=now,
+            )
+            with self._conn:
+                self._conn.execute(
+                    "UPDATE intake_items SET hit_count = ? WHERE intake_id = ?",
+                    (new_hit_count, matched_id),
+                )
+                self._conn.execute(
+                    """
+                    INSERT INTO intake_events (event_id, intake_id, event_type, payload_json, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (event.event_id, event.intake_id, event.event_type, json.dumps(event.payload), event.created_at),
+                )
+            matched_item = {
+                "intake_id": matched_id,
+                "title": matched_row["title"],
+                "prompt": matched_row["prompt"],
+                "source_harness": matched_row["source_harness"],
+                "target_repo": matched_row["target_repo"],
+                "priority": matched_row["priority"],
+                "tags": json.loads(matched_row["tags_json"]),
+                "status": matched_row["status"],
+                "category": matched_row["category"],
+                "route": matched_row["route"],
+                "confidence": matched_row["confidence"],
+                "classifier_mode": matched_row["classifier_mode"],
+                "actor": matched_row["actor"],
+                "hit_count": new_hit_count,
+                "created_at": matched_row["created_at"],
+            }
+            return {
+                "item": matched_item,
+                "event": event.to_dict(),
+                "disposition": disposition,
+                "matched_id": matched_id,
+                "similarity_score": sim_score,
+                "hit_count": new_hit_count,
+            }
+
         classification = classify_intake(
             clean["title"],
             clean["prompt"],
@@ -382,7 +521,6 @@ class IntakeStore:
             system1_url=system1_url,
             timeout=system1_timeout,
         )
-        now = _utc_now()
         intake_id = f"intk-{uuid.uuid4().hex[:16]}"
         event_id = f"ievt-{uuid.uuid4().hex[:16]}"
         item = IntakeItem(
@@ -408,6 +546,7 @@ class IntakeStore:
             "category": item.category,
             "route": item.route,
             "classifier_mode": item.classifier_mode,
+            "disposition": "queued",
         }
         event = IntakeEvent(
             event_id=event_id,
@@ -421,8 +560,9 @@ class IntakeStore:
                 """
                 INSERT INTO intake_items (
                     intake_id, title, prompt, source_harness, target_repo, priority,
-                    tags_json, status, category, route, confidence, classifier_mode, actor, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    tags_json, status, category, route, confidence, classifier_mode,
+                    actor, hit_count, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
                 """,
                 (
                     item.intake_id,
@@ -448,7 +588,65 @@ class IntakeStore:
                 """,
                 (event.event_id, event.intake_id, event.event_type, json.dumps(event.payload), event.created_at),
             )
-        return {"item": item.to_dict(), "event": event.to_dict()}
+        item_dict = item.to_dict()
+        item_dict["hit_count"] = 1
+        return {
+            "item": item_dict,
+            "event": event.to_dict(),
+            "disposition": "queued",
+            "matched_id": None,
+            "similarity_score": 0.0,
+            "hit_count": 1,
+        }
+
+    def speedrun_summary(self) -> dict[str, Any]:
+        """Return strictly 3 minimal sections for the ADHD Speedrun Cockpit."""
+        active_rows = self._conn.execute(
+            """
+            SELECT intake_id, title, status, tags_json, hit_count, created_at
+            FROM intake_items
+            WHERE status IN ('new', 'triaged', 'queued')
+            ORDER BY created_at DESC
+            LIMIT 50
+            """
+        ).fetchall()
+
+        active_splits: list[dict[str, Any]] = []
+        needs_you: list[dict[str, Any]] = []
+        for row in active_rows:
+            tags = {str(t).lower() for t in json.loads(row["tags_json"])}
+            entry = {
+                "id": row["intake_id"],
+                "title": row["title"],
+                "status": row["status"],
+                "elapsed_seconds": _elapsed_seconds(row["created_at"]),
+                "hit_count": int(row["hit_count"] or 1),
+                "created_at": row["created_at"],
+            }
+            if len(active_splits) < 5:
+                active_splits.append(entry)
+            if tags & _OWNER_GATED_TAGS:
+                needs_you.append(entry)
+
+        event_counts = dict(
+            self._conn.execute(
+                """
+                SELECT event_type, COUNT(*)
+                FROM intake_events
+                WHERE event_type IN ('submitted', 'merged_duplicate', 'dropped_already_shipped')
+                GROUP BY event_type
+                """
+            ).fetchall()
+        )
+        return {
+            "active_splits": active_splits,
+            "needs_you": needs_you,
+            "dedupe_stats": {
+                "queued": int(event_counts.get("submitted", 0)),
+                "merged": int(event_counts.get("merged_duplicate", 0)),
+                "dropped": int(event_counts.get("dropped_already_shipped", 0)),
+            },
+        }
 
     def list_items(
         self,

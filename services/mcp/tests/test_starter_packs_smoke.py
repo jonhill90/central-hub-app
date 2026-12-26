@@ -11,7 +11,7 @@ from pathlib import Path
 from hub_mcp import auth, connector_bridge, loop_control, server
 
 TOKEN = "stub-loop-token-0123456789abcdef"
-EXPECTED_IDS = ["docker", "github", "mem0-qdrant"]
+EXPECTED_IDS = ["antigravity", "docker", "github", "mem0-qdrant"]
 
 
 def test_hub_mcp_discovers_starter_packs_from_live_loop_engine(monkeypatch, tmp_path):
@@ -39,7 +39,7 @@ def test_hub_mcp_discovers_starter_packs_from_live_loop_engine(monkeypatch, tmp_
     try:
         listed = server.pack_list()
         assert listed["ok"] is True
-        assert listed["result"]["count"] == 3
+        assert listed["result"]["count"] == 4
         assert [p["id"] for p in listed["result"]["packs"]] == EXPECTED_IDS
 
         inspected = server.pack_inspect("docker")
@@ -47,6 +47,12 @@ def test_hub_mcp_discovers_starter_packs_from_live_loop_engine(monkeypatch, tmp_
         assert inspected["result"]["pack"]["id"] == "docker"
         assert inspected["result"]["pack"]["license"] == "Apache-2.0"
         assert inspected["result"]["pack"]["connector"]["read_only"] is True
+
+        agy = server.pack_inspect("antigravity")
+        assert agy["ok"] is True
+        assert agy["result"]["pack"]["id"] == "antigravity"
+        assert agy["result"]["pack"]["license"] == "MIT"
+        assert agy["result"]["pack"]["connector"]["read_only"] is True
     finally:
         auth._caller.reset(tok)
         httpd.shutdown()

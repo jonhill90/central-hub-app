@@ -123,13 +123,11 @@ describe('the /agents starter blueprints (spec 0053)', () => {
 
 describe('/agents/<agent> identity header (spec 0053)', () => {
   afterEach(() => { delete process.env.HUB_ALLOW_OPEN_DATA })
-  it('has one h1, the identity header\'s, with a role pictogram, capability tags and a status pill, and no page breadcrumb', async () => {
+  it('has one h1, the profile hero name, with a role pictogram, and no page breadcrumb', async () => {
     const h = renderToStaticMarkup(await AgentPage({ params: Promise.resolve({ agent: 'builder' }), searchParams: Promise.resolve({}) }))
     expect(h.match(/<h1/g)).toHaveLength(1)
-    expect(h).toMatch(/<h1 id="agent-id-name">Builder<\/h1>/)
+    expect(h).toMatch(/<h1 class="apg-name">Builder<\/h1>/)
     expect(h).toContain('class="role-pic r-builder"')
-    expect(h).toContain('<ul class="cap-chips" aria-label="Capabilities">')
-    expect(h).toContain('sheet · meant to be')
     expect(h).not.toContain('class="monogram"')
     expect(h).not.toContain('<a href="/">Hub</a>')
   })

@@ -2,7 +2,7 @@
 // /loops' Loop Definitions (specs 0047, 0048 and 0049): every loop definition loop-engine can start, from the GET /graphs
 // the page made already (an admin's start form, or the graph view), each linking to its drawing. A loop definition is one
 // bounded state machine a single controller runs, written down as a graph file; it is not the Knowledge Graph of facts
-// (/facts) or the Coordination Graph of agents (/agents), and the heading says so. The seven operational loops (Central
+// (/facts), and the heading says so. The seven operational loops (Central
 // Hub's own, operational-graphs.ts) carry their badge, and the pills show all, the operational or the delivery loops.
 // The filter is the browser's own state; no call of its own. Spec 0053: every visitor sees it, the bundled graphs when
 // loop-engine's own list cannot be read, and its head says which list it is.
@@ -30,7 +30,7 @@ export function GraphCatalog({ graphs, source = 'live' }: { graphs: GraphEntry[]
           ))}
         </div>
       </div>
-      <p className="gc-note muted">Each is one bounded loop a run follows, drawn as a graph of steps. Not the <Link href="/facts">Knowledge Graph</Link> of facts, nor the <Link href="/agents?view=graph">Coordination Graph</Link> of agents.</p>
+      <p className="gc-note muted">Each is one bounded loop a run follows, drawn as a graph of steps. Not the <Link href="/facts">Knowledge Graph</Link> of facts.</p>
       <ul className="gc-list">
         {shown.map((g) => (
           <li key={g.name} className={isOperational(g.name) ? 'gc-op' : undefined}>

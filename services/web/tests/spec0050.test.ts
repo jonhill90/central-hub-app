@@ -161,9 +161,9 @@ describe('/facts: the living graph is the default view (spec 0050)', () => {
 // Spec 0055 replaced spec 0050's 18-term /dictionary (visual-dictionary.ts, VisualDictionaryClient, VisualDiagramSvg) with
 // the complete animated dictionary; tests/spec0055.test.ts proves the page. Its place in the menu is unchanged.
 describe('the visual dictionary (spec 0050)', () => {
-  it('is in the side menu under Build (IA v6) and in the command palette', () => {
+  it('is in the side menu under Knowledge (IA v6) and in the command palette', () => {
     const nav = buildNav(loadCatalog('catalog'))
-    expect(nav.sections.find((s) => s.id === 'build')!.links.map((l) => l.href)).toContain('/dictionary')
+    expect(nav.sections.find((s) => s.id === 'knowledge')!.links.map((l) => l.href)).toContain('/dictionary')
     expect(filterLinks(flattenNav(nav), 'dict').map((l) => l.href)).toEqual(['/dictionary'])
     // Design spec fnv1a-7e19f85e 1A: CleanSidebarNav renders the four pinned core links open on SSR (drawers collapsed).
     expect(readFileSync('../../.github/workflows/ci.yml', 'utf8')).toContain('test "$n" -eq 4')
@@ -247,14 +247,12 @@ describe('/agents: the Live Coordination Timeline (spec 0050)', () => {
     expect(h).toContain('data-brand="kubernetes"')
     expect(h.match(/class="ct-item /g)).toHaveLength(4)
   })
-  it('keeps the timeline beside the coordination graph; the builder moved to /systems/sandboxes (IA v4), /agents links there', () => {
+  it('keeps the box builder off /agents; the builder moved to /systems/sandboxes (IA v4), /agents links there', () => {
     const view: WorkbenchView = { state: 'off', canWrite: false, agents: [AGENT], providers: [], models: [], usage: null, notes: {} } as unknown as WorkbenchView
-    const studio = renderToStaticMarkup(createElement(AgentsStudioClient, { view, sheets: [], sheetsNote: null, runs }))
+    const studio = renderToStaticMarkup(createElement(AgentsStudioClient, { view, sheets: [], sheetsNote: null }))
     expect(studio).not.toContain('aria-label="Box Builder and templates"')
     expect(studio).not.toContain('cg-view-boxes')
     expect(studio).toContain('href="/systems/sandboxes"')
-    const graph = renderToStaticMarkup(createElement(AgentsStudioClient, { view, sheets: [], sheetsNote: null, initialView: 'graph', runs }))
-    expect(graph).toContain('Live Coordination Timeline')
   })
 })
 

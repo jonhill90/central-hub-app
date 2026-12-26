@@ -183,16 +183,13 @@ describe('the pages (spec 0062 / IA v4)', () => {
     expect(h).not.toContain('data-testid="harness-orrery"')
     expect(h).not.toContain('data-testid="harness-loop-lab"')
   })
-  it('/agents/builder and /agents/reviewer show the turn card and the holo card with no database', async () => {
+  it('/agents/builder and /agents/reviewer render Agent Profile v2 cleanly with no database', async () => {
     for (const agent of ['builder', 'reviewer']) {
-      // The AgentDetailDeck (turn card + holo card) now lives on the Activity tab; Overview opens first without it.
-      const first = renderToStaticMarkup(await AgentPage({ params: Promise.resolve({ agent }), searchParams: Promise.resolve({}) }))
-      expect(first).toContain('data-active-view="overview"')
-      expect(first).not.toContain('data-testid="agent-turn-card"')
-      const h = renderToStaticMarkup(await AgentPage({ params: Promise.resolve({ agent }), searchParams: Promise.resolve({ tab: 'activity' }) }))
-      expect(h).toContain('data-active-view="activity"')
-      expect(h).toContain('data-testid="agent-turn-card"')
-      expect(h).toContain('data-holo=')
+      const h = renderToStaticMarkup(await AgentPage({ params: Promise.resolve({ agent }), searchParams: Promise.resolve({}) }))
+      expect(h).toContain('apg-hero-card')
+      expect(h).toContain('data-testid="data-mode-toggle"')
+      expect(h).toContain('role="tablist"')
+      for (const tab of ['Overview', 'Chat', 'Screen', 'Experience', 'Access']) expect(h).toContain(`>${tab}</button>`)
     }
   })
 })

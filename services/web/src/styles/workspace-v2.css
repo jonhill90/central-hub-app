@@ -508,7 +508,7 @@ main:has(.chw) .ch-page-head p { min-width: 0; margin: 0; font-size: 13px; white
   /* /loops: filter bar and head keep their height, the graph rail and the drawing fill the rest of the viewport. */
   .hub-sf-page .hub-sf-panel > .lx { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; margin: 0; }
   .hub-sf-page .lx > * { flex: 0 0 auto; }
-  .hub-sf-page .lx > .lx-body { flex: 1 1 0; min-height: 0; align-items: stretch; grid-template-rows: minmax(0, auto) minmax(0, 1fr); }
+  .hub-sf-page .lx > .lx-body { flex: 1 1 0; min-height: 0; align-items: stretch; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   .hub-sf-page .lx-rail { position: static; max-height: 120px; min-height: 0; height: auto; overflow-x: auto; overflow-y: auto; }
   .hub-sf-page .lx-rail .lx-card { padding: 5px 9px; }
   .hub-sf-page .lx-rail .lx-card small, .hub-sf-page .lx-rail .lx-tags { display: none; }
@@ -524,7 +524,7 @@ main:has(.chw) .ch-page-head p { min-width: 0; margin: 0; font-size: 13px; white
   .hub-sf-page .lg-inspector { position: static; max-height: none; height: 100%; min-height: 0; }
 }
 @media (min-width: 1601px) and (min-height: 560px) {
-  .hub-sf-page .lx > .lx-body { grid-template-columns: 260px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .hub-sf-page .lx > .lx-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   .hub-sf-page .lx-rail { height: 100%; max-height: none; }
   .hub-sf-page .lx-rail .lx-card small, .hub-sf-page .lx-rail .lx-tags { display: revert; }
   .hub-sf-page .lx-rail ul { display: grid; }

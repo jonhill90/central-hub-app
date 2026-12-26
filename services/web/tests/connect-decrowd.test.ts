@@ -174,9 +174,9 @@ const LIVE_SOURCES: SkillSourcesView = {
 }
 
 describe('schemaVersion 6 sidebar drawers & workspace migration', () => {
-  it('defines the Build, Operate and System drawers with unique pathnames: Service Integrations, Identity & SSO and System Architecture in System, Approvals in Operate', () => {
+  it('defines the Build, Knowledge, Operate and System drawers with unique pathnames: Service Integrations, Identity & SSO and System Architecture in System, Approvals in Operate', () => {
     expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(6)
-    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['build', 'operate', 'system'])
+    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['build', 'knowledge', 'operate', 'system'])
     expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => [i.label, i.href])).toEqual([
       ['Home', '/'],
       ['Chat', '/chat'],
@@ -275,7 +275,7 @@ describe('schemaVersion 6 sidebar drawers & workspace migration', () => {
     expect(byId.get('sandboxes')).toMatchObject({ href: '/systems/sandboxes', group: 'system' })
     // Deleted item stays deleted; the v6 drawers lead, and the custom items' `connect` drawer stays
     expect(byId.has('dictionary')).toBe(false)
-    expect(out.navGroups.map((g) => g.id)).toEqual(['build', 'operate', 'system', 'connect'])
+    expect(out.navGroups.map((g) => g.id)).toEqual(['build', 'knowledge', 'operate', 'system', 'connect'])
   })
 })
 
@@ -618,6 +618,7 @@ describe('single-screen top-bar view switchers & UX-01..05 / Spec 0062 invariant
       'pg',
       'react',
       'react-dom',
+      'react-grid-layout',
       'yaml',
     ])
   })

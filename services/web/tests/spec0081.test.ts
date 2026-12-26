@@ -152,7 +152,7 @@ describe('Composable Agent Profile Builder & empirical benchmark matrix (spec 00
 describe('Native Workspace Studio document tree & sync indicator (spec 0081)', () => {
   it('supports block creation, recursive column insertion, update, move, duplicate, and delete', () => {
     expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(6)
-    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['build', 'operate', 'system'])
+    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['build', 'knowledge', 'operate', 'system'])
     expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => i.href)).toEqual(['/', '/chat', '/runs', '/agents'])
     expect(DEFAULT_PAGES.map((p) => p.id)).toEqual(['home', 'studio-overview', 'studio-whiteboard'])
     expect(BLOCK_CATALOG.some((b) => b.type === 'AgentProfileBuilder')).toBe(true)
@@ -305,7 +305,7 @@ describe('Spec 0081 public-repo hygiene and locked runtime dependencies', () => 
     }
     const pkg = JSON.parse(src('package.json'))
     expect(Object.keys(pkg.dependencies).sort()).toEqual([
-      '@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'yaml',
+      '@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'react-grid-layout', 'yaml',
     ])
     expect(pkg.devDependencies.tailwindcss).toBe('4.3.5')
     expect(pkg.devDependencies['@tailwindcss/postcss']).toBe('4.3.5')

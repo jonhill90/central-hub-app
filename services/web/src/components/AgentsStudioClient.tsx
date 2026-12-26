@@ -5,22 +5,18 @@
 // catalog are listed below the roster, each linking to its full page, so the page says something true with loop
 // control off. Spec 0042: the Skills tab is jonhill90/skills at the pinned commit, and a saved slug outside it is marked
 // unverified; the Box tab shows the agent's Job and NetworkPolicy as loop-engine builds them (GET .../box-spec).
-// Spec 0043: a view switch above it, Roster & Studio | Coordination Graph (?view=graph, kept in the address with
-// history.replaceState), the graph drawn by CoordinationGraphSvg.tsx from the same read and the /work board's tasks.
+// W25: /agents has one view, the roster's card grid. The old ?view=graph, ?view=builder and ?layout=sheet addresses are
+// ignored and show the same roster.
 // Spec 0046: Tools & MCP binds saved connectors to the agent (connector_ids), and the Box tab adds the Live Box & Watch
 // panel (AgentBoxWatch.tsx): launch, follow the event and log feed, send a command, stop.
 // Spec 0047: each roster card badges its primary model's lane (Subscription · acpx, Open-Weight · fast or API).
-// Spec 0050: a third view, Box Builder & Templates (?view=boxes, BoxTemplateBuilder.tsx), and the Live Coordination
-// Timeline (CoordinationTimeline.tsx) beside the Coordination Graph and the Box Builder.
 // Spec 0058: the page passes HUB_ENABLE_BOX_TTY down (boxTty), and the Box tab's panel adds the interactive terminal
 // and watch view when it is on.
-// Spec 0067: the Box Builder & Templates view moved to /systems (Infra); a link under the view switch points there, and
+// Spec 0067: the Box Builder & Templates view moved to /systems (Infra); a link in the roster bar points there, and
 // New Agent opens as a centered modal.
-// Roster default: full card grid (RosterGrid) with a 1-click Cards | Split Sheet toggle in the toolbar
-// (design spec fnv1a-7e19f85e 6A's AgentRosterSheet remains 1 click away or via ?layout=sheet).
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, ArrowLeft, Bot, Box, Boxes, Check, Columns2, Copy, Cpu, FileText, LayoutGrid, Lock, LockOpen, MessageSquare, Pin, Plus, Save, Search, ShieldCheck, Sparkles, Trash2, Wrench, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Bot, Box, Boxes, Check, Copy, Cpu, FileText, Lock, LockOpen, MessageSquare, Pin, Plus, Save, Search, ShieldCheck, Sparkles, Trash2, Wrench, X } from 'lucide-react'
 import {
   AGENT_STATUS_CHOICES, AGENT_TABS, BOX_RUNTIME_CHOICES, BOX_TARGET_CHOICES, MAX_DEPTH, SKILL_CATEGORIES, SKILLS_CATALOG, SKILLS_PINNED_REF, TEMPLATES, TOOLS,
   draftBody, filterSkills, formatRule, isPinnedSkill, money, newAgentBody, num, parseRule, toDraft, toggle,
@@ -28,10 +24,6 @@ import {
   type AgentDraft, type AgentTab, type BoxSpec, type SkillCategory, type WbAgent, type WbConnector, type WbModel, type WbProvider, type WorkbenchView,
 } from '@/lib/workbench-catalog'
 import { agentPath, boxSpecPath, send, sentence } from './workbench-api'
-import { CoordinationGraphView } from './CoordinationGraphSvg'
-import { CoordinationTimeline } from './CoordinationTimeline'
-import type { BoxTemplatesRead } from '@/lib/box-templates'
-import type { RunSummary } from '@/lib/hub'
 import { AgentBoxWatch } from './AgentBoxWatch'
 import { LaneBadge } from './LaneBadge'
 import { StarterBlueprints } from './StarterBlueprints'
@@ -40,11 +32,6 @@ import { STARTER_BLUEPRINTS, STARTER_STATUS } from '@/lib/starter-blueprints'
 import { BrandIcon } from './BrandIcon'
 import { agentSlug } from '@/lib/brand-icons'
 import { modelLane } from '@/lib/open-weight'
-import { cgFilter, nodeId, type CgFilter, type CoordinationWork } from '@/lib/coordination-graph'
-import { parseAgentsView, type AgentsRosterLayout, type AgentsView } from '@/lib/page-views'
-import { PageViewSwitcher, usePageView, type PageViewTab } from './PageViewSwitcher'
-import { AgentRosterSheet } from './AgentRosterSheet'
-import { rosterEntries, type GraphAgents } from '@/lib/agent-roster'
 
 /** An agent sheet from the catalog; its model, skills and tools when the page read them (the 6A sheet's Tools tab). */
 export interface SheetRef { id: string; name: string; purpose: string; model?: string | null; skills?: string[]; tools?: string[] }
@@ -61,32 +48,15 @@ export function StatusPill({ status }: { status: string }) {
   return <span className={`wb-pill st-${status}`}><span className="wb-dot" aria-hidden="true" />{status}</span>
 }
 
-export type { AgentsView, AgentsRosterLayout }
-
-/** The address with one query value set, or dropped when null; the others kept. */
-function remember(values: Record<string, string | null>) {
-  const u = new URL(window.location.href)
-  for (const [k, v] of Object.entries(values)) { if (v === null) u.searchParams.delete(k); else u.searchParams.set(k, v) }
-  window.history.replaceState(window.history.state, '', u)
-}
-
-export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, initialTab, initialNew, work, initialView = 'roster', initialFilter, initialLayout = 'cards', runs = null, boxTty = false, roster = null, builder = null, agentGraphs = [] }: {
+export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, initialTab, initialNew, boxTty = false, roster = null }: {
   view: WorkbenchView; sheets: SheetRef[]; sheetsNote: string | null; initialAgent?: string; initialTab?: AgentTab; initialNew?: boolean
-  work?: CoordinationWork; initialView?: AgentsView; initialFilter?: string; initialLayout?: AgentsRosterLayout
-  /** The roster's live card grid (server-rendered) and the Profile Builder; each fills its top-bar tab. With no `roster`,
-   *  the Roster tab is the studio itself (the workbench agents' list and editor). */
-  roster?: ReactNode; builder?: ReactNode
-  /** Spec 0050: the recent loop runs for the timeline. The box templates are /systems' since spec 0067 (unused here). */
-  templates?: BoxTemplatesRead; runs?: RunSummary[] | null
+  /** The roster's live card grid (server-rendered). With no `roster`, the page is the studio itself (the workbench
+   *  agents' list and editor). */
+  roster?: ReactNode
   /** Spec 0058: HUB_ENABLE_BOX_TTY, read by the page on this request: the Box tab's terminal and watch view. */
   boxTty?: boolean
-  /** 6A: the graphs' node → agent maps, for the sheet's Runs tab. */
-  agentGraphs?: readonly GraphAgents[]
 }) {
-  const [mode, selectMode] = usePageView<AgentsView>(initialView, parseAgentsView, 'roster')
-  const [rosterLayout, setRosterLayout] = useState<AgentsRosterLayout>(initialLayout)
-  const pickLayout = (next: AgentsRosterLayout) => { setRosterLayout(next); remember({ layout: next === 'cards' ? null : next }) }
-  // The Roster tab shows the card grid; a card's edit link (?agent=, ?new=1) or the button below opens the studio editor.
+  // The page shows the card grid; a card's edit link (?agent=, ?new=1) or the button below opens the studio editor.
   const [editing, setEditing] = useState(Boolean(initialAgent) || Boolean(initialNew))
   useEffect(() => { if (initialAgent || initialNew) setEditing(true) }, [initialAgent, initialNew])
   const studio = editing || !roster
@@ -110,55 +80,27 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
     setAgents(rest); setSelected(rest[0]?.agent_id ?? null); setNotice(`Deleted ${id}.`)
   }
   const pick = (id: string) => { setSelected(id); setNotice(null) }
-  const timeline = <CoordinationTimeline initial={{ tasks: work?.tasks ?? null, events: work?.events ?? [], runs, boxes: null }} agents={agents} models={view.models} providers={view.providers} live={view.state === 'on'} />
-  const tabs: readonly PageViewTab<AgentsView>[] = [
-    { id: 'roster', label: 'Roster', badge: roster || live ? agents.length || undefined : undefined },
-    { id: 'graph', label: 'Coordination Graph' },
-    ...(builder ? [{ id: 'builder' as const, label: 'Profile Builder' }] : []),
-  ]
-  const entries = useMemo(() => rosterEntries(live ? agents : null, sheets), [live, agents, sheets])
-  const editInStudio = (id: string) => { setSelected(id); setTab('identity'); setNotice(null); setEditing(true); selectMode('roster'); remember({ agent: id, filter: null }) }
+  const boxesLink = <Link className="ag-boxes-link" href="/systems/sandboxes" data-testid="agents-boxes-link"><Boxes size={15} aria-hidden="true" />Sandboxes &amp; Boxes →</Link>
 
   return (
     <>
     <div className="hub-sf-fill" data-testid="agents-views">
-    <PageViewSwitcher tabs={tabs} active={mode} onSelect={selectMode} ariaLabel="Agents views" idPrefix="agents" testId="agents-view-switcher"
-      trailing={<Link className="ag-boxes-link" href="/systems/sandboxes" data-testid="agents-boxes-link"><Boxes size={15} aria-hidden="true" />Sandboxes &amp; Boxes →</Link>} />
-    {mode === 'graph' ? (
-      <div role="tabpanel" id="agents-panel-graph" aria-labelledby="agents-tab-graph" className="hub-sf-scroll">
-        <div className="ag-with-timeline">
-          <CoordinationGraphView view={view} agents={agents} work={work} initialFilter={cgFilter(initialFilter)}
-            initialSelected={initialAgent && agents.some((a) => a.agent_id === initialAgent) ? nodeId('agent', initialAgent) : null}
-            onEdit={editInStudio} onFilter={(f: CgFilter) => remember({ filter: f === 'all' ? null : f })} />
-          {timeline}
-        </div>
-      </div>
-    ) : mode === 'builder' && builder ? (
-      <div role="tabpanel" id="agents-panel-builder" aria-labelledby="agents-tab-builder" className="hub-sf-scroll" data-testid="agents-profile-builder">{builder}</div>
-    ) : !studio ? (
-      <div role="tabpanel" id="agents-panel-roster" aria-labelledby="agents-tab-roster" className="hub-sf-fill ag-md-pane" data-testid="agents-roster-pane" data-layout={rosterLayout}>
+    {!studio ? (
+      <div className="hub-sf-fill ag-md-pane" data-testid="agents-roster-pane">
         <div className="ag-roster-bar">
           <button type="button" className="btn sm" data-testid="agents-open-studio" onClick={() => setEditing(true)}><Wrench size={15} aria-hidden="true" />Edit workbench agents</button>
           <button type="button" className="btn primary sm" disabled={!view.canWrite} title={view.canWrite ? 'Create a workbench agent' : READ_ONLY} onClick={() => { setEditing(true); setDrawer(true) }}><Plus size={15} aria-hidden="true" />New Agent</button>
           {!live && <span className="muted small">{absenceText(view)}</span>}
-          <div className="ag-layout-switch" role="group" aria-label="Roster layout" data-testid="agents-roster-layout">
-            <button type="button" className={`ag-layout-btn${rosterLayout === 'cards' ? ' on' : ''}`} aria-pressed={rosterLayout === 'cards'} data-testid="agents-layout-cards" onClick={() => pickLayout('cards')}>
-              <LayoutGrid size={14} aria-hidden="true" />Cards
-            </button>
-            <button type="button" className={`ag-layout-btn${rosterLayout === 'sheet' ? ' on' : ''}`} aria-pressed={rosterLayout === 'sheet'} data-testid="agents-layout-sheet" onClick={() => pickLayout('sheet')}>
-              <Columns2 size={14} aria-hidden="true" />Split Sheet
-            </button>
-          </div>
+          {boxesLink}
         </div>
-        {rosterLayout === 'cards' ? (
-          <div className="hub-sf-scroll ag-cards-pane" data-testid="agents-cards-pane">{roster}</div>
-        ) : (
-          <AgentRosterSheet entries={entries} workbench={live ? agents : null} runs={runs} map={agentGraphs} note={sheetsNote} onEdit={editInStudio} />
-        )}
+        <div className="hub-sf-scroll ag-cards-pane" data-testid="agents-cards-pane">{roster}</div>
       </div>
     ) : (
-    <div role="tabpanel" id="agents-panel-roster" aria-labelledby="agents-tab-roster" className="hub-sf-scroll">
-    {roster && <div className="ag-roster-bar"><button type="button" className="btn sm" data-testid="agents-back-to-roster" onClick={() => setEditing(false)}><ArrowLeft size={15} aria-hidden="true" />Roster</button></div>}
+    <div className="hub-sf-scroll">
+    <div className="ag-roster-bar">
+      {roster && <button type="button" className="btn sm" data-testid="agents-back-to-roster" onClick={() => setEditing(false)}><ArrowLeft size={15} aria-hidden="true" />Roster</button>}
+      {boxesLink}
+    </div>
     <div className="wb-studio">
       <aside className="wb-roster" aria-label="Agents">
         <div className="wb-ro-head">
@@ -240,7 +182,7 @@ export function AgentsStudioClient({ view, sheets, sheetsNote, initialAgent, ini
 
 /** Why there is no live workbench: loop control off, no session, or the agents' read failed. */
 function absenceText(view: WorkbenchView): string {
-  return view.state === 'off' ? 'Loop control is off: LOOP_ENGINE_API_URL is not set, so the app keeps no workbench agents. The agent sheets on the left still open.'
+  return view.state === 'off' ? 'Loop control is off: LOOP_ENGINE_API_URL is not set, so the app keeps no workbench agents. The agent sheets still open.'
     : view.state === 'signed_out' ? 'Sign in to read the workbench.'
     : `The workbench agents cannot be read: ${view.notes.agents ?? 'loop-engine could not be reached'}.`
 }

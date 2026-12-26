@@ -1,5 +1,5 @@
 // Design System Core & Studio Speedrun Engine (design spec fnv1a-7e19f85e, `src/lib/design-spec.json`): the linear-mono
-// theme (10A), the 44px top bar (2A), four pins and the Build, Operate and System drawers in schemaVersion 6 (1A), new
+// theme (10A), the 44px top bar (2A), four pins and the Build, Knowledge, Operate and System drawers in schemaVersion 6 (1A), new
 // route pages as a full widget grid (9C), and the Design Speedrun engine in /studio (16Y).
 import { describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
@@ -173,16 +173,18 @@ describe('2A: the 44px slim top bar', () => {
   })
 })
 
-describe('1A: four pins and the Build, Operate and System drawers (schemaVersion 6)', () => {
+describe('1A: four pins and the Build, Knowledge, Operate and System drawers (schemaVersion 6)', () => {
   const group = (g: string) => DEFAULT_NAV_ITEMS.filter((i) => i.group === g).map((i) => [i.label, i.href])
 
-  it('pins Home, Chat, Runs and Agents, and fills the three drawers exactly', () => {
+  it('pins Home, Chat, Runs and Agents, and fills the four drawers exactly', () => {
     expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(6)
     expect(group('core')).toEqual([['Home', '/'], ['Chat', '/chat'], ['Runs', '/runs'], ['Agents', '/agents']])
-    expect(DEFAULT_NAV_GROUPS.map((g) => [g.id, g.label, g.defaultOpen])).toEqual([['build', 'Build', false], ['operate', 'Operate', false], ['system', 'System', false]])
+    expect(DEFAULT_NAV_GROUPS.map((g) => [g.id, g.label, g.defaultOpen])).toEqual([['build', 'Build', false], ['knowledge', 'Knowledge', false], ['operate', 'Operate', false], ['system', 'System', false]])
     expect(group('build')).toEqual([
-      ['Work', '/work'], ['Workflows', '/loops'], ['Studio', '/studio'], ['API & Developer', '/developer/api'], ['Notebook', '/notebook'],
-      ['Library & Context', '/knowledge/library'], ['Memories', '/knowledge/memories'], ['Dictionary', '/dictionary'], ['Fact Graph', '/facts'], ['Signals', '/signals'],
+      ['Work', '/work'], ['Workflows', '/loops'], ['Studio', '/studio'], ['API & Developer', '/developer/api'],
+    ])
+    expect(group('knowledge')).toEqual([
+      ['Notebook', '/notebook'], ['Library & Context', '/knowledge/library'], ['Memories', '/knowledge/memories'], ['Dictionary', '/dictionary'], ['Fact Graph', '/facts'], ['Signals', '/signals'],
     ])
     expect(group('operate')).toEqual([
       ['Approvals', '/operations/approvals'], ['AI Models', '/connect'], ['Agent Harnesses', '/connect/harnesses'], ['Skills & MCP', '/connect/extensions'], ['Guardrails & Vault', '/connect/guardrails'],
@@ -190,7 +192,8 @@ describe('1A: four pins and the Build, Operate and System drawers (schemaVersion
     expect(group('system')).toEqual([
       ['Systems & Fleet', '/systems'], ['Sandboxes', '/systems/sandboxes'], ['Service Integrations', '/connect/systems'], ['Identity & SSO', '/connect/identity'], ['System Architecture', '/harness'],
     ])
-    expect(DEFAULT_NAV_GROUPS.map((g) => g.label)).toEqual(designShell().drawers)
+    // W25 added Knowledge to the design spec's three drawers.
+    expect(DEFAULT_NAV_GROUPS.map((g) => g.label).filter((l) => l !== 'Knowledge')).toEqual(designShell().drawers)
     expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => i.label)).toEqual(designShell().pinned)
     // every v5 item survives with its id and pathname
     expect(DEFAULT_NAV_ITEMS.map((i) => `${i.id} ${i.href}`).sort()).toEqual(LEGACY_V5_NAV_ITEMS.map((i) => `${i.id} ${i.href}`).sort())
@@ -244,7 +247,7 @@ describe('1A: four pins and the Build, Operate and System drawers (schemaVersion
     expect(out.navItems[out.navItems.length - 1]).toEqual(custom)
     expect(out.navItems.filter((i) => i.group === 'core').map((i) => i.id)).toEqual(['my-pin', 'home', 'chat', 'runs', 'agents'])
     // v6 drawers lead; the drawer the edited Systems item still uses and the custom drawer stay; unused v5 drawers go
-    expect(out.navGroups.map((g) => g.id)).toEqual(['build', 'operate', 'system', 'infra', 'team-links'])
+    expect(out.navGroups.map((g) => g.id)).toEqual(['build', 'knowledge', 'operate', 'system', 'infra', 'team-links'])
     expect(out.theme).toBe('azure')
     expect(upgradeV5ToV6(out)).toEqual(out)
     expect(upgradeV5ToV6(upgradeV5ToV6(out))).toEqual(out)
@@ -341,7 +344,7 @@ describe('16Y: the Design Speedrun engine in /studio', () => {
     const files = ['src/lib/design-spec.ts', 'src/components/StudioSpeedrunEngine.tsx', 'src/components/studio/StudioWorkspaceClient.tsx', 'src/app/studio/page.tsx', 'src/lib/page-views.ts', 'src/lib/hub-workspace-doc.ts', 'src/components/TopBarTools.tsx', 'src/styles/workspace-v2.css']
     for (const f of files) expect(src(f), f).not.toMatch(HEX)
     const pkg = JSON.parse(src('package.json'))
-    expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'yaml'])
+    expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'react-grid-layout', 'yaml'])
     const LEAK = new RegExp(['/' + 'Users/', 'agent-' + 'notebook', 'ts' + '\\.net', '\\b10\\.\\d+\\.\\d+\\.\\d+', '\\b100\\.\\d+\\.\\d+\\.\\d+', '\\b192\\.168\\.\\d+\\.\\d+', '\\bJ' + 'on\\b'].join('|'))
     for (const f of [...files, 'src/lib/speedrun-pack-v1.json', 'src/lib/design-spec.json']) expect(LEAK.test(src(f)), f).toBe(false)
   })

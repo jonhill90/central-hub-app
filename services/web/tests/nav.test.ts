@@ -41,10 +41,11 @@ describe('nav builder', () => {
 // Operate, System) and the top bar's breadcrumb.
 describe('grouped workbench menu (spec 0034 + IA v4)', () => {
   const nav = buildNav(loadCatalog('catalog'))
-  it('groups the workspaces 1:1 with IA v6 (Core, Build, Operate, System), each page once', () => {
+  it('groups the workspaces 1:1 with IA v6 (Core, Build, Knowledge, Operate, System), each page once', () => {
     expect(nav.sections.map((s) => [s.label, s.links.map((l) => `${l.label} ${l.href}`)])).toEqual([
       ['Core', ['Home /', 'Chat /chat', 'Runs /runs', 'Agents /agents']],
-      ['Build', ['Work /work', 'Workflows /loops', 'Studio /studio', 'API & Developer /developer/api', 'Notebook /notebook', 'Library & Context /knowledge/library', 'Memories /knowledge/memories', 'Dictionary /dictionary', 'Fact Graph /facts', 'Signals /signals']],
+      ['Build', ['Work /work', 'Workflows /loops', 'Studio /studio', 'API & Developer /developer/api']],
+      ['Knowledge', ['Notebook /notebook', 'Library & Context /knowledge/library', 'Memories /knowledge/memories', 'Dictionary /dictionary', 'Fact Graph /facts', 'Signals /signals']],
       ['Operate', ['Approvals /operations/approvals', 'AI Models /connect', 'Agent Harnesses /connect/harnesses', 'Skills & MCP /connect/extensions', 'Guardrails & Vault /connect/guardrails']],
       ['System', ['Systems & Fleet /systems', 'Sandboxes /systems/sandboxes', 'Service Integrations /connect/systems', 'Identity & SSO /connect/identity', 'System Architecture /harness']],
     ])

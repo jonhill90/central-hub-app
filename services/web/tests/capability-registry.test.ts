@@ -207,6 +207,7 @@ describe('CapabilityRegistryPanel UI & /systems?view=capabilities placement', ()
       'pg',
       'react',
       'react-dom',
+      'react-grid-layout',
       'yaml',
     ])
   })

@@ -1625,11 +1625,16 @@ body {
 }
 
 .tkr-thread-acts {
-  display: inline-flex;
+  display: none;
   align-items: center;
   gap: 1px;
   padding-right: 4px;
   flex-shrink: 0;
+}
+
+.tkr-thread-row:hover .tkr-thread-acts,
+.tkr-thread-row:focus-within .tkr-thread-acts {
+  display: inline-flex;
 }
 
 .tkr-thread-rename {

@@ -202,18 +202,15 @@ describe('6A: /agents master-detail, compact roster + tabbed sheet', () => {
     expect(graphAgents(BUNDLED_GRAPHS).length).toBeGreaterThan(0)
   })
 
-  it('renders the live roster card grid by default with a Cards | Split Sheet toggle, and Split Sheet renders Overview | Tools | Memory | Runs', () => {
+  it('renders only the roster card grid on /agents, and the sheet component still draws Overview | Tools | Memory | Runs', () => {
     expect(SHEET_TABS.map((t) => t.label)).toEqual(DESIGN_SPEC.spec.agents.sheetTabs)
     const cards = html(createElement(AgentsStudioClient, { view: OFF, sheets: SHEETS, sheetsNote: null, roster: createElement('p', null, 'deck') }))
     expect(cards).toContain('data-testid="agents-roster-pane"')
-    expect(cards).toContain('data-testid="agents-roster-layout"')
-    expect(cards).toMatch(/aria-pressed="true"[^>]*data-testid="agents-layout-cards"/)
     expect(cards).toContain('data-testid="agents-cards-pane"')
     expect(cards).toContain('<p>deck</p>')
-    expect(cards).not.toContain('data-testid="agents-master-detail"')
+    for (const gone of ['agents-roster-layout', 'agents-master-detail', 'agents-view-switcher']) expect(cards).not.toContain(gone)
 
-    const h = html(createElement(AgentsStudioClient, { view: OFF, sheets: SHEETS, sheetsNote: null, initialLayout: 'sheet', roster: createElement('p', null, 'deck') }))
-    expect(h).toContain('data-testid="agents-roster-pane"')
+    const h = html(createElement(AgentRosterSheet, { entries: rosterEntries(null, SHEETS), workbench: null, runs: [], map: [], onEdit: () => {} }))
     expect(h).toMatch(/class="ag-md hub-sf-split" data-testid="agents-master-detail"/)
     expect(h.indexOf('data-testid="agents-roster-list"')).toBeLessThan(h.indexOf('data-testid="agents-sheet-panel"'))
     expect(h.match(/data-roster-agent="/g)).toHaveLength(2)
@@ -225,7 +222,7 @@ describe('6A: /agents master-detail, compact roster + tabbed sheet', () => {
   })
 
   it('shows a workbench agent with its ceilings, and an agent without a sheet links to the studio, not a 404', () => {
-    const h = html(createElement(AgentsStudioClient, { view: ON, sheets: SHEETS, sheetsNote: null, initialLayout: 'sheet', roster: createElement('p', null, 'deck') }))
+    const h = html(createElement(AgentRosterSheet, { entries: rosterEntries(ON.agents, SHEETS), workbench: ON.agents, runs: [], map: [], onEdit: () => {} }))
     expect(h).toContain('30 req/min · 100,000 tokens/day')
     expect(h).toContain('k8s-job on c1')
     const solo = html(createElement(AgentRosterSheet, { entries: rosterEntries([wbAgent({ agent_id: 'solo', display_name: 'Solo' })], []), workbench: [wbAgent({ agent_id: 'solo', display_name: 'Solo' })], runs: [], map: [], onEdit: () => {} }))
@@ -234,14 +231,9 @@ describe('6A: /agents master-detail, compact roster + tabbed sheet', () => {
     expect(solo).toContain('Edit in studio')
   })
 
-  it('keeps ?view=graph and ?view=builder and the /agents/[agent] route, all Screenfit', () => {
-    const graph = html(createElement(AgentsStudioClient, { view: OFF, sheets: [], sheetsNote: null, initialView: 'graph', roster: createElement('p', null, 'deck') }))
-    expect(graph).toContain('id="agents-panel-graph"')
-    expect(graph).not.toContain('data-testid="agents-master-detail"')
-    const builder = html(createElement(AgentsStudioClient, { view: OFF, sheets: [], sheetsNote: null, initialView: 'builder', roster: createElement('p', null, 'deck'), builder: createElement('p', null, 'forge') }))
-    expect(builder).toContain('data-testid="agents-profile-builder"')
+  it('keeps the /agents/[agent] route and the /agents roster Screenfit', () => {
     expect(src('src/app/agents/[agent]/page.tsx')).toContain('className="hub-sf-page"')
-    expect(src('src/app/agents/page.tsx')).toContain('agentGraphs={map}')
+    expect(src('src/app/agents/page.tsx')).toContain('className="hub-sf-page"')
     const css = src('src/styles/workspace-v2.css')
     expect(css).toContain('.hub-sf-page .ag-md.hub-sf-split { grid-template-columns: 260px minmax(0, 1fr); }')
   })
@@ -361,6 +353,6 @@ describe('guardrails for the changed files', () => {
   })
   it('adds no runtime dependency', () => {
     const pkg = JSON.parse(src('package.json'))
-    expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'yaml'])
+    expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'react-grid-layout', 'yaml'])
   })
 })

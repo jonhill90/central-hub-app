@@ -157,7 +157,7 @@ const LIVE_HARNESS: HarnessView = {
 }
 
 describe('IA v6 schemaVersion 6 sidebar, SSR_SIDE_LINKS=4, and 1:1 nav.ts sync', () => {
-  it('defines 4 pinned core links, 3 default-closed drawers, and 24 unique pathnames with zero query strings', () => {
+  it('defines 4 pinned core links, 4 default-closed drawers, and 24 unique pathnames with zero query strings', () => {
     expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(6)
 
     const core = DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core')
@@ -170,6 +170,7 @@ describe('IA v6 schemaVersion 6 sidebar, SSR_SIDE_LINKS=4, and 1:1 nav.ts sync',
 
     expect(DEFAULT_NAV_GROUPS).toEqual([
       { id: 'build', label: 'Build', icon: 'hammer', defaultOpen: false },
+      { id: 'knowledge', label: 'Knowledge', icon: 'book', defaultOpen: false },
       { id: 'operate', label: 'Operate', icon: 'activity', defaultOpen: false },
       { id: 'system', label: 'System', icon: 'server', defaultOpen: false },
     ])
@@ -199,6 +200,7 @@ describe('IA v6 schemaVersion 6 sidebar, SSR_SIDE_LINKS=4, and 1:1 nav.ts sync',
     expect(nav.sections.map((s) => [s.id, s.label])).toEqual([
       ['core', 'Core'],
       ['build', 'Build'],
+      ['knowledge', 'Knowledge'],
       ['operate', 'Operate'],
       ['system', 'System'],
     ])

@@ -447,7 +447,7 @@ describe('the decks each route mounts (spec 0054)', () => {
     expect(readFileSync('src/lib/hub-activity-stream.ts', 'utf8')).not.toMatch(/Date\.now\(\)|Math\.random|fetch\(/)
     const pkg = JSON.parse(readFileSync('package.json', 'utf8'))
     // Spec 0058 added the box terminal's xterm.js and its fit addon, loaded only in the browser by BoxTerminal.tsx.
-    expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'yaml'])
+    expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'react-grid-layout', 'yaml'])
   })
 })
 

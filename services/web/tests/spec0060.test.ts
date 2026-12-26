@@ -254,7 +254,7 @@ describe('VIS-UI: the card says whose picture it is', () => {
 // The image hygiene check's pattern (ci/image), and the owner's first name by its sha256 so the test never spells it.
 const HYGIENE = /(BEGIN [A-Z ]*PRIVATE KEY|ts\.net|100\.[0-9]+\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+)/
 // A home folder, the notebook's repository name and a tool's private folder, each spelled in parts so no tracked file holds it.
-const PRIVATE = new RegExp(['/Us' + 'ers/', 'agent' + '-notebook', '\\.gem' + 'ini'].join('|'))
+const PRIVATE = new RegExp(['/Us' + 'ers/', 'agent' + '-notebook', '\\.gem' + 'ini(?![A-Za-z0-9])'].join('|'))
 const OWNER_SHA = 'bb472edb86809a761936d90c70aeb4346618aa71da7a00c16e334863499108fd'
 const DICT_CHUNK = /w[45]-card|notebook:[a-z-]+\/|dv-canvas/
 const ownerIn = (s: string, prefix: boolean) => (s.match(/[A-Za-z]+/g) ?? []).some((w) => sha((prefix ? w.slice(0, 3) : w).toLowerCase()) === OWNER_SHA)

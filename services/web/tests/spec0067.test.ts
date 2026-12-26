@@ -36,8 +36,8 @@ const LEAK = new RegExp(['/' + 'Users/', 'agent-' + 'notebook', '\\.' + 'gemini'
 
 describe('the side menu synced with IA v4 (spec 0067 + IA v4)', () => {
   const nav = buildNav(loadCatalog('catalog'))
-  it('has Core and the three IA v6 drawers with 24 sidebar links + Preferences in account, and /harness named System Architecture', () => {
-    expect(nav.sections.map((s) => s.label)).toEqual(['Core', 'Build', 'Operate', 'System'])
+  it('has Core and the four IA v6 drawers with 24 sidebar links + Preferences in account, and /harness named System Architecture', () => {
+    expect(nav.sections.map((s) => s.label)).toEqual(['Core', 'Build', 'Knowledge', 'Operate', 'System'])
     const links = nav.sections.flatMap((s) => s.links)
     expect(links).toHaveLength(24)
     expect(links.map((l) => l.href)).toEqual([
@@ -399,7 +399,7 @@ describe('the Pin\'s geometry and Send to /work (spec 0067)', () => {
 describe('spec 0067\'s rules', () => {
   it('adds no package and names no hex colour, private host, path or person in its files', () => {
     const pkg = JSON.parse(src('package.json'))
-    expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'yaml'])
+    expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'react-grid-layout', 'yaml'])
     const files = ['src/lib/backlog.ts', 'src/lib/systems-overview.ts', 'src/lib/nav.ts', 'src/lib/feedback-pins.ts', 'src/components/PinFeedbackOverlay.tsx',
       'src/app/systems/page.tsx', 'src/app/work/page.tsx', 'tests/spec0067.test.ts']
     for (const f of files) {

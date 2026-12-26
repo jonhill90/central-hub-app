@@ -1,0 +1,66 @@
+{
+  "schema_version": "1",
+  "id": "paperclip",
+  "name": "Paperclip",
+  "version": "1.0.0",
+  "license": "MIT",
+  "description": "Read-only Paperclip orchestration integration for board queues, agent assignments, and run timelines.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "http",
+      "method": "GET",
+      "path": "/api/health",
+      "expected_status": 200
+    },
+    "auth": {
+      "type": "bearer",
+      "url_env": "${PAPERCLIP_API_URL}",
+      "token": "${PAPERCLIP_API_TOKEN}"
+    },
+    "actions": [
+      {
+        "id": "paperclip_status",
+        "summary": "Check Paperclip server health and active queues (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "paperclip_tasks",
+        "summary": "List queued and in-progress agent tasks (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "paperclip-stats",
+      "primitive": "stat-strip",
+      "title": "Queue Summary"
+    },
+    {
+      "id": "paperclip-tasks",
+      "primitive": "data-table",
+      "title": "Task Board"
+    },
+    {
+      "id": "paperclip-timeline",
+      "primitive": "timeline",
+      "title": "Run Timeline"
+    }
+  ],
+  "room": {
+    "slug": "paperclip"
+  },
+  "skill_path": "SKILL.md",
+  "deploy": {
+    "supported": false
+  },
+  "tags": [
+    "paperclip",
+    "orchestration",
+    "tasks",
+    "agents",
+    "foss"
+  ]
+}

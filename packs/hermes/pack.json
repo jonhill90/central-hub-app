@@ -1,0 +1,71 @@
+{
+  "schema_version": "1",
+  "id": "hermes",
+  "name": "Hermes Agent",
+  "version": "1.0.0",
+  "license": "MIT",
+  "description": "Read-only Hermes Agent harness integration for gateway health, ACP session discovery, and skill inventory.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "http-loopback",
+      "method": "GET",
+      "path": "/health",
+      "expected_status": 200
+    },
+    "auth": {
+      "type": "bearer",
+      "url_env": "${HERMES_API_URL}",
+      "token": "${HERMES_API_TOKEN}"
+    },
+    "actions": [
+      {
+        "id": "hermes_status",
+        "summary": "Check Hermes CLI availability and gateway health (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "hermes_sessions",
+        "summary": "List active and recent Hermes agent sessions (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "hermes_skills",
+        "summary": "List registered Hermes skills and tool capabilities (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "hermes-stats",
+      "primitive": "stat-strip",
+      "title": "Hermes Status"
+    },
+    {
+      "id": "hermes-sessions-table",
+      "primitive": "data-table",
+      "title": "Agent Sessions"
+    },
+    {
+      "id": "hermes-logs",
+      "primitive": "log-stream",
+      "title": "Gateway Activity"
+    }
+  ],
+  "room": {
+    "slug": "hermes"
+  },
+  "skill_path": "SKILL.md",
+  "deploy": {
+    "supported": false
+  },
+  "tags": [
+    "hermes",
+    "harness",
+    "acp",
+    "agents",
+    "foss"
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "schema_version": "1",
+  "id": "tailscale-dns",
+  "name": "Tailscale & Private DNS",
+  "version": "1.0.0",
+  "license": "BSD-3-Clause",
+  "description": "Read-only private overlay and Split DNS integration for node reachability, tailnet status, and DNS resolution checks.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "cli",
+      "command": "tailscale",
+      "args": ["status", "--json"],
+      "expected_exit_code": 0
+    },
+    "auth": {
+      "type": "oauth-or-local-cli",
+      "api_url_env": "${TAILSCALE_API_URL}",
+      "token": "${TAILSCALE_API_TOKEN}"
+    },
+    "actions": [
+      {
+        "id": "tailnet_status",
+        "summary": "Check tailnet peer connectivity and health (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "split_dns_check",
+        "summary": "Verify private Split DNS resolution against configured domains (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "tailnet-stats",
+      "primitive": "stat-strip",
+      "title": "Tailnet Health"
+    },
+    {
+      "id": "tailnet-peers",
+      "primitive": "status-list",
+      "title": "Peers & DNS"
+    }
+  ],
+  "room": {
+    "slug": "tailscale-dns"
+  },
+  "skill_path": "SKILL.md",
+  "deploy": {
+    "supported": false
+  },
+  "tags": [
+    "tailscale",
+    "dns",
+    "networking",
+    "private-mesh",
+    "foss"
+  ]
+}

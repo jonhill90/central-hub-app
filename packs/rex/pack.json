@@ -1,0 +1,65 @@
+{
+  "schema_version": "1",
+  "id": "rex",
+  "name": "Rex",
+  "version": "1.0.0",
+  "license": "MIT",
+  "description": "Read-only Rex session and window multiplexer integration for listing active agent tabs, panes, and health metadata.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "cli",
+      "command": "rex",
+      "args": ["--version"],
+      "expected_exit_code": 0
+    },
+    "auth": {
+      "type": "local-cli",
+      "binary_env": "${REX_CLI_BIN}"
+    },
+    "actions": [
+      {
+        "id": "rex_status",
+        "summary": "Check Rex CLI availability and daemon status (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "rex_windows",
+        "summary": "List active Rex sessions, windows, and tabs (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "rex-stats",
+      "primitive": "stat-strip",
+      "title": "Rex Status"
+    },
+    {
+      "id": "rex-windows",
+      "primitive": "status-list",
+      "title": "Sessions & Windows"
+    },
+    {
+      "id": "rex-actions",
+      "primitive": "action-bar",
+      "title": "Session Controls"
+    }
+  ],
+  "room": {
+    "slug": "rex"
+  },
+  "skill_path": "SKILL.md",
+  "deploy": {
+    "supported": false
+  },
+  "tags": [
+    "rex",
+    "control-plane",
+    "multiplexer",
+    "sessions",
+    "foss"
+  ]
+}

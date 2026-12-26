@@ -1,0 +1,66 @@
+{
+  "schema_version": "1",
+  "id": "kubernetes",
+  "name": "Kubernetes",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "description": "Read-only Kubernetes cluster integration for node readiness, workload status, and recent namespace events.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "http",
+      "method": "GET",
+      "path": "/readyz",
+      "expected_status": 200
+    },
+    "auth": {
+      "type": "kubeconfig-or-bearer",
+      "kubeconfig_env": "${KUBECONFIG}",
+      "token": "${KUBE_API_TOKEN}"
+    },
+    "actions": [
+      {
+        "id": "k8s_nodes",
+        "summary": "List cluster nodes and Ready conditions (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "k8s_workloads",
+        "summary": "List pods and deployments in allowed namespaces (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "k8s-stats",
+      "primitive": "stat-strip",
+      "title": "Cluster Health"
+    },
+    {
+      "id": "k8s-workloads",
+      "primitive": "data-table",
+      "title": "Workloads"
+    },
+    {
+      "id": "k8s-events",
+      "primitive": "log-stream",
+      "title": "Cluster Events"
+    }
+  ],
+  "room": {
+    "slug": "kubernetes"
+  },
+  "skill_path": "SKILL.md",
+  "deploy": {
+    "supported": false
+  },
+  "tags": [
+    "kubernetes",
+    "k8s",
+    "infrastructure",
+    "containers",
+    "foss"
+  ]
+}

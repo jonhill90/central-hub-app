@@ -1,0 +1,60 @@
+{
+  "schema_version": "1",
+  "id": "herdr",
+  "name": "Herdr",
+  "version": "1.0.0",
+  "license": "MIT",
+  "description": "Read-only Herdr terminal multiplexer integration for pane inventory, workspace status, and agent session discovery.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "cli",
+      "command": "herdr",
+      "args": ["--version"],
+      "expected_exit_code": 0
+    },
+    "auth": {
+      "type": "local-cli",
+      "binary_env": "${HERDR_CLI_BIN}"
+    },
+    "actions": [
+      {
+        "id": "herdr_status",
+        "summary": "Check Herdr CLI availability and version (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "herdr_panes",
+        "summary": "List active Herdr workspaces and panes (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "herdr-stats",
+      "primitive": "stat-strip",
+      "title": "Herdr Status"
+    },
+    {
+      "id": "herdr-panes",
+      "primitive": "status-list",
+      "title": "Workspaces & Panes"
+    }
+  ],
+  "room": {
+    "slug": "herdr"
+  },
+  "skill_path": "SKILL.md",
+  "deploy": {
+    "supported": false
+  },
+  "tags": [
+    "herdr",
+    "control-plane",
+    "multiplexer",
+    "terminals",
+    "foss"
+  ]
+}

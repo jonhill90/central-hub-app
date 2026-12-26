@@ -28,7 +28,8 @@ import { roomLayoutRequest } from '@/lib/studio-room-control'
 import { deriveKey, seal } from '@/lib/auth/crypto'
 import { loadConfig } from '@/lib/auth/config'
 import { SESSION_COOKIE } from '@/lib/auth/guard'
-import { StudioPresetsAndWidgets } from '@/components/studio/StudioPresetsAndWidgets'
+import { PackWidgetBlock } from '@/components/studio/PackWidgetBlock'
+import { makePackWidgetBlock } from '@/lib/hub-workspace-doc'
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el)
 const src = (f: string) => readFileSync(f, 'utf8')
@@ -238,31 +239,23 @@ describe('GET /api/v1/packs/widgets and StudioPresetsAndWidgets rendering (SPEC-
     expect(validateRoomBounds(added.x, added.y, added.w, added.h)).toBeNull()
 
     const markup = html(
-      createElement(StudioPresetsAndWidgets, {
-        initialWidgets: STUDIO_PRESETS[0].widgets,
+      createElement(PackWidgetBlock, {
+        block: makePackWidgetBlock(filtered[0], filtered[0].widgets[0], 4),
         initialPacks: packs,
-        initialPackSource: 'pack-manifests',
+        editControls: {
+          onResize: () => {},
+          onSwapKind: () => {},
+          onMove: () => {},
+          onDelete: () => {},
+        },
       }),
     )
-    expect(markup).toContain('data-testid="studio-presets-panel"')
-    expect(markup).toContain('data-testid="apply-preset-operator-command"')
-    expect(markup).toContain('data-testid="apply-preset-agent-fleet-wall"')
-    expect(markup).toContain('data-testid="apply-preset-minimal-focus"')
-    expect(markup).toContain('data-testid="studio-undo-btn"')
-    expect(markup).toContain('data-testid="theme-toggle-group"')
-    expect(markup).toContain('data-testid="density-toggle-group"')
-    expect(markup).toContain('Hill90 Dark')
-    expect(markup).toContain('Light')
-    expect(markup).toContain('Comfortable')
-    expect(markup).toContain('Compact')
-    expect(markup).toContain('data-testid="pack-widgets-grid"')
     expect(markup).toContain('data-pack-id="docker"')
-    expect(markup).toContain('data-pack-id="mem0-qdrant"')
-    expect(markup).toContain('data-pack-id="antigravity"')
-    expect(markup).toContain('data-pack-id="hermes"')
-    expect(markup).toContain('19 packs')
-    expect(markup).toContain('Move Docker Engine Summary left')
-    expect(markup).toContain('Remove Docker Engine Summary')
+    expect(markup).toContain('data-widget-kind="stat-strip"')
+    expect(markup).toContain('manifest_ready')
+    expect(markup).toContain('Change widget kind')
+    expect(markup).toContain('Change column span')
+    expect(packs).toHaveLength(19)
   })
 
   it('parses /studio?view=presets and sets theme/density attributes cleanly', () => {
@@ -424,7 +417,8 @@ describe('SPEC-0097 hygiene, zero hex literals, and locked runtime deps', () => 
     'src/lib/page-views.ts',
     'src/app/api/v1/packs/widgets/route.ts',
     'src/app/api/v1/studio/rooms/[roomId]/layout/route.ts',
-    'src/components/studio/StudioPresetsAndWidgets.tsx',
+    'src/components/studio/PackWidgetBlock.tsx',
+    'src/components/studio/FloatingStudioDock.tsx',
     'src/components/studio/StudioWorkspaceClient.tsx',
     'src/styles/tinker-v2.css',
     '../../docs/specs/0097-in-app-studio-presets-and-pack-widget-renderer.md',

@@ -28,6 +28,8 @@ interface HubWorkspaceContextValue {
   resetWorkspace: () => void
   studioOpen: boolean
   studioPageId: string
+  studioSuspended: boolean
+  setStudioSuspended: (v: boolean) => void
   openStudio: (pageId?: string) => void
   closeStudio: () => void
   setStudioPageId: (id: string) => void
@@ -47,6 +49,7 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
   const [future, setFuture] = useState<HubWorkspaceDoc[]>([])
   const [studioOpen, setStudioOpen] = useState(false)
   const [studioPageId, setStudioPageId] = useState('home')
+  const [studioSuspended, setStudioSuspended] = useState(false)
   const [filters, setFilters] = useState<HubFilters>({})
   const [savedTick, setSavedTick] = useState(0)
 
@@ -207,10 +210,14 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
 
   const openStudio = useCallback((pageId?: string) => {
     if (pageId) setStudioPageId(pageId)
+    setStudioSuspended(false)
     setStudioOpen(true)
   }, [])
 
-  const closeStudio = useCallback(() => setStudioOpen(false), [])
+  const closeStudio = useCallback(() => {
+    setStudioSuspended(false)
+    setStudioOpen(false)
+  }, [])
 
   const setFilter = useCallback((key: string, value: HubFilterValue) => {
     setFilters((prev) => {
@@ -259,6 +266,8 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
         resetWorkspace,
         studioOpen,
         studioPageId,
+        studioSuspended,
+        setStudioSuspended,
         openStudio,
         closeStudio,
         setStudioPageId,
@@ -285,6 +294,8 @@ const FALLBACK_CONTEXT: HubWorkspaceContextValue = {
   resetWorkspace: () => {},
   studioOpen: false,
   studioPageId: 'home',
+  studioSuspended: false,
+  setStudioSuspended: () => {},
   openStudio: () => {},
   closeStudio: () => {},
   setStudioPageId: () => {},

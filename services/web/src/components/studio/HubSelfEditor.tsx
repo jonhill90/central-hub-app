@@ -62,15 +62,19 @@ import {
 import {
   BLOCK_CATALOG,
   HUB_ICON_NAMES,
+  PACK_WIDGET_KINDS,
+  clampColSpan,
   deleteBlockById,
   duplicateBlockById,
   findBlockById,
   insertBlockAtTarget,
   insertBlockInColumn,
   makeBlock,
+  makePackWidgetBlock,
   moveBlockById,
   moveBlockToTarget,
   moveNavItem,
+  normalizePackWidgetKind,
   restoreBuiltInRoute,
   updateBlockById,
   type HubRouteSlotMode,
@@ -80,6 +84,7 @@ import {
   type HubNavItem,
   type HubThemePreset,
 } from '@/lib/hub-workspace-doc'
+import { STUDIO_PRESETS, filterPackWidgetGroups } from '@/lib/studio-presets'
 import type { TinkerLiveData } from '@/lib/tinker-data'
 import { TUTORIAL_STEPS, emitTutorialEvent, readTutorialProgress } from '@/lib/tutorial-progress'
 import {
@@ -90,6 +95,8 @@ import {
   type StudioDragPayload,
   type StudioDropIndicator,
 } from './HubBlockRenderer'
+import { presetToHubBlocks } from './FloatingStudioDock'
+import { usePackWidgetsCatalog } from './PackWidgetBlock'
 import { useHubWorkspace } from './HubWorkspaceProvider'
 import { TutorialHud } from './TutorialHud'
 
@@ -142,7 +149,7 @@ export const HUB_ICONS: Record<string, LucideIcon> = {
   heart: Heart,
 }
 
-type LeftTab = 'blocks' | 'outline' | 'nav'
+type LeftTab = 'blocks' | 'packs' | 'outline' | 'nav'
 type ViewportMode = 'desktop' | 'tablet' | 'phone'
 
 const THEMES: Array<{ id: HubThemePreset; label: string; swatch: string }> = [
@@ -154,7 +161,7 @@ const THEMES: Array<{ id: HubThemePreset; label: string; swatch: string }> = [
   { id: 'light', label: 'Clean Light', swatch: 'var(--swatch-light)' },
 ]
 
-export function HubSelfEditor({ liveData }: { liveData: TinkerLiveData }) {
+export function HubSelfEditor({ liveData, initialLeftTab = 'blocks' }: { liveData: TinkerLiveData; initialLeftTab?: LeftTab }) {
   const {
     doc,
     setDoc,
@@ -168,7 +175,10 @@ export function HubSelfEditor({ liveData }: { liveData: TinkerLiveData }) {
     closeStudio,
   } = useHubWorkspace()
 
-  const [leftTab, setLeftTab] = useState<LeftTab>('blocks')
+  const { packs: discoveredPacks, source: packSource } = usePackWidgetsCatalog()
+  const [packQuery, setPackQuery] = useState('')
+  const [activePackFilter, setActivePackFilter] = useState('all')
+  const [leftTab, setLeftTab] = useState<LeftTab>(initialLeftTab)
   const [viewport, setViewport] = useState<ViewportMode>('desktop')
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null)
   const [selectedNavItemId, setSelectedNavItemId] = useState<string | null>(null)
@@ -771,6 +781,7 @@ export function HubSelfEditor({ liveData }: { liveData: TinkerLiveData }) {
             {(
               [
                 { id: 'blocks', label: 'Blocks', Icon: Plus },
+                { id: 'packs', label: 'Packs', Icon: Plug },
                 { id: 'outline', label: 'Tree', Icon: Layers },
                 { id: 'nav', label: 'Nav', Icon: Navigation },
               ] as const
@@ -835,6 +846,108 @@ export function HubSelfEditor({ liveData }: { liveData: TinkerLiveData }) {
                     </div>
                   </div>
                 ))}
+              </div>
+            )}
+
+            {leftTab === 'packs' && (
+              <div className="flex flex-col gap-3" data-testid="studio-packs-catalog">
+                <div className="flex flex-col gap-1.5">
+                  <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                    Page Presets
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    {STUDIO_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        data-testid={`apply-preset-${preset.id}`}
+                        onClick={() => {
+                          const nextBlocks = presetToHubBlocks(preset)
+                          updateActiveBlocks(() => nextBlocks)
+                          setSelectedBlockId(null)
+                        }}
+                        className="flex cursor-pointer flex-col items-start gap-0.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-left transition-colors hover:border-[var(--accent)]"
+                      >
+                        <span className="text-xs font-medium text-[var(--text)]">{preset.label}</span>
+                        <span className="text-[10.5px] leading-snug text-[var(--muted)]">{preset.description}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="border-t border-[var(--border)] pt-2.5">
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                      Pack Widgets ({discoveredPacks.length} packs)
+                    </span>
+                    <span className="text-[10px] font-mono text-[var(--muted)]">{packSource}</span>
+                  </div>
+                  <input
+                    type="search"
+                    value={packQuery}
+                    onChange={(e) => setPackQuery(e.target.value)}
+                    placeholder="Filter packs or widgets…"
+                    aria-label="Filter pack widgets"
+                    className="hub-studio-input mb-2 w-full"
+                  />
+                  <select
+                    aria-label="Filter by integration pack"
+                    value={activePackFilter}
+                    onChange={(e) => setActivePackFilter(e.target.value)}
+                    className="hub-studio-select mb-2 w-full"
+                  >
+                    <option value="all">All packs ({discoveredPacks.length})</option>
+                    {discoveredPacks.map((pk) => (
+                      <option key={pk.pack_id} value={pk.pack_id}>
+                        {pk.name} ({pk.widget_count})
+                      </option>
+                    ))}
+                  </select>
+                  <div className="flex flex-col gap-2.5">
+                    {filterPackWidgetGroups(discoveredPacks, packQuery, activePackFilter).map((pk) => (
+                      <div key={pk.pack_id} data-pack-id={pk.pack_id}>
+                        <div className="mb-1 flex items-center justify-between text-[11px] font-medium text-[var(--text)]">
+                          <span>{pk.name}</span>
+                          <span className="text-[10px] font-mono text-[var(--muted)]">
+                            {pk.measured ? 'live' : pk.status}
+                          </span>
+                        </div>
+                        <div className="flex flex-col gap-1">
+                          {pk.widgets.map((spec) => (
+                            <button
+                              key={`${pk.pack_id}-${spec.id}`}
+                              type="button"
+                              onClick={() => {
+                                const blk = makePackWidgetBlock(
+                                  {
+                                    pack_id: pk.pack_id,
+                                    name: pk.name,
+                                    status: pk.status,
+                                    source: packSource,
+                                    measured: pk.measured,
+                                  },
+                                  {
+                                    id: spec.id,
+                                    title: spec.title,
+                                    primitive: spec.primitive,
+                                  },
+                                )
+                                updateActiveBlocks((bs) => [...bs, blk])
+                                setSelectedBlockId(blk.id)
+                              }}
+                              className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-left text-xs text-[var(--text)] hover:border-[var(--accent)]"
+                            >
+                              <span className="truncate">{spec.title}</span>
+                              <span className="shrink-0 font-mono text-[10px] text-[var(--muted)]">
+                                {spec.primitive}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
 
@@ -1304,6 +1417,10 @@ export function HubSelfEditor({ liveData }: { liveData: TinkerLiveData }) {
                     updateActiveBlocks((bs) => deleteBlockById(bs, id))
                     if (selectedBlockId === id) setSelectedBlockId(null)
                   },
+                  onUpdateProps: (id, patch) =>
+                    updateActiveBlocks((bs) =>
+                      updateBlockById(bs, id, (b) => ({ ...b, props: { ...b.props, ...patch } })),
+                    ),
                   onAddInColumn: (parentId, colIdx, type) => {
                     const nb = makeBlock(type)
                     updateActiveBlocks((bs) => insertBlockInColumn(bs, parentId, colIdx, nb))
@@ -1642,6 +1759,49 @@ function BlockInspector({
               onChange={(e) => onChange({ body: e.target.value })}
             />
           </Field>
+        </>
+      )}
+
+      {block.type === 'pack-widget' && (
+        <>
+          <Field label="Title">
+            <input className="hub-studio-input" value={String(p.title || '')} onChange={(e) => onChange({ title: e.target.value })} />
+          </Field>
+          <Field label="Pack ID">
+            <input className="hub-studio-input" value={String(p.packId || '')} onChange={(e) => onChange({ packId: e.target.value })} />
+          </Field>
+          <Field label="Widget ID">
+            <input className="hub-studio-input" value={String(p.widgetId || '')} onChange={(e) => onChange({ widgetId: e.target.value })} />
+          </Field>
+          <Field label="Widget Kind">
+            <select
+              className="hub-studio-select w-full"
+              value={normalizePackWidgetKind(p.kind)}
+              onChange={(e) => onChange({ kind: normalizePackWidgetKind(e.target.value) })}
+            >
+              {PACK_WIDGET_KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {k}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Column Span (1-12)">
+            <input
+              type="number"
+              min={1}
+              max={12}
+              className="hub-studio-input"
+              value={clampColSpan(p.colSpan, 4)}
+              onChange={(e) => onChange({ colSpan: clampColSpan(e.target.value, 4) })}
+            />
+          </Field>
+          <Field label="Description">
+            <input className="hub-studio-input" value={String(p.description || '')} onChange={(e) => onChange({ description: e.target.value })} />
+          </Field>
+          <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] text-[var(--muted)]">
+            Status badge is derived strictly from live <code>/api/v1/packs/widgets</code> telemetry (read-only).
+          </div>
         </>
       )}
 

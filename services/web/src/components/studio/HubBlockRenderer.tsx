@@ -70,6 +70,7 @@ import {
 } from '@/lib/studio-widget-helpers'
 import { useHubWorkspace } from './HubWorkspaceProvider'
 import { AgentSheetForge } from './AgentSheetForge'
+import { PackWidgetBlock } from './PackWidgetBlock'
 
 export const STUDIO_BLOCK_DRAG_MIME = 'application/x-central-hub-studio-item'
 
@@ -137,6 +138,7 @@ export interface BlockEditCallbacks {
   onMove: (id: string, delta: -1 | 1) => void
   onDuplicate: (id: string) => void
   onDelete: (id: string) => void
+  onUpdateProps?: (id: string, patch: Record<string, string | number>) => void
   onAddInColumn: (parentId: string, colIndex: number, type: HubBlockType) => void
   activeDrag?: StudioDragPayload | null
   dropIndicator?: StudioDropIndicator
@@ -1993,6 +1995,23 @@ export function HubBlockRenderer({
         </div>,
       )
     }
+
+    case 'pack-widget':
+      return wrap(
+        <PackWidgetBlock
+          block={block}
+          editControls={
+            edit
+              ? {
+                  onResize: (id, colSpan) => edit.onUpdateProps?.(id, { colSpan }),
+                  onSwapKind: (id, nextKind) => edit.onUpdateProps?.(id, { kind: nextKind }),
+                  onMove: edit.onMove,
+                  onDelete: edit.onDelete,
+                }
+              : undefined
+          }
+        />,
+      )
 
     default:
       return null

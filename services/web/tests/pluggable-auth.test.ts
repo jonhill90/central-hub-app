@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { NextRequest } from 'next/server'
+import { POST as loginPost } from '@/app/auth/login/route'
+import { proxy } from '@/proxy'
 import { isLoopbackHost, loadPluggableAuthConfig, resolveAuthMode } from '@/lib/auth/config'
 import { discover, forgetDiscovery, startLogin } from '@/lib/auth/flow'
-import { decide } from '@/lib/auth/guard'
+import { SESSION_COOKIE, decide } from '@/lib/auth/guard'
 import { createLocalSession, hashLocalPassword, localSessionKey, verifyLocalPassword, verifyLocalSession } from '@/lib/auth/local'
+import { viewerFrom } from '@/lib/viewer'
 
 describe('pluggable auth mode resolution and backward compatibility', () => {
   it('defaults to oidc when HUB_AUTH_MODE is unset and HUB_AUTH=oidc or OIDC env vars are set (c1 Keycloak compat)', () => {
@@ -165,6 +169,80 @@ describe('oidc mode with BYO .well-known/openid-configuration discovery + PKCE S
       mode: 'oidc',
       issuer: 'https://sso.example.test/realms/lab',
       clientId: 'central-hub-app',
+    })
+  })
+})
+
+describe('runtime integration: proxy.ts, POST /auth/login, and viewerFrom', () => {
+  const saved = { ...process.env }
+  afterEach(() => {
+    for (const k of [
+      'HUB_AUTH_MODE',
+      'HUB_BIND_HOST',
+      'HUB_ALLOW_INSECURE_NON_LOOPBACK',
+      'HUB_LOCAL_USERNAME',
+      'HUB_LOCAL_PASSWORD_HASH',
+      'HUB_LOCAL_SESSION_SECRET',
+      'HUB_LOCAL_GROUPS',
+    ]) {
+      if (saved[k] === undefined) delete process.env[k]
+      else process.env[k] = saved[k]
+    }
+  })
+
+  it('proxy fails closed (503) in loopback-none on non-loopback bind or request Host', () => {
+    process.env.HUB_AUTH_MODE = 'loopback-none'
+    process.env.HUB_BIND_HOST = '0.0.0.0'
+    expect(proxy(new NextRequest('http://127.0.0.1:3000/runs')).status).toBe(503)
+
+    process.env.HUB_BIND_HOST = '127.0.0.1'
+    expect(proxy(new NextRequest('http://hub.example.test/runs', { headers: { host: 'hub.example.test' } })).status).toBe(503)
+    expect(proxy(new NextRequest('http://127.0.0.1:3000/runs', { headers: { host: '127.0.0.1:3000' } })).headers.get('x-middleware-next')).toBe('1')
+  })
+
+  it('POST /auth/login, proxy, and viewerFrom work end-to-end in local mode', async () => {
+    process.env.HUB_AUTH_MODE = 'local'
+    process.env.HUB_LOCAL_USERNAME = 'starter-admin'
+    process.env.HUB_LOCAL_PASSWORD_HASH = hashLocalPassword('starter-pass-123')
+    process.env.HUB_LOCAL_SESSION_SECRET = 'local-secret-0123456789abcdef'
+    process.env.HUB_LOCAL_GROUPS = 'lab-admins'
+
+    // Unauthenticated API & page requests are blocked/redirected by proxy
+    expect(proxy(new NextRequest('http://127.0.0.1:3000/api/v1/runs')).status).toBe(401)
+    expect(proxy(new NextRequest('http://127.0.0.1:3000/runs')).status).toBe(307)
+
+    // Wrong password rejected with 401
+    const bad = await loginPost(new NextRequest('http://127.0.0.1:3000/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'starter-admin', password: 'wrong' }),
+    }))
+    expect(bad.status).toBe(401)
+
+    // Valid credentials issue HttpOnly SameSite=Lax cookie
+    const ok = await loginPost(new NextRequest('http://127.0.0.1:3000/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'starter-admin', password: 'starter-pass-123' }),
+    }))
+    expect(ok.status).toBe(200)
+    const cookie = ok.cookies.get(SESSION_COOKIE)
+    expect(cookie?.value).toBeTruthy()
+    expect(cookie?.httpOnly).toBe(true)
+    expect(cookie?.sameSite).toBe('lax')
+
+    // Proxy allows authenticated request and viewerFrom resolves local viewer
+    const authed = proxy(new NextRequest('http://127.0.0.1:3000/runs', {
+      headers: { cookie: `${SESSION_COOKIE}=${cookie!.value}` },
+    }))
+    expect(authed.headers.get('x-middleware-next')).toBe('1')
+    expect(viewerFrom(cookie!.value, process.env)).toMatchObject({
+      authMode: 'local',
+      signedIn: true,
+      name: 'starter-admin',
+      sub: 'local:starter-admin',
+      groups: ['lab-admins'],
+      accountUrl: null,
     })
   })
 })

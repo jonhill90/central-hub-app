@@ -268,3 +268,115 @@ def test_http_api_returns_503_when_intake_disabled(tmp_path: Path) -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_word_boundary_build_not_ui() -> None:
+    res = classify_deterministic("Build pipeline", "Run nightly build steps", [])
+    assert res.category != "ui"
+    assert res.route != "web"
+    assert res.category == "feature"
+
+
+def test_unknown_field_not_echoed_and_actor_secret_rejected(tmp_path: Path) -> None:
+    with pytest.raises(IntakeInvalid) as exc_info:
+        intake.validate_intake_payload(
+            {"title": "Valid", "prompt": "Valid", "source_harness": "agy", "secret_field_name_xyz": "1"}
+        )
+    assert "secret_field_name_xyz" not in str(exc_info.value)
+    assert "unknown fields" in str(exc_info.value).lower()
+
+    store = IntakeStore(tmp_path / "actor.sqlite")
+    try:
+        with pytest.raises(IntakeInvalid, match="actor"):
+            store.submit(
+                {"title": "Valid", "prompt": "Valid", "source_harness": "agy"},
+                actor="sk-1234567890abcdef",
+            )
+    finally:
+        store.close()
+
+
+def test_system1_malformed_ipv6_redirect_and_invalid_slug_fail_open() -> None:
+    # Malformed IPv6 URL must fail open cleanly, never raise ValueError.
+    bad_v6 = classify_intake("Fix bug", "Crash on timeout", system1_url="http://[invalid-ipv6]/classify")
+    assert bad_v6.classifier_mode == "deterministic"
+    assert bad_v6.category == "bugfix"
+
+    # 302 redirect must be rejected by _NoRedirectHandler and fail open.
+    class _RedirectHandler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            self.send_response(302)
+            self.send_header("Location", "http://127.0.0.1:9/evil")
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _RedirectHandler)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        host, port = srv.server_address
+        res = classify_intake("Fix bug", "Crash on timeout", system1_url=f"http://{host}:{port}/classify", timeout=0.5)
+        assert res.classifier_mode == "deterministic"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    # Invalid slug / secret in System-1 category/route must fall back to deterministic.
+    class _BadSlugHandler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            body = json.dumps({"category": "sk-1234567890abcdef", "route": "bad route!", "confidence": 0.99}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            pass
+
+    srv2 = ThreadingHTTPServer(("127.0.0.1", 0), _BadSlugHandler)
+    t2 = threading.Thread(target=srv2.serve_forever, daemon=True)
+    t2.start()
+    try:
+        host, port = srv2.server_address
+        res2 = classify_intake("Fix bug", "Crash on timeout", system1_url=f"http://{host}:{port}/classify", timeout=0.5)
+        assert res2.classifier_mode == "deterministic"
+        assert res2.category == "bugfix"
+    finally:
+        srv2.shutdown()
+        srv2.server_close()
+
+
+def test_production_wiring_intake_factory_and_make_server(tmp_path: Path) -> None:
+    import argparse
+
+    from loop_engine import cli
+
+    args = argparse.Namespace(db=str(tmp_path / "prod_intake.sqlite"))
+    factory = cli._intake_factory(args)
+    token = "prod-wiring-token-123456"
+    server = api.make_server(
+        store_factory=_DummyCheckpointStore,  # type: ignore[arg-type]
+        host="127.0.0.1",
+        port=0,
+        token=token,
+        quiet=True,
+        intake_factory=factory,
+    )
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        host, port = server.server_address
+        status, body = _http_json(
+            f"http://{host}:{port}/api/v1/intake",
+            method="POST",
+            body={"title": "Prod wire test", "prompt": "Add feature", "source_harness": "agy"},
+            headers={"Authorization": f"Bearer {token}", "X-Central-Hub-Actor": "web:jon"},
+        )
+        assert status == 201
+        assert body["item"]["intake_id"].startswith("intk-")
+    finally:
+        server.shutdown()
+        server.server_close()

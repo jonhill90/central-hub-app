@@ -374,6 +374,16 @@ def _rag_factory(args: argparse.Namespace) -> Callable[[], Any]:
     return lambda: PgRagStore(dsn, env_name=args.pg_dsn_env, embedder=embedder)
 
 
+def _intake_factory(args: argparse.Namespace) -> Callable[[], Any]:
+    """serve's event-driven feature intake SQLite store, opened per request."""
+    from .intake import IntakeStore
+
+    db_path = os.environ.get("LOOP_ENGINE_INTAKE_DB", "").strip()
+    if not db_path:
+        db_path = getattr(args, "db", None) or "intake.sqlite"
+    return lambda: IntakeStore(db_path)
+
+
 def _signals_factory(args: argparse.Namespace) -> Callable[[], Any]:
     """serve's research & signal radar store, on the same database as its checkpoints, opened per request."""
     if not args.pg_dsn_env:
@@ -745,6 +755,7 @@ def _serve(args: argparse.Namespace) -> int:
             worker_token=worker_token, vault=vault, box_controller=boxes, scheduler=scheduler,
             tty_sessions=ttys, watch_relay=watch,
             signals_factory=_signals_factory(args), signal_system1=_signal_system1(),
+            intake_factory=_intake_factory(args),
             synergy_factory=_synergy_factory(args), mcp_token=mcp_token,
         )
     except (_Usage, StartupError, CheckpointError) as exc:

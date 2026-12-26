@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sqlite3
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -38,6 +39,8 @@ TAG_LEN_MAX = 48
 ALLOWED_PRIORITIES = ("p0", "p1", "p2", "p3")
 ALLOWED_STATUSES = ("new", "triaged", "queued", "dismissed", "promoted")
 HARNESS_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
+SAFE_SLUG_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
+SYSTEM1_MAX_BYTES = 8192
 CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -172,7 +175,7 @@ def validate_intake_payload(payload: Any) -> dict[str, Any]:
     allowed_keys = {"title", "prompt", "source_harness", "target_repo", "priority", "tags"}
     unknown = set(payload) - allowed_keys
     if unknown:
-        raise IntakeInvalid(f"unknown fields: {', '.join(sorted(unknown))}")
+        raise IntakeInvalid("unknown fields are not allowed")
 
     title = payload.get("title")
     if not isinstance(title, str):
@@ -240,7 +243,6 @@ def validate_intake_payload(payload: Any) -> dict[str, Any]:
 def classify_deterministic(title: str, prompt: str, tags: list[str] | None = None) -> ClassificationResult:
     """Fast (<5ms) deterministic keyword/route classifier with zero network I/O."""
     text = " ".join([title, prompt, *(tags or [])]).lower()
-    tokens = set(re.findall(r"[a-z0-9][a-z0-9_-]*", text))
 
     best_category = "general"
     best_route = "triage"
@@ -248,7 +250,7 @@ def classify_deterministic(title: str, prompt: str, tags: list[str] | None = Non
     best_hits = 0
 
     for category, route, base_conf, keywords in _CLASSIFIER_RULES:
-        hits = sum(1 for kw in keywords if kw in tokens or kw in text)
+        hits = sum(1 for kw in keywords if re.search(rf"\b{re.escape(kw)}\b", text))
         if hits > best_hits:
             best_hits = hits
             best_category = category
@@ -261,6 +263,13 @@ def classify_deterministic(title: str, prompt: str, tags: list[str] | None = Non
         confidence=best_confidence,
         classifier_mode="deterministic",
     )
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse HTTP redirects on System-1 calls to prevent SSRF redirect chains."""
+
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+        raise urllib.error.HTTPError(req.full_url, code, "redirects disabled", headers, fp)
 
 
 def _is_valid_system1_url(url: str) -> bool:
@@ -278,22 +287,27 @@ def classify_intake(
 ) -> ClassificationResult:
     """Classify an intake item via optional System-1 HTTP endpoint, failing open to deterministic local rules."""
     fallback = classify_deterministic(title, prompt, tags)
-    endpoint = system1_url if system1_url is not None else os.environ.get(SYSTEM1_URL_ENV, "").strip()
-    if not endpoint or not _is_valid_system1_url(endpoint):
-        return fallback
-
-    body = json.dumps({"title": title, "prompt": prompt, "tags": tags or []}).encode("utf-8")
-    req = urllib.request.Request(
-        endpoint,
-        data=body,
-        headers={"Content-Type": "application/json", "Accept": "application/json"},
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - env-configured URL validated above
-            if not 200 <= resp.status < 300:
+        endpoint = (system1_url if system1_url is not None else os.environ.get(SYSTEM1_URL_ENV, "")).strip()
+        if not endpoint or not _is_valid_system1_url(endpoint):
+            return fallback
+
+        effective_timeout = max(0.05, min(float(timeout), DEFAULT_SYSTEM1_TIMEOUT))
+        deadline = time.monotonic() + effective_timeout
+        body = json.dumps({"title": title, "prompt": prompt, "tags": tags or []}).encode("utf-8")
+        req = urllib.request.Request(
+            endpoint,
+            data=body,
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+        opener = urllib.request.build_opener(_NoRedirectHandler)
+        with opener.open(req, timeout=effective_timeout) as resp:  # noqa: S310 - env-configured URL validated above
+            if time.monotonic() > deadline or not 200 <= resp.status < 300:
                 return fallback
-            raw = resp.read(16 * 1024)
+            raw = resp.read(SYSTEM1_MAX_BYTES)
+        if time.monotonic() > deadline:
+            return fallback
         data = json.loads(raw.decode("utf-8"))
         if not isinstance(data, dict):
             return fallback
@@ -301,18 +315,23 @@ def classify_intake(
         route = data.get("route")
         confidence = data.get("confidence")
         if (
-            isinstance(category, str) and category.strip()
-            and isinstance(route, str) and route.strip()
-            and isinstance(confidence, (int, float)) and not isinstance(confidence, bool)
+            isinstance(category, str)
+            and SAFE_SLUG_RE.fullmatch(category.strip())
+            and contains_secret_literal(category) is None
+            and isinstance(route, str)
+            and SAFE_SLUG_RE.fullmatch(route.strip())
+            and contains_secret_literal(route) is None
+            and isinstance(confidence, (int, float))
+            and not isinstance(confidence, bool)
             and 0.0 <= float(confidence) <= 1.0
         ):
             return ClassificationResult(
-                category=category.strip()[:64],
-                route=route.strip()[:64],
+                category=category.strip(),
+                route=route.strip(),
                 confidence=round(float(confidence), 3),
                 classifier_mode="system1",
             )
-    except (urllib.error.URLError, TimeoutError, OSError, UnicodeDecodeError, ValueError):
+    except Exception:  # noqa: BLE001 - fail open cleanly to deterministic local classifier
         return fallback
     return fallback
 
@@ -342,6 +361,8 @@ class IntakeStore:
     ) -> dict[str, Any]:
         """Validate, classify, persist one intake item, and emit its immediate ``submitted`` event."""
         clean = validate_intake_payload(payload)
+        if actor is not None:
+            _reject_secrets(actor, "actor")
         classification = classify_intake(
             clean["title"],
             clean["prompt"],

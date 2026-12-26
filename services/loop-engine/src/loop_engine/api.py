@@ -2834,6 +2834,7 @@ def make_server(
     signal_system1: System1Client | None = None,
     synergy_factory: Callable[[], SynergyStore] | None = None,
     mcp_token: str | None = None,
+    intake_factory: Callable[[], IntakeStore] | None = None,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
@@ -2863,7 +2864,7 @@ def make_server(
         make_handler(store_factory, token, quiet, dispatcher, workbench_factory, provider_probe, chat, work_factory,
                      facts_factory, rag_factory, connector_probe, worker_token, vault, box_controller,
                      connector_executor, scheduler, tty_sessions, watch_relay, marketplace_import,
-                     signals_factory, signal_transport, signal_system1, synergy_factory, mcp_token),
+                     signals_factory, signal_transport, signal_system1, synergy_factory, mcp_token, intake_factory),
     )
     server.daemon_threads = True
     return server

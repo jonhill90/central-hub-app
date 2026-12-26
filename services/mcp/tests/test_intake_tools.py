@@ -50,17 +50,21 @@ def test_intake_submit_validation_and_secret_rejection(monkeypatch: pytest.Monke
         auth._caller.reset(tok)
 
     # Admin secret-literal rejected before HTTP call.
-    with pytest.raises(ValueError, match="secret"):
-        intake.submit("Title", "leak sk-1234567890abcdef", "agy")
-    assert calls == []
+    admin_tok = auth._caller.set(auth.LOCAL_CALLER)
+    try:
+        with pytest.raises(ValueError, match="secret"):
+            intake.submit("Title", "leak sk-1234567890abcdef", "agy")
+        assert calls == []
 
-    # Admin valid submit routes to POST /api/v1/intake.
-    res_ok = intake.submit("Add intake", "Implement endpoint", "codex", target_repo="central-hub-app", priority="p1", tags=["api"])
-    assert res_ok["ok"] is True
-    assert len(calls) == 1
-    assert calls[0][0] == "/api/v1/intake"
-    assert calls[0][1]["source_harness"] == "codex"
-    assert calls[0][1]["priority"] == "p1"
+        # Admin valid submit routes to POST /api/v1/intake.
+        res_ok = intake.submit("Add intake", "Implement endpoint", "codex", target_repo="central-hub-app", priority="p1", tags=["api"])
+        assert res_ok["ok"] is True
+        assert len(calls) == 1
+        assert calls[0][0] == "/api/v1/intake"
+        assert calls[0][1]["source_harness"] == "codex"
+        assert calls[0][1]["priority"] == "p1"
+    finally:
+        auth._caller.reset(admin_tok)
 
 
 def test_intake_list_forwarding(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
@@ -74,9 +78,13 @@ def test_intake_list_forwarding(monkeypatch: pytest.MonkeyPatch, tmp_path) -> No
         "_call",
         lambda *a, **k: calls.append(a) or {"ok": True, "result": {"items": [], "count": 0}},
     )
-    res = intake.list_items(status="new", source_harness="agy", limit=15)
-    assert res["ok"] is True
-    assert calls == [("/api/v1/intake?limit=15&status=new&source_harness=agy", None)]
+    tok = auth._caller.set(auth.LOCAL_CALLER)
+    try:
+        res = intake.list_items(status="new", source_harness="agy", limit=15)
+        assert res["ok"] is True
+        assert calls == [("/api/v1/intake?limit=15&status=new&source_harness=agy", None)]
 
-    with pytest.raises(ValueError, match="status"):
-        intake.list_items(status="bogus")
+        with pytest.raises(ValueError, match="status"):
+            intake.list_items(status="bogus")
+    finally:
+        auth._caller.reset(tok)

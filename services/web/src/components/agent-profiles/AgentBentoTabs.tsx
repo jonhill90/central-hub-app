@@ -23,7 +23,7 @@ import {
 } from 'lucide-react'
 import { BrandIcon } from '../BrandIcon'
 import { roleOf } from '../RolePictogram'
-import { AgentAvatar } from './AgentAvatar'
+import { AgentAvatar, COVER_ACCENTS, EFFORTS, saveAgentPrefs, useAgentPrefs } from './AgentAvatar'
 import { OrgChart, OverviewWidgetGrid } from './OverviewWidgetGrid'
 import { ensureRoutePageDoc } from '@/lib/hub-workspace-doc'
 import { useHubWorkspace } from '../studio/HubWorkspaceProvider'
@@ -681,6 +681,7 @@ export function AgentBentoTabs({
   liveTelemetry,
 }: AgentBentoTabsProps) {
   const { doc, setDoc, openStudio } = useHubWorkspace()
+  const agentPrefs = useAgentPrefs(profile.id)
   const open = (modal: BentoModalId) => () => onOpenModal(modal)
   const { work, model, context, harness } = profile
   const { active } = work
@@ -1816,6 +1817,65 @@ export function AgentBentoTabs({
             Customize <strong>/agents</strong> directly inside the unified Central Hub Studio Mode with all discovered
             integration pack widgets, 1-click presets, Click-to-Pick, and Draw-on-Screen annotations.
           </p>
+          <div className="grid gap-2 sm:grid-cols-2" data-testid="agent-identity-inline-prefs">
+            <label className="flex flex-col gap-1 text-xs">
+              <span className="apg-muted">Display Name</span>
+              <input
+                type="text"
+                className="hub-studio-input"
+                defaultValue={agentPrefs.displayName ?? profile.name}
+                onBlur={(e) => saveAgentPrefs(profile.id, { displayName: e.target.value.trim() || undefined })}
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-xs">
+              <span className="apg-muted">Tagline</span>
+              <input
+                type="text"
+                className="hub-studio-input"
+                defaultValue={agentPrefs.tagline ?? ''}
+                placeholder="Short role summary…"
+                onBlur={(e) => saveAgentPrefs(profile.id, { tagline: e.target.value.trim() || undefined })}
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-xs sm:col-span-2">
+              <span className="apg-muted">Bio</span>
+              <textarea
+                rows={2}
+                className="hub-studio-input"
+                defaultValue={agentPrefs.bio ?? ''}
+                placeholder="Agent bio saved in this browser…"
+                onBlur={(e) => saveAgentPrefs(profile.id, { bio: e.target.value.trim() || undefined })}
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-xs">
+              <span className="apg-muted">Cover Accent</span>
+              <select
+                className="hub-studio-select"
+                value={agentPrefs.coverAccent ?? 'emerald'}
+                onChange={(e) => saveAgentPrefs(profile.id, { coverAccent: e.target.value as (typeof COVER_ACCENTS)[number] })}
+              >
+                {COVER_ACCENTS.map((accent) => (
+                  <option key={accent} value={accent}>
+                    {accent}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-xs">
+              <span className="apg-muted">Default Effort</span>
+              <select
+                className="hub-studio-select"
+                value={agentPrefs.defaultEffort ?? 'medium'}
+                onChange={(e) => saveAgentPrefs(profile.id, { defaultEffort: e.target.value as (typeof EFFORTS)[number] })}
+              >
+                {EFFORTS.map((effort) => (
+                  <option key={effort} value={effort}>
+                    {effort}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
           <div className="apg-swatch-row">
             {profile.context.instructionFiles.slice(0, 3).map((file) => (
               <button

@@ -22,7 +22,9 @@ import {
   FloatingStudioDock,
   buildDockAnnotationPayload,
   buildDockPromptPayload,
+  buildIntakePayload,
   formatCssSelector,
+  isAgyConnectedStatus,
   parseChatLayoutIntent,
 } from '@/components/studio/FloatingStudioDock'
 
@@ -152,7 +154,8 @@ describe('Global bottom-center FloatingStudioDock (SPEC-0102)', () => {
     expect(annotation?.strokeCount).toBe(2)
     expect(annotation?.viewport).toEqual({ width: 1440, height: 900 })
     expect(annotation?.svg).toContain('<svg')
-    expect(annotation?.svg).toContain('<rect')
+    expect(annotation?.svg).toContain('<ellipse')
+    expect(annotation?.svg).not.toContain('<rect')
     expect(annotation?.svg).toContain('<polygon')
 
     const payload = buildDockPromptPayload({
@@ -217,6 +220,107 @@ describe('Global bottom-center FloatingStudioDock (SPEC-0102)', () => {
 
     expect(parseChatLayoutIntent('undo')).toEqual({ kind: 'undo' })
     expect(parseChatLayoutIntent('refactor this header typography')).toEqual({ kind: 'compile_only' })
+
+    // Round 2: named target overrides picked element
+    const removeNamed = parseChatLayoutIntent('remove the github widget', picked)
+    expect(removeNamed.kind).toBe('ops')
+    if (removeNamed.kind === 'ops') {
+      expect(removeNamed.ops[0]).toMatchObject({ op: 'remove_widget', query: 'github' })
+      expect(removeNamed.ops[0]).toHaveProperty('blockId', undefined)
+    }
+
+    // Round 2: stop-words alone never match random block titles
+    expect(parseChatLayoutIntent('remove the widget')).toEqual({ kind: 'compile_only' })
+    expect(parseChatLayoutIntent('move to the top')).toEqual({ kind: 'compile_only' })
+
+    // Round 2: positional words stripped cleanly
+    const moveToTop = parseChatLayoutIntent('move github to the top', picked)
+    expect(moveToTop.kind).toBe('ops')
+    if (moveToTop.kind === 'ops') {
+      expect(moveToTop.ops[0]).toMatchObject({ op: 'move_widget', query: 'github', direction: 'up' })
+    }
+
+    // Round 2: real pack widget ID lookup from catalog
+    const catalogAdd = parseChatLayoutIntent('add docker', null, [
+      {
+        pack_id: 'docker',
+        name: 'Docker',
+        version: '1.0.0',
+        mode: 'read-only',
+        read_only: true,
+        status: 'manifest_ready',
+        measured: false,
+        probe: {},
+        widgets: [{ id: 'engine-stats', primitive: 'stat-strip', title: 'Docker Engine Summary' }],
+        widget_count: 1,
+      },
+    ])
+    expect(catalogAdd.kind).toBe('ops')
+    if (catalogAdd.kind === 'ops') {
+      expect(catalogAdd.ops[0]).toMatchObject({
+        op: 'add_widget',
+        packId: 'docker',
+        widgetId: 'engine-stats',
+        title: 'Docker Engine Summary',
+      })
+    }
+  })
+
+  it('matches exact backend contracts for agy status, intake, and non-forged pack status', () => {
+    expect(isAgyConnectedStatus({ status: 'connected' })).toBe(true)
+    expect(isAgyConnectedStatus({ status: 'cli_available' })).toBe(true)
+    expect(isAgyConnectedStatus({ status: 'not_connected' })).toBe(false)
+    expect(isAgyConnectedStatus({ status: 'ready' })).toBe(false)
+
+    const intake = buildIntakePayload({
+      prompt: 'Polish hero spacing',
+      routePath: '/systems',
+      pickedElement: {
+        selector: 'section[data-block-id="blk-1"]',
+        blockId: 'blk-1',
+        packId: 'docker',
+        widgetId: 'engine-stats',
+        tag: 'section',
+        role: null,
+        label: 'Docker',
+        rect: { x: 10, y: 20, width: 300, height: 150 },
+      },
+      annotation: null,
+      compiledPrompt: 'Clean hero spacing on /systems',
+    })
+    expect(Object.keys(intake).sort()).toEqual(['prompt', 'source_harness', 'title'])
+    expect(intake.source_harness).toBe('studio-dock')
+    expect(intake.prompt).toContain('Clean hero spacing on /systems')
+    expect(intake.prompt).toContain('section[data-block-id="blk-1"]')
+
+    // Cannot forge Live badge via block props without live measured pack data
+    const forged = makePackWidgetBlock(
+      { pack_id: 'docker', name: 'Docker', status: 'live', measured: false },
+      { id: 'engine-stats', title: 'Docker', primitive: 'stat-strip' },
+    )
+    const markup = render(createElement(PackWidgetBlock, { block: forged, initialPacks: [] }))
+    expect(markup).toContain('manifest_ready')
+    expect(markup).not.toContain('hub-pw-badge is-live')
+  })
+
+  it('verifies Shell suspends HubSelfEditor during Pick/Draw and dock uses exact compile/intake fields', () => {
+    const shell = src('src/components/Shell.tsx')
+    expect(shell).toContain('{studioOpen && liveData && !studioSuspended && <HubSelfEditor liveData={liveData} />}')
+
+    const dock = src('src/components/studio/FloatingStudioDock.tsx')
+    expect(dock).toContain('text: payload.prompt')
+    expect(dock).toContain('json.clean_prompt')
+    expect(dock).toContain('buildIntakePayload')
+    expect(dock).not.toContain('/api/v1/harnesses/agy/conversations')
+    expect(dock).toContain('target instanceof Element')
+    expect(dock).toContain('setStudioSuspended(pickMode || drawMode)')
+
+    const packBlock = src('src/components/studio/PackWidgetBlock.tsx')
+    expect(packBlock).toContain('if (!r.ok) return null')
+
+    const bento = src('src/components/agent-profiles/AgentBentoTabs.tsx')
+    expect(bento).toContain('saveAgentPrefs')
+    expect(bento).toContain('agent-identity-inline-prefs')
   })
 })
 

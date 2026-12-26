@@ -39,14 +39,20 @@ function loadPacksShared(): Promise<CachedPacksState> {
   if (cachedPacks) return Promise.resolve(cachedPacks)
   if (!inflightPacks) {
     inflightPacks = fetch('/api/v1/packs/widgets', { cache: 'no-store' })
-      .then((r) => (r.ok ? (r.json() as Promise<PackWidgetsResponse>) : null))
+      .then(async (r) => {
+        if (!r.ok) return null
+        return (await r.json()) as PackWidgetsResponse
+      })
       .then((res) => {
-        const state: CachedPacksState = {
-          source: res?.source ?? 'unavailable',
-          packs: Array.isArray(res?.packs) ? res.packs : [],
+        if (res && Array.isArray(res.packs)) {
+          const state: CachedPacksState = {
+            source: res.source ?? 'pack-manifests',
+            packs: res.packs,
+          }
+          cachedPacks = state
+          return state
         }
-        cachedPacks = state
-        return state
+        return { source: 'unavailable' as const, packs: [] }
       })
       .catch(() => ({ source: 'unavailable' as const, packs: [] }))
       .finally(() => {
@@ -289,14 +295,14 @@ export function PackWidgetBlock({
   const packName = livePack?.name ?? String(p.packName || packId)
   const title = String(p.title || liveSpec?.title || `${packName}: ${widgetId}`)
   const description = String(p.description || '')
-  const measured = livePack ? livePack.measured : String(p.status) === 'live'
-  const statusLabel = measured ? 'Live' : livePack?.status || String(p.status || 'manifest_ready')
-  const resolvedSource = livePack ? source : String(p.dataSource || 'pack-manifests')
+  const measured = Boolean(livePack?.measured)
+  const statusLabel = measured ? 'Live' : livePack?.status || 'manifest_ready'
+  const resolvedSource = livePack ? source : 'pack-manifests'
   const KindIcon = KIND_ICONS[kind]
 
   return (
     <section
-      className="hub-card hub-pack-widget"
+      className={`hub-card hub-pack-widget hub-pw-span-${colSpan}`}
       data-block-id={block.id}
       data-pack-id={packId}
       data-widget-id={widgetId}

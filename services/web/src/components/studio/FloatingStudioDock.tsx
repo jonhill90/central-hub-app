@@ -31,13 +31,15 @@ import {
   canUndoDraw,
   computeArrowGeometry,
   createDrawHistory,
-  exportDrawingToSvg,
+  escapeXml,
   pushDrawState,
+  resolveSafeSvgColor,
   undoDrawHistory,
   type DrawHistory,
   type DrawPoint,
-  type DrawStroke,
 } from '@/lib/studio-widget-helpers'
+import type { PackWidgetGroup } from '@/lib/studio-presets'
+import { usePackWidgetsCatalog } from './PackWidgetBlock'
 import { useHubWorkspace } from './HubWorkspaceProvider'
 
 export type DockDrawTool = 'pen' | 'circle' | 'rect' | 'arrow'
@@ -184,19 +186,48 @@ export function buildDockAnnotationPayload(
   viewport: { width: number; height: number },
 ): ScreenAnnotationPayload | null {
   if (strokes.length === 0) return null
-  const normalizedForExport: DrawStroke[] = strokes.map((s) => ({
-    kind: s.kind === 'circle' ? 'rect' : s.kind,
-    color: s.color,
-    strokeWidth: s.strokeWidth,
-    points: s.points,
-  }))
-  const svg = exportDrawingToSvg(normalizedForExport, {
-    width: Math.max(100, Math.round(viewport.width || 1280)),
-    height: Math.max(100, Math.round(viewport.height || 720)),
-    title: 'Studio screen annotation',
-  })
+  const width = Math.max(100, Math.round(viewport.width || 1280))
+  const height = Math.max(100, Math.round(viewport.height || 720))
+  const lines: string[] = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">`,
+    '  <title>Studio screen annotation</title>',
+  ]
+  for (const s of strokes) {
+    const color = escapeXml(resolveSafeSvgColor(s.color))
+    const sw = Math.min(24, Math.max(1, s.strokeWidth || STROKE_WIDTHS.M))
+    if (s.kind === 'circle' && s.points.length >= 2) {
+      const [a, b] = s.points
+      const cx = Math.round(((a.x + b.x) / 2) * 10) / 10
+      const cy = Math.round(((a.y + b.y) / 2) * 10) / 10
+      const rx = Math.max(4, Math.round((Math.abs(b.x - a.x) / 2) * 10) / 10)
+      const ry = Math.max(4, Math.round((Math.abs(b.y - a.y) / 2) * 10) / 10)
+      lines.push(`  <ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="${color}" fill-opacity="0.1" stroke="${color}" stroke-width="${sw}" />`)
+    } else if (s.kind === 'rect' && s.points.length >= 2) {
+      const [a, b] = s.points
+      const x = Math.min(a.x, b.x)
+      const y = Math.min(a.y, b.y)
+      const w = Math.abs(b.x - a.x)
+      const h = Math.abs(b.y - a.y)
+      lines.push(`  <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="${color}" fill-opacity="0.12" stroke="${color}" stroke-width="${sw}" />`)
+    } else if (s.kind === 'arrow' && s.points.length >= 2) {
+      const a = s.points[0]
+      const b = s.points[s.points.length - 1]
+      const geo = computeArrowGeometry(a, b, sw)
+      if (geo) {
+        lines.push('  <g>')
+        lines.push(`    <line x1="${a.x}" y1="${a.y}" x2="${geo.shaftEnd.x}" y2="${geo.shaftEnd.y}" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" />`)
+        lines.push(`    <polygon points="${geo.headPoints}" fill="${color}" />`)
+        lines.push('  </g>')
+      }
+    } else if (s.points.length >= 2) {
+      const d = s.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ')
+      lines.push(`  <path d="${d}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" />`)
+    }
+  }
+  lines.push('</svg>')
   return {
-    svg,
+    svg: lines.join('\n'),
     strokeCount: strokes.length,
     strokes: strokes.map((s) => ({ ...s, points: [...s.points] })),
     viewport: {
@@ -222,9 +253,92 @@ export function buildDockPromptPayload(input: {
   }
 }
 
+const TARGET_STOP_WORDS = new Set([
+  'it',
+  'this',
+  'that',
+  'these',
+  'those',
+  'selected',
+  'picked',
+  'block',
+  'widget',
+  'widgets',
+  'card',
+  'element',
+  'the',
+  'a',
+  'an',
+  'to',
+  'top',
+  'bottom',
+  'up',
+  'down',
+  'earlier',
+  'later',
+  'please',
+  'here',
+  'my',
+  'on',
+  'page',
+  'move',
+  'shift',
+  'nudge',
+  'remove',
+  'delete',
+  'hide',
+  'drop',
+])
+
+function extractNamedTarget(raw: string): string {
+  const cleaned = raw
+    .toLowerCase()
+    .replace(/\bto\s+the\s+(top|bottom)\b/g, ' ')
+    .replace(/\b(to\s+top|to\s+bottom)\b/g, ' ')
+    .replace(/[^a-z0-9-\s]/g, ' ')
+  const tokens = cleaned
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length > 0 && !TARGET_STOP_WORDS.has(t))
+  return tokens.join(' ').trim()
+}
+
+export function isAgyConnectedStatus(res: unknown): boolean {
+  if (!res || typeof res !== 'object') return false
+  const rec = res as Record<string, unknown>
+  return rec.status === 'connected' || rec.status === 'cli_available'
+}
+
+export function buildIntakePayload(input: {
+  prompt: string
+  routePath: string
+  pickedElement: PickedElementInfo | null
+  annotation: ScreenAnnotationPayload | null
+  compiledPrompt?: string
+}): { title: string; prompt: string; source_harness: string } {
+  const parts: string[] = [input.compiledPrompt?.trim() || input.prompt.trim()]
+  parts.push(`Route: ${input.routePath || '/'}`)
+  if (input.pickedElement) {
+    parts.push(
+      `Picked element: ${input.pickedElement.selector} (rect: ${input.pickedElement.rect.x},${input.pickedElement.rect.y} ${input.pickedElement.rect.width}x${input.pickedElement.rect.height})`,
+    )
+  }
+  if (input.annotation && input.annotation.strokeCount > 0) {
+    parts.push(
+      `Screen annotation (${input.annotation.strokeCount} stroke(s), viewport ${input.annotation.viewport.width}x${input.annotation.viewport.height}):\n${input.annotation.svg}`,
+    )
+  }
+  return {
+    title: input.prompt.trim().slice(0, 120) || 'Studio Dock edit request',
+    prompt: parts.join('\n\n').slice(0, 16000),
+    source_harness: 'studio-dock',
+  }
+}
+
 export function parseChatLayoutIntent(
   prompt: string,
   pickedElement?: PickedElementInfo | null,
+  availablePacks: readonly PackWidgetGroup[] = [],
 ): ParsedDockChatIntent {
   const clean = prompt.trim()
   const lower = clean.toLowerCase()
@@ -272,51 +386,45 @@ export function parseChatLayoutIntent(
     }
   }
 
-  // Remove picked element or named block
+  // Remove target: explicit name takes precedence over picked element; deictic words ("this"/"it") use picked element
   if (/(remove|delete|hide|drop)\b/.test(lower)) {
-    const isPickedRef = /\b(this|selected|picked|it)\b/.test(lower) && Boolean(pickedElement?.blockId || pickedElement?.packId)
-    const query = isPickedRef
-      ? pickedElement?.blockId || pickedElement?.packId || ''
-      : pickedElement?.blockId ||
-        pickedElement?.packId ||
-        clean
-          .replace(/^(remove|delete|hide|drop)\s+(the\s+)?/i, '')
-          .replace(/\s+(widget|block|card|element)$/i, '')
-          .trim()
+    const namedTarget = extractNamedTarget(clean)
+    const hasDeictic = /\b(this|selected|picked|it|that)\b/.test(lower)
+    const usePicked = !namedTarget && (hasDeictic || Boolean(pickedElement?.blockId || pickedElement?.packId))
+    const blockId = usePicked ? (pickedElement?.blockId ?? undefined) : undefined
+    const query = namedTarget || (usePicked ? pickedElement?.blockId || pickedElement?.packId || '' : '')
     if (query) {
       return {
         kind: 'ops',
         ops: [
           {
             op: 'remove_widget',
-            blockId: pickedElement?.blockId ?? undefined,
+            blockId,
             query,
           },
         ],
-        roomOps: [{ op: 'remove_widget', widget_id: pickedElement?.blockId ?? query }],
+        roomOps: [{ op: 'remove_widget', widget_id: blockId ?? query }],
         summary: `Removed matching block (${query})`,
       }
     }
+    return { kind: 'compile_only' }
   }
 
-  // Move picked element or named block up/down
+  // Move target up/down: explicit name takes precedence over picked element
   if (/(move|shift|nudge)\b/.test(lower) && /\b(up|down|top|bottom|earlier|later)\b/.test(lower)) {
     const direction = /\b(up|top|earlier)\b/.test(lower) ? 'up' : 'down'
-    const query =
-      pickedElement?.blockId ||
-      pickedElement?.packId ||
-      clean
-        .replace(/^(move|shift|nudge)\s+(the\s+)?/i, '')
-        .replace(/\b(up|down|top|bottom|earlier|later|this|selected|picked)\b/gi, '')
-        .replace(/\s+(widget|block|card|element)$/i, '')
-        .trim()
+    const namedTarget = extractNamedTarget(clean)
+    const hasDeictic = /\b(this|selected|picked|it|that)\b/.test(lower)
+    const usePicked = !namedTarget && (hasDeictic || Boolean(pickedElement?.blockId || pickedElement?.packId))
+    const blockId = usePicked ? (pickedElement?.blockId ?? undefined) : undefined
+    const query = namedTarget || (usePicked ? pickedElement?.blockId || pickedElement?.packId || '' : '')
     if (query) {
       return {
         kind: 'ops',
         ops: [
           {
             op: 'move_widget',
-            blockId: pickedElement?.blockId ?? undefined,
+            blockId,
             query,
             direction,
           },
@@ -325,15 +433,19 @@ export function parseChatLayoutIntent(
         summary: `Moved ${query} ${direction}`,
       }
     }
+    return { kind: 'compile_only' }
   }
 
-  // Multi-pack add (e.g. "add docker and local-gpu widgets")
+  // Multi-pack add (e.g. "add docker and local-gpu widgets") matched against real pack catalog when loaded
   if (/\badd\b/.test(lower)) {
-    const afterAdd = lower.replace(/^.*?\badd\s+(?:a\s+|the\s+)?/, '').replace(/\b(widgets?|blocks?|cards?|to\s+(?:this|the)\s+page|here|please)\b/gi, '').trim()
+    const afterAdd = lower
+      .replace(/^.*?\badd\s+(?:a\s+|the\s+)?/, '')
+      .replace(/\b(widgets?|blocks?|cards?|to\s+(?:this|the)\s+page|here|please)\b/gi, '')
+      .trim()
     const rawParts = afterAdd
       .split(/\s*(?:,|&|\band\b)\s*/i)
       .map((s) => s.trim().replace(/[^a-z0-9-\s]/g, '').trim())
-      .filter((s) => s.length > 0 && !['a', 'an', 'the', 'widget', 'widgets'].includes(s))
+      .filter((s) => s.length > 0 && !TARGET_STOP_WORDS.has(s))
 
     if (rawParts.length > 0) {
       const ops: DockLayoutOp[] = []
@@ -342,34 +454,47 @@ export function parseChatLayoutIntent(
       for (const part of rawParts) {
         const tokens = part.split(/\s+/).filter(Boolean)
         const packId = tokens[0]
-        const widgetId = tokens[1] && tokens[1] !== 'widget' && tokens[1] !== 'widgets' ? tokens[1] : 'summary'
-        const title = `${packId} ${widgetId}`
-          .split(/[-_\s]+/)
-          .filter(Boolean)
-          .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-          .join(' ')
+        const packEntry = availablePacks.find((pk) => pk.pack_id.toLowerCase() === packId.toLowerCase())
+        const explicitWidgetId = tokens[1] && !TARGET_STOP_WORDS.has(tokens[1]) ? tokens[1] : undefined
+        const matchedSpec = packEntry
+          ? explicitWidgetId
+            ? packEntry.widgets.find((w) => w.id.toLowerCase() === explicitWidgetId.toLowerCase()) ?? packEntry.widgets[0]
+            : packEntry.widgets[0]
+          : undefined
+        const resolvedPackId = packEntry?.pack_id ?? packId
+        const widgetId = matchedSpec?.id ?? explicitWidgetId ?? 'widget'
+        const title =
+          matchedSpec?.title ??
+          `${resolvedPackId} ${widgetId}`
+            .split(/[-_\s]+/)
+            .filter(Boolean)
+            .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+            .join(' ')
+        const kind = matchedSpec?.primitive ?? 'stat-strip'
         ops.push({
           op: 'add_widget',
-          packId,
+          packId: resolvedPackId,
           widgetId,
           title,
-          kind: 'stat-strip',
+          kind,
           colSpan: 4,
+          packName: packEntry?.name ?? resolvedPackId,
+          status: packEntry?.status ?? 'manifest_ready',
         })
         roomOps.push({
           op: 'add_widget',
           widget: {
-            id: `dock-${packId}-${widgetId}`.slice(0, 64),
+            id: `dock-${resolvedPackId}-${widgetId}`.slice(0, 64),
             type: 'pack-widget',
             title,
             x: 0,
             y: 0,
             w: 4,
             h: 3,
-            props: { pack_id: packId, widget_id: widgetId, primitive: 'stat-strip', read_only: true },
+            props: { pack_id: resolvedPackId, widget_id: widgetId, primitive: kind, read_only: true },
           },
         })
-        labels.push(packId)
+        labels.push(resolvedPackId)
       }
       return {
         kind: 'ops',
@@ -400,7 +525,8 @@ export function FloatingStudioDock({
   initialRoomId?: string
 }) {
   const pathname = usePathname() || '/'
-  const { doc, setDoc, undo, studioPageId } = useHubWorkspace()
+  const { doc, setDoc, undo, studioPageId, setStudioSuspended } = useHubWorkspace()
+  const { packs: availablePacks } = usePackWidgetsCatalog()
 
   const [collapsed, setCollapsed] = useState(initialCollapsed)
   const [pickMode, setPickMode] = useState(false)
@@ -427,6 +553,12 @@ export function FloatingStudioDock({
     }
   }, [])
 
+  // Temporarily hide the opaque HubSelfEditor overlay when Pick or Draw is active so they target the live route
+  useEffect(() => {
+    setStudioSuspended(pickMode || drawMode)
+    return () => setStudioSuspended(false)
+  }, [pickMode, drawMode, setStudioSuspended])
+
   // Lazy load live agy status once when dock mounts
   useEffect(() => {
     if (initialAgyStatus) return
@@ -435,10 +567,10 @@ export function FloatingStudioDock({
       .then((r) => (r.ok ? r.json() : null))
       .then((res) => {
         if (!active) return
-        if (res && (res.available === true || res.connected === true || res.status === 'ready')) {
-          setAgyStatus({ available: true, label: 'agy: ready' })
+        if (isAgyConnectedStatus(res)) {
+          setAgyStatus({ available: true, label: res.status === 'connected' ? 'agy: connected' : 'agy: cli_available' })
         } else {
-          setAgyStatus({ available: false, label: 'agy: local compile' })
+          setAgyStatus({ available: false, label: 'agy: not_connected' })
         }
       })
       .catch(() => {
@@ -472,14 +604,14 @@ export function FloatingStudioDock({
       return
     }
     const isInsideDock = (target: EventTarget | null) =>
-      target instanceof HTMLElement && Boolean(target.closest('[data-testid="floating-studio-dock"]'))
+      target instanceof Element && Boolean(target.closest('[data-testid="floating-studio-dock"]'))
 
     const onMove = (e: MouseEvent) => {
       if (isInsideDock(e.target)) {
         clearHighlight()
         return
       }
-      const el = e.target as HTMLElement | null
+      const el = e.target instanceof Element ? (e.target as HTMLElement) : null
       if (!el || el === highlightedElRef.current) return
       clearHighlight()
       el.classList.add('hub-pick-highlight')
@@ -488,7 +620,7 @@ export function FloatingStudioDock({
 
     const onClick = (e: MouseEvent) => {
       if (isInsideDock(e.target)) return
-      const el = e.target as HTMLElement | null
+      const el = e.target instanceof Element ? (e.target as HTMLElement) : null
       if (!el) return
       e.preventDefault()
       e.stopPropagation()
@@ -564,8 +696,59 @@ export function FloatingStudioDock({
       annotation,
     })
 
-    // Fire prompt compile request (best effort; falls back cleanly to local op execution)
-    let compiledNote = ''
+    const intent = parseChatLayoutIntent(trimmed, pickedElement, availablePacks)
+    if (intent.kind === 'undo') {
+      undo()
+      persistRoomOpLocal({ op: 'undo_layout' })
+      setNotice('Undid last Studio change.')
+      setPrompt('')
+      setBusy(false)
+      return
+    }
+    if (intent.kind === 'appearance') {
+      setDoc((prev) => ({
+        ...prev,
+        ...(intent.theme ? { theme: intent.theme } : {}),
+        ...(intent.density ? { density: intent.density } : {}),
+      }))
+      setNotice(intent.summary)
+      setPrompt('')
+      setBusy(false)
+      return
+    }
+    if (intent.kind === 'ops') {
+      let didChange = false
+      const targetPageId = doc.pages.some((p) => p.id === studioPageId || p.slug === studioPageId)
+        ? studioPageId
+        : activePageId
+      setDoc((prev) => {
+        const ensured = isNativeStudioPath(pathname)
+          ? { doc: prev, page: prev.pages.find((p) => p.id === targetPageId || p.slug === targetPageId) ?? prev.pages[0] }
+          : ensureRoutePageDoc(prev, pathname)
+        let next = ensured.doc
+        for (const op of intent.ops) {
+          next = applyDockLayoutOp(next, ensured.page.id, op)
+        }
+        didChange = next !== ensured.doc
+        return next
+      })
+      if (didChange) {
+        for (const roomOp of intent.roomOps) {
+          persistRoomOpLocal(roomOp)
+        }
+        setNotice(intent.summary)
+      } else {
+        setNotice('No matching block found.')
+      }
+      setPrompt('')
+      setBusy(false)
+      return
+    }
+
+    // Deeper code/visual edit beyond deterministic layout ops:
+    // compile via POST /api/v1/prompt/compile ({ text, context }) and dispatch to POST /api/v1/intake ({ title, prompt, source_harness })
+    let compiledPrompt = ''
+    let compileError = ''
     try {
       const res = await fetch('/api/v1/prompt/compile', {
         method: 'POST',
@@ -574,7 +757,7 @@ export function FloatingStudioDock({
           'X-Central-Hub-Action': '1',
         },
         body: JSON.stringify({
-          prompt: payload.prompt,
+          text: payload.prompt,
           context: {
             routePath: payload.routePath,
             pageId: payload.pageId,
@@ -583,95 +766,50 @@ export function FloatingStudioDock({
           },
         }),
       })
-      if (res.ok) {
-        const json = (await res.json()) as { summary?: string; compiled?: string }
-        compiledNote = json.summary || json.compiled || ''
+      if (!res.ok) {
+        compileError = `Prompt compile failed (HTTP ${res.status})`
+      } else {
+        const json = (await res.json()) as { clean_prompt?: string | null; compiled?: string; summary?: string }
+        compiledPrompt = json.clean_prompt || json.compiled || json.summary || ''
       }
     } catch {
-      /* offline / local preview fallback */
+      compileError = 'Prompt compile endpoint unreachable'
     }
 
-    const intent = parseChatLayoutIntent(trimmed, pickedElement)
-    if (intent.kind === 'undo') {
-      undo()
-      persistRoomOpLocal({ op: 'undo_layout' })
-      setNotice('Undid last Studio change.')
-    } else if (intent.kind === 'appearance') {
-      setDoc((prev) => ({
-        ...prev,
-        ...(intent.theme ? { theme: intent.theme } : {}),
-        ...(intent.density ? { density: intent.density } : {}),
-      }))
-      setNotice(intent.summary)
-    } else if (intent.kind === 'ops') {
-      setDoc((prev) => {
-        const ensured = isNativeStudioPath(pathname)
-          ? { doc: prev, page: prev.pages.find((p) => p.id === activePageId) ?? prev.pages[0] }
-          : ensureRoutePageDoc(prev, pathname)
-        let next = ensured.doc
-        for (const op of intent.ops) {
-          next = applyDockLayoutOp(next, ensured.page.id, op)
-        }
-        return next
+    let intakeError = ''
+    let intakeOk = false
+    try {
+      const intakeBody = buildIntakePayload({
+        prompt: payload.prompt,
+        routePath: payload.routePath,
+        pickedElement: payload.pickedElement,
+        annotation: payload.annotation,
+        compiledPrompt,
       })
-      for (const roomOp of intent.roomOps) {
-        persistRoomOpLocal(roomOp)
-      }
-      setNotice(intent.summary)
-    } else {
-      // Deeper code/visual edit beyond deterministic layout ops -> dispatch to intake (+ agy conversation when connected)
-      let dispatchedTo: string[] = []
-      try {
-        const intakeRes = await fetch('/api/v1/intake', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Central-Hub-Action': '1',
-          },
-          body: JSON.stringify({
-            title: payload.prompt.slice(0, 80),
-            summary: compiledNote || payload.prompt,
-            source: 'studio-dock',
-            context: {
-              routePath: payload.routePath,
-              pageId: payload.pageId,
-              pickedElement: payload.pickedElement,
-              annotation: payload.annotation,
-            },
-          }),
-        })
-        if (intakeRes.ok) dispatchedTo.push('intake')
-      } catch {
-        /* non-fatal fallback */
-      }
-      if (agyStatus.available) {
-        try {
-          const agyRes = await fetch('/api/v1/harnesses/agy/conversations', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Central-Hub-Action': '1',
-            },
-            body: JSON.stringify({
-              prompt: payload.prompt,
-              routePath: payload.routePath,
-              pickedElement: payload.pickedElement,
-              annotation: payload.annotation,
-            }),
-          })
-          if (agyRes.ok) dispatchedTo.push('agy')
-        } catch {
-          /* non-fatal fallback */
-        }
-      }
-      if (dispatchedTo.length > 0) {
-        setNotice(`Dispatched to ${dispatchedTo.join(' + ')}${compiledNote ? ` · ${compiledNote.slice(0, 60)}` : ''}`)
+      const intakeRes = await fetch('/api/v1/intake', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Central-Hub-Action': '1',
+        },
+        body: JSON.stringify(intakeBody),
+      })
+      if (intakeRes.ok) {
+        intakeOk = true
       } else {
-        setNotice(compiledNote ? `Compiled: ${compiledNote.slice(0, 80)}` : 'Prompt compiled (local preview).')
+        intakeError = `Intake dispatch failed (HTTP ${intakeRes.status})`
       }
+    } catch {
+      intakeError = 'Intake endpoint unreachable'
     }
 
-    setPrompt('')
+    if (intakeOk) {
+      setNotice(`Dispatched to intake${compiledPrompt ? ` · ${compiledPrompt.slice(0, 60)}` : ''}`)
+      setPrompt('')
+    } else {
+      // Honest failure: preserve user's prompt so nothing is silently lost
+      setNotice(intakeError || compileError || 'Dispatch failed — prompt preserved.')
+    }
     setBusy(false)
   }
 

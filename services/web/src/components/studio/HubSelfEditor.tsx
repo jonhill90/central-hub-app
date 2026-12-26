@@ -1799,16 +1799,9 @@ function BlockInspector({
           <Field label="Description">
             <input className="hub-studio-input" value={String(p.description || '')} onChange={(e) => onChange({ description: e.target.value })} />
           </Field>
-          <Field label="Status">
-            <select
-              className="hub-studio-select w-full"
-              value={String(p.status || 'manifest_ready')}
-              onChange={(e) => onChange({ status: e.target.value })}
-            >
-              <option value="manifest_ready">manifest_ready</option>
-              <option value="live">live</option>
-            </select>
-          </Field>
+          <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] text-[var(--muted)]">
+            Status badge is derived strictly from live <code>/api/v1/packs/widgets</code> telemetry (read-only).
+          </div>
         </>
       )}
 

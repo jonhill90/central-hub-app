@@ -115,7 +115,7 @@ export function Shell({
 }) {
   const path = usePathname()
   const router = useRouter()
-  const { doc, setDoc, studioOpen, studioPageId, openStudio } = useHubWorkspace()
+  const { doc, setDoc, studioOpen, studioPageId, studioSuspended, openStudio } = useHubWorkspace()
 
   const [js, setJs] = useState(false)
   const [drawer, setDrawer] = useState(false)
@@ -395,7 +395,7 @@ export function Shell({
           children
         )}
       </main>
-      {studioOpen && liveData && <HubSelfEditor liveData={liveData} />}
+      {studioOpen && liveData && !studioSuspended && <HubSelfEditor liveData={liveData} />}
       {studioOpen && <FloatingStudioDock />}
       {palette && <CommandPalette items={paletteItems} onClose={() => setPalette(false)} />}
     </div>

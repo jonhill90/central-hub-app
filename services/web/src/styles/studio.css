@@ -165,7 +165,22 @@
 }
 
 /* SPEC-0102: Unified pack-widget block styles (tokens only, zero hex literals). */
-.hub-pack-widget { min-width: 0; }
+.hub-pack-widget { min-width: 0; width: 100%; }
+.hub-pw-span-1 { grid-column: span 1 / span 1; max-width: 8.333%; }
+.hub-pw-span-2 { grid-column: span 2 / span 2; max-width: 16.666%; }
+.hub-pw-span-3 { grid-column: span 3 / span 3; max-width: 25%; }
+.hub-pw-span-4 { grid-column: span 4 / span 4; max-width: 33.333%; }
+.hub-pw-span-5 { grid-column: span 5 / span 5; max-width: 41.666%; }
+.hub-pw-span-6 { grid-column: span 6 / span 6; max-width: 50%; }
+.hub-pw-span-7 { grid-column: span 7 / span 7; max-width: 58.333%; }
+.hub-pw-span-8 { grid-column: span 8 / span 8; max-width: 66.666%; }
+.hub-pw-span-9 { grid-column: span 9 / span 9; max-width: 75%; }
+.hub-pw-span-10 { grid-column: span 10 / span 10; max-width: 83.333%; }
+.hub-pw-span-11 { grid-column: span 11 / span 11; max-width: 91.666%; }
+.hub-pw-span-12 { grid-column: span 12 / span 12; max-width: 100%; }
+.hub-puck-render > .hub-pack-widget,
+.hub-puck-cols > div > .hub-pack-widget { max-width: 100%; }
+@media (max-width: 900px) { .hub-pack-widget { max-width: 100% !important; } }
 .hub-pw-badge { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; border: 1px solid var(--border); color: var(--muted); background: var(--surface-subtle); }
 .hub-pw-badge.is-live { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 .hub-pw-badge.is-manifest { color: var(--warn); border-color: var(--border); background: var(--warn-bg); }

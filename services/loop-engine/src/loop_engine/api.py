@@ -422,12 +422,12 @@ from .step_timing import StepTimingStore
 from .intake import IntakeInvalid, IntakeStore
 from .tool_mastery import ToolMasteryInvalid, ToolMasteryStore
 from .effort_router import EffortRouterInvalid, route_effort
-from .jarvis import (
-    JarvisConflictError,
-    JarvisForbiddenError,
-    JarvisInvalidError,
-    JarvisNotFoundError,
-    JarvisStore,
+from .ops_brief import (
+    OpsBriefConflictError,
+    OpsBriefForbiddenError,
+    OpsBriefInvalidError,
+    OpsBriefNotFoundError,
+    OpsBriefStore,
 )
 from .prompt_compiler import PromptCompilerInvalid, compile_prompt
 from .studio_api import StudioLayoutInvalid, StudioLayoutStore, StudioWidgetNotFound
@@ -1203,8 +1203,8 @@ def make_handler(
                 return self._timing_summary(method, url.query)
             if parts == ["api", "v1", "telemetry", "roti"]:
                 return self._telemetry_roti(method, url.query)
-            if parts[:3] == ["api", "v1", "jarvis"]:
-                return self._jarvis(method, parts[3:], url.query)
+            if parts[:3] == ["api", "v1", "ops"]:
+                return self._ops_brief(method, parts[3:], url.query)
             if parts[:1] == ["workbench"] and len(parts) >= 2 and parts[1] in SYNERGY_COLLECTIONS:  # spec 0082
                 return self._synergy(method, parts[1], parts[2:], url.query)
             if parts[:2] == ["workbench", "box-templates"]:
@@ -2350,14 +2350,14 @@ def make_handler(
                 return self._send(200, result)
             raise _Refused(405, "method not allowed")
 
-        # --- blunt jarvis-core MVP (SPEC-0100) ------------------------------------------------------------------------
+        # --- blunt ops-brief MVP (SPEC-0100) ------------------------------------------------------------------------
 
-        def _jarvis(self, method: str, rest: list[str], query: str) -> None:
+        def _ops_brief(self, method: str, rest: list[str], query: str) -> None:
             try:
                 if rest == ["brief"]:
                     if method != "GET":
                         raise _Refused(405, "method not allowed")
-                    with contextlib.closing(JarvisStore()) as store:
+                    with contextlib.closing(OpsBriefStore()) as store:
                         return self._send(200, store.build_brief())
 
                 if rest == ["candidates"]:
@@ -2366,12 +2366,12 @@ def make_handler(
                         limit_raw = params.get("limit", ["4"])[0]
                         if not re.fullmatch(r"[0-9]{1,9}", limit_raw) or int(limit_raw) < 1:
                             raise _Refused(400, "limit must be an integer >= 1")
-                        with contextlib.closing(JarvisStore()) as store:
+                        with contextlib.closing(OpsBriefStore()) as store:
                             return self._send(200, store.list_candidates(limit=int(limit_raw)))
                     if method == "POST":
                         actor = self._workbench_actor()
                         body = self._body(limit=MAX_BODY)
-                        with contextlib.closing(JarvisStore()) as store:
+                        with contextlib.closing(OpsBriefStore()) as store:
                             result = store.ingest_candidate(body, actor=actor)
                         return self._send(201, result)
                     raise _Refused(405, "method not allowed")
@@ -2382,7 +2382,7 @@ def make_handler(
                     actor = self._workbench_actor()
                     body = self._body(limit=MAX_BODY)
                     candidate_id = urllib.parse.unquote(rest[1])
-                    with contextlib.closing(JarvisStore()) as store:
+                    with contextlib.closing(OpsBriefStore()) as store:
                         result = store.decide_candidate(
                             candidate_id,
                             str(body.get("decision", "")),
@@ -2396,7 +2396,7 @@ def make_handler(
                         raise _Refused(405, "method not allowed")
                     actor = self._workbench_actor()
                     body = self._body(limit=MAX_BODY)
-                    with contextlib.closing(JarvisStore()) as store:
+                    with contextlib.closing(OpsBriefStore()) as store:
                         result = store.dispatch_action(
                             str(body.get("action", "")),
                             params=body.get("params") if isinstance(body.get("params"), dict) else None,
@@ -2405,13 +2405,13 @@ def make_handler(
                     return self._send(200, result)
 
                 raise _Refused(404, "not found")
-            except JarvisInvalidError as exc:
+            except OpsBriefInvalidError as exc:
                 raise _Refused(400, str(exc)) from None
-            except JarvisForbiddenError as exc:
+            except OpsBriefForbiddenError as exc:
                 raise _Refused(403, str(exc)) from None
-            except JarvisNotFoundError as exc:
+            except OpsBriefNotFoundError as exc:
                 raise _Refused(404, str(exc)) from None
-            except JarvisConflictError as exc:
+            except OpsBriefConflictError as exc:
                 raise _Refused(409, str(exc)) from None
 
         # --- research & signal radar -----------------------------------------------------------------------------------

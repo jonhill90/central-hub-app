@@ -115,7 +115,7 @@ export function Shell({
 }) {
   const path = usePathname()
   const router = useRouter()
-  const { doc, setDoc, studioOpen, studioPageId, studioSuspended, openStudio } = useHubWorkspace()
+  const { doc, setDoc, studioOpen, studioPageId, studioSuspended, studioEditorOpen, openStudioDock, closeStudio } = useHubWorkspace()
 
   const [js, setJs] = useState(false)
   const [drawer, setDrawer] = useState(false)
@@ -198,15 +198,19 @@ export function Shell({
   }
 
   const launchStudioForCurrentRoute = () => {
-    if (isNativeStudioPath(path)) {
-      // `/`, `/studio` and `/p/[slug]` already render a native HubPageDoc.
-      openStudio(resolveStudioPageIdForPath(path, doc, studioPageId))
+    if (studioOpen) {
+      closeStudio()
       return
     }
-    // Every other built-in route gets its own route-bound page: never a silent fallback to Home.
+    if (isNativeStudioPath(path)) {
+      // `/`, `/studio` and `/p/[slug]` already render a native HubPageDoc.
+      openStudioDock(resolveStudioPageIdForPath(path, doc, studioPageId))
+      return
+    }
+    // Every other built-in route stays visible with the FloatingStudioDock bound to its route page.
     const { doc: withRoute, page } = ensureRoutePageDoc(doc, path)
     if (withRoute !== doc) setDoc((prev) => ensureRoutePageDoc(prev, path).doc, { history: false })
-    openStudio(page.id)
+    openStudioDock(page.id)
   }
 
   // Closing Studio drops route pages that were opened but never customized, so the doc only keeps real edits.
@@ -327,9 +331,10 @@ export function Shell({
         <div className="tools">
           <button
             type="button"
-            className="tkr-theme-pill tkr-studio-pill"
+            className={`tkr-theme-pill tkr-studio-pill${studioOpen ? ' active' : ''}`}
+            aria-pressed={studioOpen}
             onClick={launchStudioForCurrentRoute}
-            title="Open Central Hub Native Studio to edit pages, widgets, sidebar drawers, and themes"
+            title={studioOpen ? 'Close Studio Mode' : 'Open Studio Mode on this route (Pick, Draw, AI Chat, Editor)'}
           >
             <Sparkles size={13} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
             <span>Studio</span>
@@ -395,7 +400,7 @@ export function Shell({
           children
         )}
       </main>
-      {studioOpen && liveData && !studioSuspended && <HubSelfEditor liveData={liveData} />}
+      {studioOpen && studioEditorOpen && liveData && !studioSuspended && <HubSelfEditor liveData={liveData} />}
       {studioOpen && <FloatingStudioDock />}
       {palette && <CommandPalette items={paletteItems} onClose={() => setPalette(false)} />}
     </div>

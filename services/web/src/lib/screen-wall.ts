@@ -1,6 +1,8 @@
 // W32-S1 (SPEC-0095, D-0021): Multi-Screen Agent Wall & Inspectable Subagent / acpx Chat Feed.
 // Read-only peek layer with strict secret scrubbing, bounded timeouts, and honest provenance.
 
+import { readBearerToken } from './loop-control'
+
 export type ScreenSourceKind = 'terminal_pty' | 'browser' | 'desktop_vnc' | 'rex_pane' | 'acpx_stream'
 export type ScreenStatus = 'live' | 'idle' | 'offline' | 'unmeasured'
 export type ScreenProvenance = 'measured_live' | 'offline' | 'unmeasured'
@@ -31,7 +33,7 @@ export interface ProvenanceSummary {
 }
 
 export interface ScreenWallResponse {
-  status: 'ok' | 'degraded' | 'offline'
+  status: 'ok' | 'degraded' | 'idle' | 'offline'
   measured_at: string
   provenance_summary: ProvenanceSummary
   total: number
@@ -150,103 +152,44 @@ function normalizeControlMode(raw: unknown): ScreenControlMode {
   return raw === 'takeover_ready' ? 'takeover_ready' : 'view_only'
 }
 
-export interface ScreenSourceAdapter {
-  id: string
-  probe: (baseUrl: string | null, fetcher: typeof fetch) => Promise<ScreenTile[]>
+function loopEngineHeaders(env: Record<string, string | undefined> = process.env): Record<string, string> {
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  const token = readBearerToken(env)
+  if (token) headers.Authorization = `Bearer ${token}`
+  return headers
 }
 
-const DEFAULT_OFFLINE_TILES: readonly Omit<ScreenTile, 'lastUpdated'>[] = [
-  {
-    id: 'tile-agy-terminal',
-    agentId: 'orchestrator',
-    agentName: 'Orchestrator',
-    role: 'Coordinator',
-    laneLabel: 'agy-main',
-    sourceKind: 'terminal_pty',
-    status: 'offline',
-    provenance: 'offline',
-    controlMode: 'view_only',
-    host: 'local-runner.example.test',
-    target: 'pty/agy-orchestrator',
-    contextFillPct: null,
-    previewLines: ['No live loop-engine endpoint configured.'],
-    reason: 'loop_control_not_configured',
-  },
-  {
-    id: 'tile-acpx-stream',
-    agentId: 'builder',
-    agentName: 'Builder Lane',
-    role: 'Implementation',
-    laneLabel: 'acpx-worker',
-    sourceKind: 'acpx_stream',
-    status: 'unmeasured',
-    provenance: 'unmeasured',
-    controlMode: 'view_only',
-    host: 'local-runner.example.test',
-    target: 'acpx/stream',
-    contextFillPct: null,
-    previewLines: ['Awaiting live acpx stream connection.'],
-    reason: 'adapter_unmeasured',
-  },
-  {
-    id: 'tile-browser-peek',
-    agentId: 'verifier',
-    agentName: 'Browser Verifier',
-    role: 'QA',
-    laneLabel: 'browser-check',
-    sourceKind: 'browser',
-    status: 'unmeasured',
-    provenance: 'unmeasured',
-    controlMode: 'view_only',
-    host: 'local-runner.example.test',
-    target: 'browser/readonly-peek',
-    contextFillPct: null,
-    previewLines: ['Browser preview feed not attached.'],
-    reason: 'adapter_unmeasured',
-  },
-  {
-    id: 'tile-rex-pane',
-    agentId: 'reviewer',
-    agentName: 'Rex Console',
-    role: 'Multiplexer',
-    laneLabel: 'rex-pane-1',
-    sourceKind: 'rex_pane',
-    status: 'unmeasured',
-    provenance: 'unmeasured',
-    controlMode: 'view_only',
-    host: 'local-runner.example.test',
-    target: 'rex/pane-1',
-    contextFillPct: null,
-    previewLines: ['Rex pane bridge not attached.'],
-    reason: 'adapter_unmeasured',
-  },
-]
+export interface ScreenSourceAdapter {
+  id: string
+  probe: (
+    baseUrl: string | null,
+    fetcher: typeof fetch,
+    env: Record<string, string | undefined>,
+  ) => Promise<ScreenTile[]>
+}
 
 const defaultAgyStatusAdapter: ScreenSourceAdapter = {
   id: 'agy-status',
-  async probe(baseUrl, fetcher) {
+  async probe(baseUrl, fetcher, env) {
     if (!baseUrl) {
-      return DEFAULT_OFFLINE_TILES.map((t) => ({ ...t, lastUpdated: null }))
+      return []
     }
     const res = await fetcher(`${baseUrl}/api/v1/harnesses/agy/status`, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers: loopEngineHeaders(env),
       cache: 'no-store',
       redirect: 'error',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     })
     if (!res.ok) {
-      return DEFAULT_OFFLINE_TILES.map((t) => ({
-        ...t,
-        status: 'offline',
-        provenance: 'offline',
-        lastUpdated: null,
-        reason: `upstream_${res.status}`,
-      }))
+      return []
     }
     const data = (await res.json()) as Record<string, unknown>
     const connected = data.status === 'connected' || data.status === 'cli_available'
     const isMeasured = data.measured === true
+    if (!connected && !isMeasured) {
+      return []
+    }
     const now = new Date().toISOString()
     const summary =
       data.usage && typeof data.usage === 'object' && typeof (data.usage as Record<string, unknown>).summary === 'string'
@@ -263,12 +206,12 @@ const defaultAgyStatusAdapter: ScreenSourceAdapter = {
       agentId: 'orchestrator',
       agentName: 'Antigravity Runner',
       role: 'Coordinator',
-      laneLabel: 'agy-main',
+      laneLabel: typeof data.worker_id === 'string' ? scrubSecrets(data.worker_id) : 'agy-main',
       sourceKind: 'terminal_pty',
       status: tileStatus,
       provenance: tileProvenance,
       controlMode: normalizeControlMode(data.control_mode),
-      host: 'loop-engine.example.test',
+      host: 'loop-engine',
       target: 'pty/agy-orchestrator',
       contextFillPct: null,
       previewLines: sanitizePreviewLines([
@@ -278,7 +221,7 @@ const defaultAgyStatusAdapter: ScreenSourceAdapter = {
       lastUpdated: now,
       ...(reason ? { reason } : {}),
     }
-    return [agyTile, ...DEFAULT_OFFLINE_TILES.slice(1).map((t) => ({ ...t, lastUpdated: now }))]
+    return [agyTile]
   },
 }
 
@@ -289,12 +232,24 @@ export async function probeScreenWall(options?: {
   source?: string | null
   agent?: string | null
 }): Promise<ScreenWallResponse> {
-  const baseUrl = resolveLoopEngineUrl(options?.env)
+  const env = options?.env ?? process.env
+  const baseUrl = resolveLoopEngineUrl(env)
   const fetcher = options?.fetcher ?? fetch
   const adapters = options?.adapters ?? [defaultAgyStatusAdapter]
   const measured_at = new Date().toISOString()
 
-  const settled = await Promise.allSettled(adapters.map((a) => a.probe(baseUrl, fetcher)))
+  if (!baseUrl && !options?.adapters) {
+    return {
+      status: 'offline',
+      measured_at,
+      provenance_summary: { measured_live: 0, offline: 0, unmeasured: 0 },
+      total: 0,
+      tiles: [],
+      reason: 'loop_control_not_configured',
+    }
+  }
+
+  const settled = await Promise.allSettled(adapters.map((a) => a.probe(baseUrl, fetcher, env)))
   let tiles: ScreenTile[] = []
   let hadFailure = false
 
@@ -304,16 +259,6 @@ export async function probeScreenWall(options?: {
     } else {
       hadFailure = true
     }
-  }
-
-  if (tiles.length === 0) {
-    tiles = DEFAULT_OFFLINE_TILES.map((t) => ({
-      ...t,
-      status: 'offline',
-      provenance: 'offline',
-      lastUpdated: null,
-      reason: 'loop_api_unreachable',
-    }))
   }
 
   if (options?.source && options.source !== 'all') {
@@ -330,9 +275,11 @@ export async function probeScreenWall(options?: {
       ? hadFailure || provenance_summary.offline > 0
         ? 'degraded'
         : 'ok'
-      : baseUrl
-        ? 'offline'
-        : 'offline'
+      : tiles.length > 0
+        ? 'degraded'
+        : hadFailure
+          ? 'offline'
+          : 'idle'
 
   return {
     status,
@@ -340,7 +287,13 @@ export async function probeScreenWall(options?: {
     provenance_summary,
     total: tiles.length,
     tiles,
-    ...(baseUrl ? (hadFailure ? { reason: 'loop_api_unreachable' } : {}) : { reason: 'loop_control_not_configured' }),
+    ...(baseUrl
+      ? hadFailure
+        ? { reason: 'loop_api_unreachable' }
+        : tiles.length === 0
+          ? { reason: 'no_workers' }
+          : {}
+      : { reason: 'loop_control_not_configured' }),
   }
 }
 
@@ -366,7 +319,8 @@ export async function probeSubagentChatFeed(options?: {
   fetcher?: typeof fetch
   agent?: string | null
 }): Promise<SubagentChatFeedResponse> {
-  const baseUrl = resolveLoopEngineUrl(options?.env)
+  const env = options?.env ?? process.env
+  const baseUrl = resolveLoopEngineUrl(env)
   const fetcher = options?.fetcher ?? fetch
   const measured_at = new Date().toISOString()
 
@@ -384,7 +338,7 @@ export async function probeSubagentChatFeed(options?: {
   try {
     const res = await fetcher(`${baseUrl}/api/v1/harnesses/agy/conversations`, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers: loopEngineHeaders(env),
       cache: 'no-store',
       redirect: 'error',
       signal: AbortSignal.timeout(TIMEOUT_MS),

@@ -6,6 +6,7 @@ import {
   ChevronUp,
   Circle,
   Crosshair,
+  LayoutGrid,
   MoveUpRight,
   PenTool,
   Send,
@@ -535,7 +536,7 @@ export function FloatingStudioDock({
   initialRoomId?: string
 }) {
   const pathname = usePathname() || '/'
-  const { doc, setDoc, undo, studioPageId, setStudioSuspended } = useHubWorkspace()
+  const { doc, setDoc, undo, studioPageId, studioEditorOpen, setStudioEditorOpen, setStudioSuspended, closeStudio } = useHubWorkspace()
   const { packs: availablePacks } = usePackWidgetsCatalog()
 
   const [collapsed, setCollapsed] = useState(initialCollapsed)
@@ -982,6 +983,21 @@ export function FloatingStudioDock({
             <span>Draw</span>
           </button>
 
+          <button
+            type="button"
+            className={`hub-chip-btn${studioEditorOpen ? ' active' : ''}`}
+            data-testid="dock-editor-btn"
+            aria-pressed={studioEditorOpen}
+            onClick={() => {
+              setPickMode(false)
+              setDrawMode(false)
+              setStudioEditorOpen(!studioEditorOpen)
+            }}
+          >
+            <LayoutGrid size={12} aria-hidden="true" />
+            <span>Editor</span>
+          </button>
+
           <span
             className={`hub-dock-status ${agyStatus.available ? 'is-ready' : 'is-local'}`}
             data-testid="dock-agy-status"
@@ -996,6 +1012,16 @@ export function FloatingStudioDock({
             onClick={() => setCollapsed((prev) => !prev)}
           >
             {collapsed ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+          </button>
+
+          <button
+            type="button"
+            className="hub-icon-btn"
+            data-testid="dock-close-btn"
+            aria-label="Close Studio Mode"
+            onClick={closeStudio}
+          >
+            <X size={14} />
           </button>
         </div>
 

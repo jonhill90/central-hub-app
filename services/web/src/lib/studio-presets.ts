@@ -76,9 +76,10 @@ export interface PackWidgetGroup {
   version: string
   mode: string | null
   read_only: boolean
-  status: 'manifest_ready' | string
+  status: 'manifest_ready' | 'live' | string
   measured: boolean
   probe: Record<string, unknown>
+  telemetry?: Record<string, unknown> | null
   widgets: PackWidgetSpec[]
   widget_count: number
 }
@@ -86,6 +87,8 @@ export interface PackWidgetGroup {
 export interface PackWidgetsResponse {
   available: boolean
   source: 'loop-engine' | 'pack-manifests' | 'unavailable'
+  status?: 'live' | 'manifest_ready' | 'unavailable'
+  measured?: boolean
   packs: PackWidgetGroup[]
   count: number
   widget_count: number

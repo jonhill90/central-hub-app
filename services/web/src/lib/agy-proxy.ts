@@ -72,6 +72,29 @@ export function sanitizeAgyConversations(raw: unknown): Record<string, unknown> 
   }
 }
 
+const ALLOWED_PILLAR_KEYS = new Set([
+  'reliability',
+  'security',
+  'operational_excellence',
+  'cost_optimization',
+  'performance_efficiency',
+  'sustainability',
+  'replaceability',
+  'understandability',
+])
+
+function sanitizePillarChecks(raw: unknown): Record<string, string | boolean> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const out: Record<string, string | boolean> = {}
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!ALLOWED_PILLAR_KEYS.has(k)) continue
+    if (typeof v === 'string' || typeof v === 'boolean') {
+      out[k] = v
+    }
+  }
+  return Object.keys(out).length > 0 ? out : null
+}
+
 export function sanitizePromptCompile(raw: unknown): Record<string, unknown> {
   const data = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const rawPointers = Array.isArray(data.grounded_pointers) ? data.grounded_pointers : []
@@ -89,10 +112,7 @@ export function sanitizePromptCompile(raw: unknown): Record<string, unknown> {
     recommended_model: typeof data.recommended_model === 'string' ? data.recommended_model : null,
     recommended_effort: typeof data.recommended_effort === 'string' ? data.recommended_effort : null,
     downshift_warning: typeof data.downshift_warning === 'string' ? data.downshift_warning : null,
-    pillar_checks:
-      data.pillar_checks && typeof data.pillar_checks === 'object' && !Array.isArray(data.pillar_checks)
-        ? data.pillar_checks
-        : null,
+    pillar_checks: sanitizePillarChecks(data.pillar_checks),
     compiler_backend: typeof data.compiler_backend === 'string' ? data.compiler_backend : 'not_connected',
     ...(typeof data.reason === 'string' ? { reason: data.reason } : {}),
     ...(typeof data.error === 'string' ? { error: data.error } : {}),

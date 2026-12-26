@@ -9,10 +9,16 @@ import vocabRaw from './dictionary-data/pdf-vocab-index.json'
 import metaRaw from './dictionary-data/manifest-meta.json'
 import visualsRaw from './dictionary-visuals/visuals-meta.json'
 import { familyOf, seedOf } from './dictionary-visual-engine'
-import { DICT_SOURCES, PAGE_SIZE, type DictCard, type DictResult, type DictSource, type VocabHit } from './dictionary-shared'
+import {
+  DICT_SOURCES, PAGE_SIZE, polysemousLabels, reconcileDictionaryCards,
+  type DictCard, type DictResult, type DictSource, type ReconciliationResult, type VocabHit,
+} from './dictionary-shared'
 
-export { DICT_SOURCES, PAGE_SIZE, pageList } from './dictionary-shared'
-export type { DictCard, DictResult, DictSource, VocabHit } from './dictionary-shared'
+export {
+  DICT_SOURCES, PAGE_SIZE, contextKey, formatSourceCitation, normalizeDomainContext, normalizeLabel,
+  pageList, polysemousLabels, reconcileDictionaryCards,
+} from './dictionary-shared'
+export type { DictCard, DictResult, DictSource, ReconciliationResult, VocabHit } from './dictionary-shared'
 
 export interface WordEntry { word_id: number; term: string; aka: string; category: string; definition: string; when: string; visual_family: string; draw_key: string; source_group: string }
 export interface PdfTerm { id: string; term: string; normalized: string; category: string; pages: number[]; frequency: number; definition: string; context_snippet: string; visual_family: string }
@@ -52,8 +58,11 @@ const pdfCard = (t: PdfTerm): DictCard => ({
   seed: seedOf(t.id, t.term, t.category), ...pdfVisual(t),
 })
 
-/** All 2,449 cards: the words by number, then the paper's terms in the manifest's order. */
-export const CARDS: readonly DictCard[] = [...WORDS.map(wordCard), ...PDF_TERMS.map(pdfCard)]
+/** All 2,449 cards reconciled by (normalized_label, domain_context): exact same-context duplicates merge while all
+ *  polysemous terms across distinct categories survive intact. */
+export const RECONCILIATION: ReconciliationResult = reconcileDictionaryCards([...WORDS.map(wordCard), ...PDF_TERMS.map(pdfCard)])
+export const CARDS: readonly DictCard[] = RECONCILIATION.cards
+export const POLYSEMOUS_LABELS: ReadonlySet<string> = polysemousLabels(CARDS)
 const HAY = new Map(CARDS.map((c) => [c.key, [c.term, c.aka, c.category, c.definition, c.when, c.context, c.num !== null ? `#${c.num}` : '', c.key].join(' \u0001 ').toLowerCase()]))
 
 const inSource = (c: DictCard, s: DictSource) => s === 'all' || (s === 'xr' ? c.family === 'x_research_motion' : c.source === s)

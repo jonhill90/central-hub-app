@@ -5,7 +5,8 @@
 // worked out from the facts the page read (kg.ts), in the browser and on the server alike.
 import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { AlertTriangle, Plus, Route, X, Zap } from 'lucide-react'
+import { AlertTriangle, Plus, Route, Zap } from 'lucide-react'
+import { Modal } from '@/components/ui/Modal'
 import type { Fact } from '@/lib/hub'
 import { blastRadius, entitiesOf, type Contradiction, type Impacted, type PathAnswer } from '@/lib/kg'
 import { CREDENTIAL_RE, ENTITY_KEY_RE, EVIDENCE_REF_MAX, OBJECT_MAX, evidenceFor, type Ontology } from '@/lib/ontology'
@@ -190,14 +191,14 @@ export function AssertFact({ ontology, facts, initialOpen = false }: { ontology:
     <>
       <button type="button" className="btn primary sm" onClick={() => { setOpen(true); setNote(null) }}><Plus size={14} aria-hidden="true" />Assert Fact</button>
       {open && (
-        <>
-          <div className="wb-scrim" onClick={() => setOpen(false)} />
-          <aside className="wb-slide kg-drawer" role="dialog" aria-modal="true" aria-labelledby="kg-assert-title">
-            <header className="wb-sh">
-              <div><h2 id="kg-assert-title">Assert a fact</h2><small className="muted">Checked against ontology v{ontology.version}, appended to loop.runtime_facts, never changed after.</small></div>
-              <button type="button" className="tool" aria-label="Close" onClick={() => setOpen(false)}><X size={16} aria-hidden="true" /></button>
-            </header>
-            <div className="wb-sb">
+        <Modal
+          titleId="kg-assert-title"
+          title="Assert a fact"
+          subtitle={<>Checked against ontology v{ontology.version}, appended to loop.runtime_facts, never changed after.</>}
+          onClose={() => setOpen(false)}
+          size="md"
+          className="kg-drawer"
+        >
               <div className="kg-row">
                 <label className="wb-fld kg-kind"><span>Kind</span><select value={d.kind} onChange={(e) => set('kind', e.target.value)}>{ontology.entity_kinds.map((k) => <option key={k.kind} value={k.kind}>{k.kind}:</option>)}</select></label>
                 <label className="wb-fld"><span>Subject slug</span><input value={d.slug} placeholder={ontology.entity_kinds.find((k) => k.kind === d.kind)?.examples[0]?.split(':')[1] ?? 'name'} maxLength={128} onChange={(e) => set('slug', e.target.value.trim())} /></label>
@@ -225,9 +226,7 @@ export function AssertFact({ ontology, facts, initialOpen = false }: { ontology:
                 <button type="button" className="btn sm" onClick={() => setOpen(false)}>Cancel</button>
                 <button type="button" className="btn primary sm" disabled={!ready || busy} onClick={submit}>{busy ? 'Asserting…' : 'Assert'}</button>
               </div>
-            </div>
-          </aside>
-        </>
+        </Modal>
       )}
     </>
   )

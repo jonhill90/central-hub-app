@@ -5,7 +5,8 @@
 // Each is a drawer prefilled from the reply, which the person edits before anything is sent.
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
-import { ExternalLink, Lightbulb, ListPlus, X } from 'lucide-react'
+import { ExternalLink, Lightbulb, ListPlus } from 'lucide-react'
+import { Modal } from '@/components/ui/Modal'
 import { BUNDLED_ONTOLOGY, CREDENTIAL_RE, EVIDENCE_REF_MAX, OBJECT_MAX, evidenceFor, isOntology, type Ontology } from '@/lib/ontology'
 import { factDraftFrom, factReady, taskBody, taskDraftFrom, threadPath, type FactDraft, type TaskDraft, type WbChatThread } from '@/lib/chat-threads'
 import { DESCRIPTION_MAX, TITLE_MAX } from '@/lib/work-board-catalog'
@@ -16,22 +17,10 @@ export interface ReplyRef { content: string; message_id: string | null; agent: W
 type Note = { kind: 'ok' | 'error'; text: string } | null
 
 function Drawer({ id, title, sub, onClose, children }: { id: string; title: string; sub: React.ReactNode; onClose: () => void; children: React.ReactNode }) {
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', esc)
-    return () => window.removeEventListener('keydown', esc)
-  }, [onClose])
   return (
-    <>
-      <div className="wb-scrim" onClick={onClose} />
-      <aside className="wb-slide ch-drawer" role="dialog" aria-modal="true" aria-labelledby={id}>
-        <header className="wb-sh">
-          <div><h2 id={id}>{title}</h2><small className="muted">{sub}</small></div>
-          <button type="button" className="tool" aria-label="Close" onClick={onClose}><X size={16} aria-hidden="true" /></button>
-        </header>
-        <div className="wb-sb">{children}</div>
-      </aside>
-    </>
+    <Modal titleId={id} title={title} subtitle={sub} onClose={onClose} size="md" className="ch-drawer">
+      {children}
+    </Modal>
   )
 }
 

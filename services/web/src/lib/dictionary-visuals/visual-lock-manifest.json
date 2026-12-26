@@ -1,0 +1,180 @@
+{
+  "schema": "central-hub-visual-lock-manifest/1",
+  "spec": "SPEC-0098",
+  "policy": "All visual_locked=true files are SHA-256 pinned; CI fails on any unapproved mutation.",
+  "locked_count": 17,
+  "bespoke_words_covered": 1453,
+  "pdf_bespoke_covered": 99,
+  "entries": [
+    {
+      "id": "pack/agent-design-words",
+      "path": "src/lib/dictionary-visuals/packs/agent-design-words.ts",
+      "sha256": "9fa3aa0ee2a2f07bb6ec04e5a2e8fd5f13788917bbe1cb850b4c20335050d605",
+      "bytes": 27507,
+      "visual_locked": true,
+      "status": "locked",
+      "kind": "pack",
+      "routines": 33
+    },
+    {
+      "id": "pack/bookmark-animation-words",
+      "path": "src/lib/dictionary-visuals/packs/bookmark-animation-words.ts",
+      "sha256": "1c886e0dad22cb21dd4a45bf0d051c8e20b53d2a434fa315e235bfafd3d1b569",
+      "bytes": 32868,
+      "visual_locked": true,
+      "status": "locked",
+      "kind": "pack",
+      "routines": 18
+    },
+    {
+      "id": "pack/crypto-words",
+      "path": "src/lib/dictionary-visuals/packs/crypto-words.ts",
+      "sha256": "8fecf5323499045367506669d83864f2ce13294b85182eddddc8d4ae059b5ac3",
+      "bytes": 34449,
+      "visual_locked": true,
+      "status": "locked",
+      "kind": "pack",
+      "routines": 57
+    },
+    {
+      "id": "pack/effect-words",
+      "path": "src/lib/dictionary-visuals/packs/effect-words.ts",
+      "sha256": "a87ce8da4cf190682829e1f9f03926de6228d73730e28fe6d2bb132ba28de31c",
+      "bytes": 131046,
+      "visual_locked": true,
+      "status": "locked",
+      "kind": "pack",
+      "routines": 230
+    },
+    {
+      "id": "pack/foundations",
+      "path": "src/lib/dictionary-visuals/packs/foundations.ts",
+      "sha256": "05e384ac15fc0f435e1993fe0bd3fbd3d2bd40e0562c92c1374253cc7c951919",
+      "bytes": 62234,
+      "visual_locked": true,
+      "status": "locked",
+      "kind": "pack",
+      "routines": 100
+    },
+    {
+      "id": "pack/gap-words",
+      "path": "src/lib/dictionary-visuals/packs/gap-words.ts",
+      "sha256": "56ebcd1999411f3b2675bc3266858d185199b73e4c6aa9b869dd806e1ef52de9",
+      "bytes": 109525,
+      "visual_locked": true,
+      "status": "locked",
+      "kind": "pack",
+      "routines": 169
+    },
+    {
+      "id": "pack/index",
+      "path": "src/lib/dictionary-visuals/packs/index.ts",
+      "sha256": "f11ef3fb735d048449c2e1d6b9bf8db57669d4835da868633b58e1b971103532",
+      "bytes": 1163,
+      "visual_locked": true,
+      "status": "locked",
+      "kind": "pack",
+      "routines": 0
+    },
+    {
+      "id": "pack/method-words",
+      "path": "src/lib/dictionary-visuals/packs/method-words.ts",
+      "sha256": "51fe8733789f6f73cb028949a7e6873ec0e00368c66ffe615862c43dca8c5490",
+      "bytes": 102656,
+      "visual_locked": true,
+      "status": "locked",
+      "kind": "pack",
+      "routines": 149
+    },
+    {
+      "id": "pack/networking-words",
+      "path": "src/lib/dictionary-visuals/packs/networking-words.ts",
+      "sha256": "dd755073ed6727681b20d20ff0ab3ffb232e47e2814e5e4b713b13c7c0def6e2",
+      "bytes": 61408,
+      "visual_locked": true,
+      "status": "locked",
+      "kind": "pack",
+      "routines": 108
+    },
+    {
+      "id": "pack/new-category-words",
+      "path": "src/lib/dictionary-visuals/packs/new-category-words.ts",
+      "sha256": "fc7edab6330a714370f46db86ca0d019885a2e55e9ab2178b2151f1fb4056d38",
+      "bytes": 85610,
+      "visual_locked": true,
+      "status": "locked",
+      "kind": "pack",
+      "routines": 146
+    },
+    {
+      "id": "pack/round-two-words",
+      "path": "src/lib/dictionary-visuals/packs/round-two-words.ts",
+      "sha256": "43f644a3d2b12d7954661bcc68538392e243eacee2b4faa1d78c485ba736986a",
+      "bytes": 68339,
+      "visual_locked": true,
+      "status": "locked",
+      "kind": "pack",
+      "routines": 96
+    },
+    {
+      "id": "pack/vocabulary-words",
+      "path": "src/lib/dictionary-visuals/packs/vocabulary-words.ts",
+      "sha256": "c1c381db46db84ae34977cda04159dbe23ac4a7b43d1f127dd674afb84506556",
+      "bytes": 126565,
+      "visual_locked": true,
+      "status": "locked",
+      "kind": "pack",
+      "routines": 263
+    },
+    {
+      "id": "pack/wall-words",
+      "path": "src/lib/dictionary-visuals/packs/wall-words.ts",
+      "sha256": "ad2e45abf6444f446539ecb81526f1306e687f5f74b168e27eeb96d3fffcc7a1",
+      "bytes": 46919,
+      "visual_locked": true,
+      "status": "locked",
+      "kind": "pack",
+      "routines": 46
+    },
+    {
+      "id": "pack/word-versions",
+      "path": "src/lib/dictionary-visuals/packs/word-versions.ts",
+      "sha256": "8265dba366c2f3dc7abe475fc1d52b209a8e24f23a19d834b988f347fcc33700",
+      "bytes": 26932,
+      "visual_locked": true,
+      "status": "locked",
+      "kind": "pack",
+      "routines": 0
+    },
+    {
+      "id": "pack/words",
+      "path": "src/lib/dictionary-visuals/packs/words.ts",
+      "sha256": "f8eeaf211e97168b69f54e3301c179383c65fd256e18d5513e742bfe261aafba",
+      "bytes": 19735,
+      "visual_locked": true,
+      "status": "locked",
+      "kind": "pack",
+      "routines": 38
+    },
+    {
+      "id": "engine/kit",
+      "path": "src/lib/dictionary-visuals/kit.ts",
+      "sha256": "2c262159ff6e1913921940f200df23a58f8b07923ee5cfc291fe7a230265dd6c",
+      "bytes": 14760,
+      "visual_locked": true,
+      "status": "locked",
+      "kind": "kit",
+      "routines": 1453
+    },
+    {
+      "id": "engine/core",
+      "path": "src/lib/dictionary-visual-engine.ts",
+      "sha256": "c0d12affd8251ace55e4ada079c32eff3f1c94440491d9f4fac7ee8ee246b8f5",
+      "bytes": 71887,
+      "visual_locked": true,
+      "status": "locked",
+      "kind": "engine",
+      "routines": 996
+    }
+  ]
+}

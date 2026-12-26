@@ -4,7 +4,8 @@
 // at the call and never answers. The answer is shown as cards (pull requests, issues, notes, search hits), the text of a
 // file or note, or the repository's facts, with its raw JSON a click away; every run is on loop-engine's change trail.
 import { useEffect, useRef, useState } from 'react'
-import { Braces, Play, X, Zap } from 'lucide-react'
+import { Braces, Play, Zap } from 'lucide-react'
+import { Modal } from '@/components/ui/Modal'
 import { CONNECTOR_KIND_LABELS, type WbConnector } from '@/lib/workbench-catalog'
 import { connectorPath, send, sentence } from './workbench-api'
 
@@ -127,15 +128,15 @@ export function ConnectorRunDrawer({ connector, onClose }: { connector: WbConnec
   }
   const set = (f: Field, v: string) => { setValues((x) => ({ ...x, [f]: v })); setErr(null) }
   return (
-    <>
-      <div className="wb-scrim" onClick={onClose} />
-      <aside className="wb-slide" role="dialog" aria-modal="true" aria-labelledby="cn-run-title">
-        <header className="wb-sh">
-          <span className="icon-box"><Zap size={20} aria-hidden="true" /></span>
-          <div><h2 id="cn-run-title">Run Action · {connector.name}</h2><small className="muted">{CONNECTOR_KIND_LABELS[connector.kind]} · {connector.id}; run by loop-engine with the connector&apos;s key, which never comes back</small></div>
-          <button type="button" className="wb-ibtn" aria-label="Close" onClick={onClose}><X size={18} aria-hidden="true" /></button>
-        </header>
-        <form className="wb-sb cn-run" onSubmit={(e) => { e.preventDefault(); run() }}>
+    <Modal
+      titleId="cn-run-title"
+      title={`Run Action · ${connector.name}`}
+      subtitle={<>{CONNECTOR_KIND_LABELS[connector.kind]} · {connector.id}; run by loop-engine with the connector&apos;s key, which never comes back</>}
+      icon={<Zap size={20} aria-hidden="true" />}
+      onClose={onClose}
+      size="lg"
+    >
+        <form className="wb-sb ui-modal-form cn-run" onSubmit={(e) => { e.preventDefault(); run() }}>
           <label className="wb-fld"><span>Action</span>
             <select ref={first} value={action.id} onChange={(e) => { setAction(actions.find((a) => a.id === e.target.value) ?? actions[0]); setResult(null); setErr(null) }}>
               {actions.map((a) => <option key={a.id} value={a.id}>{a.label} ({a.id})</option>)}
@@ -174,8 +175,7 @@ export function ConnectorRunDrawer({ connector, onClose }: { connector: WbConnec
             </div>
           )}
         </form>
-      </aside>
-    </>
+    </Modal>
   )
 }
 

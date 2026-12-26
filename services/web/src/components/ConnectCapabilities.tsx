@@ -6,7 +6,8 @@
 // Meanwhile /connect/extensions?view=mcp is the single canonical home for hub-mcp's 37-tool permission inspector fold.
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, Boxes, KeyRound, Network, Pin, Plug, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Store, Trash2, UserPlus, X, Zap } from 'lucide-react'
+import { ArrowUpRight, Boxes, KeyRound, Network, Pin, Plug, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Store, Trash2, UserPlus, Zap } from 'lucide-react'
+import { Modal } from '@/components/ui/Modal'
 import {
   ACCESS_MODE_CHOICES, ACCESS_MODE_LABELS, CONNECTOR_KIND_CHOICES, CONNECTOR_KIND_LABELS, CONNECTOR_STATUS_LABELS, CONNECTOR_TEMPLATES,
   HUB_MCP_ADMIN_TOOL_COUNT, HUB_MCP_TOOL_COUNT, SECRET_STATUS_LABELS, SKILLS_CATALOG, TOOLS, bundledMarketplace, filterMarket, installBody, looksLikeKey, num, pinnedEndpointProblem,
@@ -378,15 +379,15 @@ export function ConnectorDrawer({ form, taken, vault, onVault, onClose, onSaved,
     setRemoving(false)
   }
   return (
-    <>
-      <div className="wb-scrim" onClick={onClose} />
-      <aside className="wb-slide" role="dialog" aria-modal="true" aria-labelledby="wb-cn-title">
-        <header className="wb-sh">
-          <span className="icon-box"><Plug size={20} aria-hidden="true" /></span>
-          <div><h2 id="wb-cn-title">{f.mode === 'create' ? 'Connect a system' : `Configure ${f.id}`}</h2><small className="muted">Saved in loop-engine&apos;s workbench; test it after saving.</small></div>
-          <button type="button" className="wb-ibtn" aria-label="Close" onClick={onClose}><X size={18} aria-hidden="true" /></button>
-        </header>
-        <form className="wb-sb" onSubmit={(e) => { e.preventDefault(); save(writable) }}>
+    <Modal
+      titleId="wb-cn-title"
+      title={f.mode === 'create' ? 'Connect a system' : `Configure ${f.id}`}
+      subtitle={<>Saved in loop-engine&apos;s workbench; test it after saving.</>}
+      icon={<Plug size={20} aria-hidden="true" />}
+      onClose={onClose}
+      size="md"
+    >
+        <form className="wb-sb ui-modal-form" onSubmit={(e) => { e.preventDefault(); save(writable) }}>
           <div className="wb-frow">
             <label className="wb-fld"><span>Kind</span><select ref={first} value={f.kind} onChange={(e) => set('kind', e.target.value as ConnectorKind)}>{CONNECTOR_KIND_CHOICES.map((k) => <option key={k} value={k}>{CONNECTOR_KIND_LABELS[k]}</option>)}</select></label>
             <label className="wb-fld"><span>Connector ID</span><input value={f.id} disabled={f.mode === 'edit'} maxLength={64} onChange={(e) => set('id', e.target.value)} placeholder="grafana" spellCheck={false} autoCapitalize="none" /></label>
@@ -413,8 +414,7 @@ export function ConnectorDrawer({ form, taken, vault, onVault, onClose, onSaved,
             ) : <button type="submit" className="btn primary sm" disabled={busy}>{busy ? 'Saving…' : f.mode === 'create' ? 'Connect system' : 'Save changes'}</button>}
           </footer>
         </form>
-      </aside>
-    </>
+    </Modal>
   )
 }
 

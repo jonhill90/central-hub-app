@@ -1,0 +1,185 @@
+{
+  "schema_version": "1",
+  "title": "Central Hub Integration Pack Tech Tree",
+  "description": "Declarative 4-tier platform progression graph grounded in the repository integration packs.",
+  "tiers": [
+    {
+      "id": "tier-0-starter-cave",
+      "order": 0,
+      "title": "Tier 0: Starter Cave",
+      "summary": "Local notes, container runtime, local compute, and private overlay networking."
+    },
+    {
+      "id": "tier-1-assimilate-move-base",
+      "order": 1,
+      "title": "Tier 1: Assimilate & Move Base",
+      "summary": "Identity, secrets, source control, hypervisor, orchestration, and vector memory."
+    },
+    {
+      "id": "tier-2-multi-agent-factory",
+      "order": 2,
+      "title": "Tier 2: Multi-Agent Factory",
+      "summary": "Coding agent harnesses and remote terminal/session control planes."
+    },
+    {
+      "id": "tier-3-spoke-hubs",
+      "order": 3,
+      "title": "Tier 3: Spoke Hubs",
+      "summary": "Autonomous orchestrators and distributed spoke services."
+    }
+  ],
+  "nodes": [
+    {
+      "id": "obsidian-notebook",
+      "pack_id": "obsidian-notebook",
+      "tier": 0,
+      "title": "Obsidian Notebook",
+      "summary": "Markdown knowledge base and local notes vault.",
+      "requires": []
+    },
+    {
+      "id": "docker",
+      "pack_id": "docker",
+      "tier": 0,
+      "title": "Docker",
+      "summary": "Local container runtime for Starter Hub services.",
+      "requires": []
+    },
+    {
+      "id": "local-gpu",
+      "pack_id": "local-gpu",
+      "tier": 0,
+      "title": "Local GPU",
+      "summary": "Self-hosted inference endpoint for embeddings and triage.",
+      "requires": []
+    },
+    {
+      "id": "tailscale-dns",
+      "pack_id": "tailscale-dns",
+      "tier": 0,
+      "title": "Tailscale & DNS",
+      "summary": "Private mesh overlay and split DNS resolution.",
+      "requires": []
+    },
+    {
+      "id": "github",
+      "pack_id": "github",
+      "tier": 1,
+      "title": "GitHub",
+      "summary": "Source control, CI gates, and pull request workflows.",
+      "requires": ["docker"]
+    },
+    {
+      "id": "keycloak",
+      "pack_id": "keycloak",
+      "tier": 1,
+      "title": "Keycloak",
+      "summary": "Centralized OIDC identity and RBAC provider.",
+      "requires": ["tailscale-dns"]
+    },
+    {
+      "id": "openbao",
+      "pack_id": "openbao",
+      "tier": 1,
+      "title": "OpenBao",
+      "summary": "Secrets management and short-lived credential rotation.",
+      "requires": ["keycloak"]
+    },
+    {
+      "id": "proxmox",
+      "pack_id": "proxmox",
+      "tier": 1,
+      "title": "Proxmox",
+      "summary": "Hypervisor layer for dedicated VM and host isolation.",
+      "requires": ["docker"]
+    },
+    {
+      "id": "kubernetes",
+      "pack_id": "kubernetes",
+      "tier": 1,
+      "title": "Kubernetes",
+      "summary": "Declarative workload orchestration across nodes.",
+      "requires": ["proxmox"]
+    },
+    {
+      "id": "mem0-qdrant",
+      "pack_id": "mem0-qdrant",
+      "tier": 1,
+      "title": "Mem0 & Qdrant",
+      "summary": "Persistent vector memory and retrieval store.",
+      "requires": ["local-gpu"]
+    },
+    {
+      "id": "antigravity",
+      "pack_id": "antigravity",
+      "tier": 2,
+      "title": "Antigravity",
+      "summary": "Official CLI, ACP, and loopback Conversations adapter.",
+      "requires": ["github"]
+    },
+    {
+      "id": "claude-code",
+      "pack_id": "claude-code",
+      "tier": 2,
+      "title": "Claude Code",
+      "summary": "Parallel coding agent CLI integration.",
+      "requires": ["github"]
+    },
+    {
+      "id": "codex",
+      "pack_id": "codex",
+      "tier": 2,
+      "title": "Codex",
+      "summary": "Independent cross-family coding and verification CLI.",
+      "requires": ["github"]
+    },
+    {
+      "id": "rex",
+      "pack_id": "rex",
+      "tier": 2,
+      "title": "Rex",
+      "summary": "Remote session manager and terminal pane orchestrator.",
+      "requires": ["docker"]
+    },
+    {
+      "id": "herdr",
+      "pack_id": "herdr",
+      "tier": 2,
+      "title": "Herdr",
+      "summary": "Terminal multiplexer for multi-agent supervision.",
+      "requires": ["rex"]
+    },
+    {
+      "id": "t3-code",
+      "pack_id": "t3-code",
+      "tier": 2,
+      "title": "T3 Code",
+      "summary": "Multi-agent control plane and durable workflow runner.",
+      "requires": ["rex"]
+    },
+    {
+      "id": "hermes",
+      "pack_id": "hermes",
+      "tier": 3,
+      "title": "Hermes",
+      "summary": "Autonomous agent daemon with persistent memory.",
+      "requires": ["antigravity", "mem0-qdrant"]
+    },
+    {
+      "id": "openclaw",
+      "pack_id": "openclaw",
+      "tier": 3,
+      "title": "OpenClaw",
+      "summary": "Sandboxed spoke automation gateway.",
+      "requires": ["kubernetes", "openbao"]
+    },
+    {
+      "id": "paperclip",
+      "pack_id": "paperclip",
+      "tier": 3,
+      "title": "Paperclip",
+      "summary": "Multi-agent task coordination spoke hub.",
+      "requires": ["hermes", "t3-code"]
+    }
+  ]
+}

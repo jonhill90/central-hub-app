@@ -316,7 +316,7 @@ def classify_intake(
 
         worker = threading.Thread(target=_fetch, daemon=True)
         worker.start()
-        worker.join(timeout=effective_timeout)
+        worker.join(timeout=max(0.0, deadline - time.monotonic()))
         if worker.is_alive() or not result_box or time.monotonic() > deadline:
             return fallback
         raw = result_box[0]

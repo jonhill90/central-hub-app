@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS intake_items (
     classifier_mode TEXT NOT NULL,
     actor TEXT,
     hit_count INTEGER NOT NULL DEFAULT 1,
+    normalized_text TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
 
@@ -183,12 +184,10 @@ def token_jaccard(a: set[str], b: set[str]) -> float:
 
 
 def compute_similarity(title_a: str, prompt_a: str, title_b: str, prompt_b: str) -> float:
-    """Deterministic exact normalized match + token-Jaccard similarity (<5ms)."""
+    """Deterministic exact normalized (title+prompt) match + token-Jaccard similarity (<5ms)."""
     norm_a = normalize_text(f"{title_a} {prompt_a}")
     norm_b = normalize_text(f"{title_b} {prompt_b}")
     if norm_a == norm_b:
-        return 1.0
-    if normalize_text(title_a) == normalize_text(title_b):
         return 1.0
     return token_jaccard(tokenize_text(norm_a), tokenize_text(norm_b))
 
@@ -401,31 +400,73 @@ class IntakeStore:
 
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = str(db_path)
-        self._conn = sqlite3.connect(self.db_path, timeout=5.0)
+        self._conn = sqlite3.connect(self.db_path, timeout=5.0, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA foreign_keys=ON")
         self._conn.executescript(_SCHEMA_SQL)
-        # Lightweight additive migration for pre-W27 SQLite files.
-        cols = {row["name"] for row in self._conn.execute("PRAGMA table_info(intake_items)").fetchall()}
-        if "hit_count" not in cols:
-            self._conn.execute("ALTER TABLE intake_items ADD COLUMN hit_count INTEGER NOT NULL DEFAULT 1")
-        self._conn.commit()
+        # Lightweight additive migration for pre-W27 SQLite files (safe under concurrency).
+        for col_sql in (
+            "ALTER TABLE intake_items ADD COLUMN hit_count INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE intake_items ADD COLUMN normalized_text TEXT NOT NULL DEFAULT ''",
+        ):
+            try:
+                self._conn.execute(col_sql)
+            except sqlite3.OperationalError as exc:
+                if "duplicate column name" not in str(exc).lower():
+                    raise
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_intake_items_norm_text ON intake_items(normalized_text)"
+        )
 
     def close(self) -> None:
         self._conn.close()
 
-    def _find_duplicate(self, title: str, prompt: str) -> tuple[sqlite3.Row, float] | None:
-        rows = self._conn.execute(
-            """
+    def _find_duplicate(
+        self,
+        title: str,
+        prompt: str,
+        target_repo: str | None,
+        norm_text: str,
+    ) -> tuple[sqlite3.Row, float] | None:
+        if target_repo is None:
+            repo_clause = "target_repo IS NULL"
+            repo_params: tuple[Any, ...] = ()
+        else:
+            repo_clause = "target_repo = ?"
+            repo_params = (target_repo,)
+
+        # 1. Exact normalized match across ALL rows (no 500-row cap).
+        exact_row = self._conn.execute(
+            f"""
             SELECT intake_id, title, prompt, source_harness, target_repo, priority,
                    tags_json, status, category, route, confidence, classifier_mode,
                    actor, hit_count, created_at
             FROM intake_items
             WHERE status IN ('new', 'triaged', 'queued', 'promoted', 'shipped')
+              AND {repo_clause}
+              AND normalized_text = ?
+            ORDER BY created_at DESC
+            LIMIT 1
+            """,
+            (*repo_params, norm_text),
+        ).fetchone()
+        if exact_row is not None:
+            return exact_row, 1.0
+
+        # 2. Fallback: token-Jaccard similarity over recent items scoped to same target_repo.
+        rows = self._conn.execute(
+            f"""
+            SELECT intake_id, title, prompt, source_harness, target_repo, priority,
+                   tags_json, status, category, route, confidence, classifier_mode,
+                   actor, hit_count, created_at
+            FROM intake_items
+            WHERE status IN ('new', 'triaged', 'queued', 'promoted', 'shipped')
+              AND {repo_clause}
             ORDER BY created_at DESC
             LIMIT 500
-            """
+            """,
+            repo_params,
         ).fetchall()
         best_row: sqlite3.Row | None = None
         best_score = 0.0
@@ -453,33 +494,50 @@ class IntakeStore:
         if actor is not None:
             _reject_secrets(actor, "actor")
         now = _utc_now()
-        dup = self._find_duplicate(clean["title"], clean["prompt"])
-        if dup is not None:
-            matched_row, sim_score = dup
-            matched_id = matched_row["intake_id"]
-            is_shipped = matched_row["status"] in _SHIPPED_STATUSES
-            disposition = "dropped_already_shipped" if is_shipped else "merged_duplicate"
-            new_hit_count = int(matched_row["hit_count"] or 1) + 1
-            event_id = f"ievt-{uuid.uuid4().hex[:16]}"
-            event_payload = {
-                "intake_id": matched_id,
-                "disposition": disposition,
-                "matched_id": matched_id,
-                "similarity_score": sim_score,
-                "hit_count": new_hit_count,
-                "source_harness": clean["source_harness"],
-            }
-            event = IntakeEvent(
-                event_id=event_id,
-                intake_id=matched_id,
-                event_type=disposition,
-                payload=event_payload,
-                created_at=now,
-            )
-            with self._conn:
+        norm_text = normalize_text(f"{clean['title']} {clean['prompt']}")
+
+        # Classify outside the write transaction to avoid holding SQLite lock during optional System-1 HTTP call.
+        classification = classify_intake(
+            clean["title"],
+            clean["prompt"],
+            clean["tags"],
+            system1_url=system1_url,
+            timeout=system1_timeout,
+        )
+
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            dup = self._find_duplicate(clean["title"], clean["prompt"], clean["target_repo"], norm_text)
+            if dup is not None:
+                matched_row, sim_score = dup
+                matched_id = matched_row["intake_id"]
+                is_shipped = matched_row["status"] in _SHIPPED_STATUSES
+                disposition = "dropped_already_shipped" if is_shipped else "merged_duplicate"
                 self._conn.execute(
-                    "UPDATE intake_items SET hit_count = ? WHERE intake_id = ?",
-                    (new_hit_count, matched_id),
+                    "UPDATE intake_items SET hit_count = hit_count + 1 WHERE intake_id = ?",
+                    (matched_id,),
+                )
+                new_hit_count = int(
+                    self._conn.execute(
+                        "SELECT hit_count FROM intake_items WHERE intake_id = ?",
+                        (matched_id,),
+                    ).fetchone()["hit_count"]
+                )
+                event_id = f"ievt-{uuid.uuid4().hex[:16]}"
+                event_payload = {
+                    "intake_id": matched_id,
+                    "disposition": disposition,
+                    "matched_id": matched_id,
+                    "similarity_score": sim_score,
+                    "hit_count": new_hit_count,
+                    "source_harness": clean["source_harness"],
+                }
+                event = IntakeEvent(
+                    event_id=event_id,
+                    intake_id=matched_id,
+                    event_type=disposition,
+                    payload=event_payload,
+                    created_at=now,
                 )
                 self._conn.execute(
                     """
@@ -488,81 +546,74 @@ class IntakeStore:
                     """,
                     (event.event_id, event.intake_id, event.event_type, json.dumps(event.payload), event.created_at),
                 )
-            matched_item = {
-                "intake_id": matched_id,
-                "title": matched_row["title"],
-                "prompt": matched_row["prompt"],
-                "source_harness": matched_row["source_harness"],
-                "target_repo": matched_row["target_repo"],
-                "priority": matched_row["priority"],
-                "tags": json.loads(matched_row["tags_json"]),
-                "status": matched_row["status"],
-                "category": matched_row["category"],
-                "route": matched_row["route"],
-                "confidence": matched_row["confidence"],
-                "classifier_mode": matched_row["classifier_mode"],
-                "actor": matched_row["actor"],
-                "hit_count": new_hit_count,
-                "created_at": matched_row["created_at"],
-            }
-            return {
-                "item": matched_item,
-                "event": event.to_dict(),
-                "disposition": disposition,
-                "matched_id": matched_id,
-                "similarity_score": sim_score,
-                "hit_count": new_hit_count,
-            }
+                self._conn.execute("COMMIT")
+                matched_item = {
+                    "intake_id": matched_id,
+                    "title": matched_row["title"],
+                    "prompt": matched_row["prompt"],
+                    "source_harness": matched_row["source_harness"],
+                    "target_repo": matched_row["target_repo"],
+                    "priority": matched_row["priority"],
+                    "tags": json.loads(matched_row["tags_json"]),
+                    "status": matched_row["status"],
+                    "category": matched_row["category"],
+                    "route": matched_row["route"],
+                    "confidence": matched_row["confidence"],
+                    "classifier_mode": matched_row["classifier_mode"],
+                    "actor": matched_row["actor"],
+                    "hit_count": new_hit_count,
+                    "created_at": matched_row["created_at"],
+                }
+                return {
+                    "item": matched_item,
+                    "event": event.to_dict(),
+                    "disposition": disposition,
+                    "matched_id": matched_id,
+                    "similarity_score": sim_score,
+                    "hit_count": new_hit_count,
+                }
 
-        classification = classify_intake(
-            clean["title"],
-            clean["prompt"],
-            clean["tags"],
-            system1_url=system1_url,
-            timeout=system1_timeout,
-        )
-        intake_id = f"intk-{uuid.uuid4().hex[:16]}"
-        event_id = f"ievt-{uuid.uuid4().hex[:16]}"
-        item = IntakeItem(
-            intake_id=intake_id,
-            title=clean["title"],
-            prompt=clean["prompt"],
-            source_harness=clean["source_harness"],
-            target_repo=clean["target_repo"],
-            priority=clean["priority"],
-            tags=clean["tags"],
-            status="new",
-            category=classification.category,
-            route=classification.route,
-            confidence=classification.confidence,
-            classifier_mode=classification.classifier_mode,
-            actor=actor,
-            created_at=now,
-        )
-        event_payload = {
-            "intake_id": intake_id,
-            "source_harness": item.source_harness,
-            "priority": item.priority,
-            "category": item.category,
-            "route": item.route,
-            "classifier_mode": item.classifier_mode,
-            "disposition": "queued",
-        }
-        event = IntakeEvent(
-            event_id=event_id,
-            intake_id=intake_id,
-            event_type="submitted",
-            payload=event_payload,
-            created_at=now,
-        )
-        with self._conn:
+            intake_id = f"intk-{uuid.uuid4().hex[:16]}"
+            event_id = f"ievt-{uuid.uuid4().hex[:16]}"
+            item = IntakeItem(
+                intake_id=intake_id,
+                title=clean["title"],
+                prompt=clean["prompt"],
+                source_harness=clean["source_harness"],
+                target_repo=clean["target_repo"],
+                priority=clean["priority"],
+                tags=clean["tags"],
+                status="new",
+                category=classification.category,
+                route=classification.route,
+                confidence=classification.confidence,
+                classifier_mode=classification.classifier_mode,
+                actor=actor,
+                created_at=now,
+            )
+            event_payload = {
+                "intake_id": intake_id,
+                "source_harness": item.source_harness,
+                "priority": item.priority,
+                "category": item.category,
+                "route": item.route,
+                "classifier_mode": item.classifier_mode,
+                "disposition": "queued",
+            }
+            event = IntakeEvent(
+                event_id=event_id,
+                intake_id=intake_id,
+                event_type="submitted",
+                payload=event_payload,
+                created_at=now,
+            )
             self._conn.execute(
                 """
                 INSERT INTO intake_items (
                     intake_id, title, prompt, source_harness, target_repo, priority,
                     tags_json, status, category, route, confidence, classifier_mode,
-                    actor, hit_count, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                    actor, hit_count, normalized_text, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
                 """,
                 (
                     item.intake_id,
@@ -578,6 +629,7 @@ class IntakeStore:
                     item.confidence,
                     item.classifier_mode,
                     item.actor,
+                    norm_text,
                     item.created_at,
                 ),
             )
@@ -588,6 +640,10 @@ class IntakeStore:
                 """,
                 (event.event_id, event.intake_id, event.event_type, json.dumps(event.payload), event.created_at),
             )
+            self._conn.execute("COMMIT")
+        except Exception:
+            self._conn.execute("ROLLBACK")
+            raise
         item_dict = item.to_dict()
         item_dict["hit_count"] = 1
         return {
@@ -607,7 +663,6 @@ class IntakeStore:
             FROM intake_items
             WHERE status IN ('new', 'triaged', 'queued')
             ORDER BY created_at DESC
-            LIMIT 50
             """
         ).fetchall()
 

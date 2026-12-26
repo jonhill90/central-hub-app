@@ -500,3 +500,75 @@ def test_speedrun_api_sections_cap_and_owner_gated_filter(tmp_path: Path) -> Non
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_cross_repo_and_different_prompt_not_deduped(tmp_path: Path) -> None:
+    store = IntakeStore(tmp_path / "cross_repo.sqlite")
+    try:
+        a = store.submit(
+            {
+                "title": "Add CI check",
+                "prompt": "Validate linting and formatting on every pull request",
+                "source_harness": "agy",
+                "target_repo": "repo-a",
+            }
+        )
+        b = store.submit(
+            {
+                "title": "Add CI check",
+                "prompt": "Validate linting and formatting on every pull request",
+                "source_harness": "agy",
+                "target_repo": "repo-b",
+            }
+        )
+        # Same title, completely different prompt in same repo must NOT merge.
+        c = store.submit(
+            {
+                "title": "Add CI check",
+                "prompt": "Verify container image signatures using cosign before deployment",
+                "source_harness": "agy",
+                "target_repo": "repo-a",
+            }
+        )
+        assert a["disposition"] == "queued"
+        assert b["disposition"] == "queued"
+        assert c["disposition"] == "queued"
+        assert store.list_items()["count"] == 3
+    finally:
+        store.close()
+
+
+def test_concurrent_duplicate_submit_atomic_hit_count(tmp_path: Path) -> None:
+    db_path = tmp_path / "concurrent.sqlite"
+    payload = {
+        "title": "Concurrent dedupe stress test",
+        "prompt": "Ensure BEGIN IMMEDIATE transaction prevents duplicate rows and lost increments",
+        "source_harness": "agy",
+        "target_repo": "central-hub-app",
+    }
+    errors: list[Exception] = []
+
+    def _worker() -> None:
+        s = IntakeStore(db_path)
+        try:
+            s.submit(payload)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+        finally:
+            s.close()
+
+    threads = [threading.Thread(target=_worker) for _ in range(5)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert not errors, f"unexpected concurrent errors: {errors}"
+    check = IntakeStore(db_path)
+    try:
+        items = check.list_items()["items"]
+        assert len(items) == 1
+        row = check._conn.execute("SELECT hit_count FROM intake_items").fetchone()
+        assert row["hit_count"] == 5
+    finally:
+        check.close()

@@ -410,6 +410,7 @@ from . import glossary as synergy_glossary
 from .handoffs import LIST_DEFAULT as HANDOFFS_DEFAULT
 from .handoffs import LIST_MAX as HANDOFFS_MAX
 from .handoffs import resume_payload
+from .box_score import BoxScoreStore
 from .intake import IntakeInvalid, IntakeStore
 from .tool_mastery import ToolMasteryInvalid, ToolMasteryStore
 from .effort_router import EffortRouterInvalid, route_effort
@@ -613,6 +614,10 @@ def _mcp_route_allowed(method: str, parts: list[str]) -> tuple[bool, bool]:
         return True, True
     if parts == ["api", "v1", "speedrun"] and method == "GET":
         return True, False
+    if parts == ["api", "v1", "agents", "box-score"] and method == "GET":
+        return True, False
+    if parts == ["api", "v1", "receipts", "run"] and method == "POST":
+        return True, True
     return False, False
 
 
@@ -755,6 +760,7 @@ def make_handler(
     intake_factory: Callable[[], IntakeStore] | None = None,
     mastery_factory: Callable[[], ToolMasteryStore] | None = None,
     trigger_bus: TriggerBus | None = None,
+    box_score_factory: Callable[[], BoxScoreStore] | None = None,
 ) -> type:
     boxes = box_controller if box_controller is not None else BoxController()
     ttys = tty_sessions if tty_sessions is not None else TtySessions(boxes, store_factory=workbench_factory)  # off
@@ -962,6 +968,10 @@ def make_handler(
                 return self._event_emit(method)
             if parts == ["api", "v1", "events", "recent"]:
                 return self._events_recent(method, url.query)
+            if parts == ["api", "v1", "receipts", "run"]:
+                return self._receipt_run(method)
+            if parts == ["api", "v1", "agents", "box-score"]:
+                return self._agent_box_score(method, url.query)
             if parts[:1] == ["workbench"] and len(parts) >= 2 and parts[1] in SYNERGY_COLLECTIONS:  # spec 0082
                 return self._synergy(method, parts[1], parts[2:], url.query)
             if parts[:2] == ["workbench", "box-templates"]:
@@ -1961,6 +1971,48 @@ def make_handler(
                 result = trigger_bus.list_recent(event_type=event_type, limit=limit)
             except TriggerBusInvalid as exc:
                 raise _Refused(400, str(exc)) from None
+        # --- passive agent box score ledger (W27-S4) -------------------------------------------------------------------
+
+        def _receipt_run(self, method: str) -> None:
+            if method != "POST":
+                raise _Refused(405, "method not allowed")
+            if box_score_factory is None:
+                raise _Refused(503, "box score ledger is off: serve was started without a box score store")
+            actor = self._verified_actor()
+            body = self._body(limit=MAX_BODY)
+            try:
+                with contextlib.closing(box_score_factory()) as store:
+                    result = store.record_receipt(body, actor=actor)
+            except ValueError as exc:
+                raise _Refused(422, str(exc)) from None
+            return self._send(201, result)
+
+        def _agent_box_score(self, method: str, query: str) -> None:
+            if method != "GET":
+                raise _Refused(405, "method not allowed")
+            if self.headers.get("Content-Length", "0") not in ("", "0"):
+                self.close_connection = True
+            if box_score_factory is None:
+                raise _Refused(503, "box score ledger is off: serve was started without a box score store")
+            params = urllib.parse.parse_qs(query, keep_blank_values=True)
+            unknown = set(params) - {"agent_id", "task_class", "include_stale"}
+            if unknown or any(len(v) != 1 for v in params.values()):
+                raise _Refused(400, "the query takes agent_id, task_class and include_stale, once each")
+            agent_id = params.get("agent_id", [None])[0]
+            task_class = params.get("task_class", [None])[0]
+            raw_stale = params.get("include_stale", ["true"])[0].lower()
+            if raw_stale in ("true", "1", "yes"):
+                include_stale = True
+            elif raw_stale in ("false", "0", "no"):
+                include_stale = False
+            else:
+                raise _Refused(400, "include_stale must be true or false")
+            with contextlib.closing(box_score_factory()) as store:
+                result = store.get_box_scores(
+                    agent_id=agent_id,
+                    task_class=task_class,
+                    include_stale=include_stale,
+                )
             return self._send(200, result)
 
         # --- research & signal radar -----------------------------------------------------------------------------------
@@ -3071,6 +3123,7 @@ def make_server(
     intake_factory: Callable[[], IntakeStore] | None = None,
     mastery_factory: Callable[[], ToolMasteryStore] | None = None,
     trigger_bus: TriggerBus | None = None,
+    box_score_factory: Callable[[], BoxScoreStore] | None = None,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
@@ -3102,6 +3155,7 @@ def make_server(
                      connector_executor, scheduler, tty_sessions, watch_relay, marketplace_import,
                      signals_factory, signal_transport, signal_system1, synergy_factory, mcp_token, intake_factory,
                      mastery_factory, trigger_bus),
+                     box_score_factory),
     )
     server.daemon_threads = True
     return server

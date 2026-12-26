@@ -3,7 +3,7 @@
   "id": "herdr",
   "name": "Herdr",
   "version": "1.0.0",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "description": "Read-only Herdr terminal multiplexer integration for pane inventory, workspace status, and agent session discovery.",
   "connector": {
     "mode": "connect-existing",

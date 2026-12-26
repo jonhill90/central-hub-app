@@ -4,7 +4,7 @@
   "name": "Rex",
   "version": "1.0.0",
   "license": "MIT",
-  "description": "Read-only Rex session and window multiplexer integration for listing active agent tabs, panes, and health metadata.",
+  "description": "MIT adapter-only manifest for the external Rex session and window multiplexer CLI (binary governed by vendor terms): lists active agent tabs, panes, and health metadata.",
   "connector": {
     "mode": "connect-existing",
     "read_only": true,
@@ -60,6 +60,6 @@
     "control-plane",
     "multiplexer",
     "sessions",
-    "foss"
+    "cli-adapter"
   ]
 }

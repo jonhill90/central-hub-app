@@ -4,7 +4,7 @@
   "name": "Claude Code CLI",
   "version": "1.0.0",
   "license": "MIT",
-  "description": "Read-only adapter manifest for the official claude CLI harness: binary availability, version probe, and scrubbed session metadata.",
+  "description": "MIT adapter-only manifest for the official external claude CLI harness (binary governed by vendor terms): binary availability, version probe, and scrubbed session metadata.",
   "connector": {
     "mode": "connect-existing",
     "read_only": true,
@@ -55,6 +55,6 @@
     "cli",
     "harness",
     "adapter",
-    "foss"
+    "cli-adapter"
   ]
 }

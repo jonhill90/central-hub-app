@@ -17,11 +17,13 @@ Following the Dual-Unlock Integration Pack schema (`SPEC-0087`), the Antigravity
 
 ## Approach
 
-Add 15 new strict-FOSS (`STD-0006`) Dual-Unlock Integration Packs under `packs/`, each with a schema-validated `pack.json` and a concise `SKILL.md` (`<= 80` lines), bringing the fleet to **19 packs**:
+Add 15 new Dual-Unlock Integration Packs under `packs/` (strict-FOSS upstream integrations plus MIT adapter-only manifests for external vendor CLIs), each with a schema-validated `pack.json` and a concise `SKILL.md` (`<= 80` lines), bringing the fleet to **19 packs**:
 
 - **Existing (4):** `antigravity`, `docker`, `github`, `mem0-qdrant`
-- **Harnesses & Control Planes (8):** `claude-code`, `codex`, `herdr`, `hermes`, `openclaw`, `paperclip`, `rex`, `t3-code`
+- **Harnesses & Control Planes (8):** `claude-code` (MIT adapter-only), `codex`, `herdr`, `hermes`, `openclaw`, `paperclip`, `rex` (MIT adapter-only), `t3-code`
 - **Lab Infra, Identity & Knowledge (7):** `keycloak`, `kubernetes`, `local-gpu`, `obsidian-notebook`, `openbao`, `proxmox`, `tailscale-dns`
+
+`rex` and `claude-code` are tagged `cli-adapter` (not `foss`): their pack manifests and adapter metadata are MIT-licensed, while the external CLI binaries are governed by their own vendor terms.
 
 All 15 new packs:
 - Declare `connector.mode = "connect-existing"` and `connector.read_only = true` with read-only probe definitions and scoped actions.
@@ -31,8 +33,7 @@ All 15 new packs:
 
 ## Acceptance criteria
 
-- All 19 packs validate against `packs/schema/pack.schema.json` and pass secret/credential linting (`services/loop-engine/tests/test_packs.py`).
-- `hub-mcp` `pack_list` discovers all 19 packs in sorted order (`services/mcp/tests/test_starter_packs_smoke.py`).
+- All 19 checked-in packs validate against `packs/schema/pack.schema.json`, pass secret/credential linting, and are discovered in sorted order by `hub-mcp` `pack_list` (`services/mcp/tests/test_starter_packs_smoke.py`).
 - `python3 scripts/check_docs.py` exits `0` with `0` errors.
 - Zero occurrences of private domains, tailnet hostnames, private IPs, or local user paths appear in `packs/` or `docs/specs/0093-complete-lab-integration-pack-fleet.md`.
 

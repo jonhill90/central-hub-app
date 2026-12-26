@@ -25,7 +25,7 @@ Capturing raw operator requests, deduplicating overlapping notes, routing task c
 
 - **Cost Optimization and Performance Efficiency:** `effort_router.py` downshifts routine tasks to lower-effort tiers and reserves high effort for novel architecture.
 - **Operational Excellence and Understandability:** brain-dump auto-dedupe and `/speedrun` turn noisy notes into clean, inspectable intake items.
-- **Reliability and Security:** trigger bus dispatches structured events with zero secret payloads and zero unreviewed auto-merges.
+- **Reliability and Security:** `validate_emit_payload` validates event payload shape, JSON format, and size (callers must keep secrets out of event payloads because the bus does not scrub secrets), with zero unreviewed auto-merges.
 - **Replaceability (strict FOSS):** pure Python modules in `services/loop-engine/` with no external proprietary workflow SaaS dependency.
 
 ## Considered Options

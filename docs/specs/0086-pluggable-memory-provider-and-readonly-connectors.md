@@ -27,7 +27,6 @@ Agents connecting to `hub-mcp` need both persistent memory recall and read-only 
 
 - Both `http_facade` and `sqlite` FTS5 providers satisfy the `MemoryProvider` contract and pass unit tests (`services/mcp/tests/test_memory_providers.py`, `services/mcp/tests/test_memory_bridge.py`).
 - `connector_list`, `connector_catalog`, and `connector_read` return read-only connector metadata and data while refusing write operations fail-closed (`services/mcp/tests/test_connector_bridge.py`, `services/loop-engine/tests/test_connector_reads_route.py`).
-- Zero new proprietary SaaS dependencies; SQLite FTS5 uses Python standard library `sqlite3`.
 
 ## Not in scope
 

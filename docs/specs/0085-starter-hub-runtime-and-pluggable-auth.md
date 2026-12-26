@@ -26,10 +26,8 @@ Previously, running Central Hub required a full Kubernetes cluster with Keycloak
 
 ## Acceptance criteria
 
-- `compose.starter.yaml` brings up `loop-engine` and `hub-mcp` with health checks and loopback-safe defaults (`scripts/starter_hub_smoke.py`, `docs/runbooks/run-starter-hub-locally.md`).
+- `compose.starter.yaml` brings up `loop-engine` and `hub-mcp` with health checks and loopback-safe defaults (`scripts/starter_hub_smoke.py`).
 - `HUB_AUTH_MODE` selects `loopback-none`, `local`, or `oidc`, and `loopback-none` fails closed when bound to a non-loopback host (`services/web/tests/pluggable-auth.test.ts`).
-- No new proprietary identity dependency is introduced; OIDC continues to run on `node:crypto` (`D-0005`).
-- All configuration examples in `.env.starter.example` use placeholder values only with zero private hostnames or secrets.
 
 ## Not in scope
 

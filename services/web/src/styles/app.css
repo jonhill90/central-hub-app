@@ -814,7 +814,6 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 .wb-empty h2 { margin: 4px 0 0; }
 .wb-empty p { max-width: 54ch; margin: 0 0 6px; }
 .wb-scrim { position: fixed; inset: 0; z-index: 40; background: var(--bg); opacity: .72; }
-.wb-slide { position: fixed; top: 0; right: 0; bottom: 0; z-index: 41; width: min(460px, 100vw); display: flex; flex-direction: column; overflow-y: auto; background: var(--surface); border-left: 1px solid var(--border); box-shadow: var(--shadow-sm); }
 .wb-sh { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--border-subtle); }
 .wb-sh > div { flex: 1; min-width: 0; }
 .wb-sh h2 { margin: 0; font-size: 17px; }
@@ -827,6 +826,18 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 .wb-sf .wb-hint { margin: 0 auto 0 0; }
 .wb-modal-wrap { position: fixed; inset: 0; z-index: 41; display: flex; align-items: flex-start; justify-content: center; padding: 56px 16px 16px; overflow-y: auto; pointer-events: none; }
 .wb-modal { width: min(640px, 100%); pointer-events: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); }
+/* Spec 0098: shared accessible centered <Modal> replacing right-side config pop-out drawers. */
+.ui-modal-scrim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 24px 16px; overflow-y: auto; background: color-mix(in srgb, var(--bg) 76%, transparent); backdrop-filter: blur(2px); }
+.ui-modal-panel { width: 100%; max-height: min(90vh, 880px); display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-md, var(--shadow-sm)), 0 20px 48px color-mix(in srgb, var(--bg) 55%, transparent); animation: ui-modal-in .16s ease-out; }
+.ui-modal-sm { max-width: 440px; }
+.ui-modal-md { max-width: 580px; }
+.ui-modal-lg { max-width: 720px; }
+.ui-modal-xl { max-width: 920px; }
+.ui-modal-head { flex: none; background: var(--surface); }
+.ui-modal-body { flex: 1 1 auto; overflow-y: auto; }
+.ui-modal-form { padding: 0; gap: 12px; }
+@keyframes ui-modal-in { from { opacity: 0; transform: translateY(8px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@media (prefers-reduced-motion: reduce) { .ui-modal-panel { animation: none; } }
 .wb-cx-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin: 8px 0 12px; }
 .wb-cx-head h2 { display: flex; align-items: center; gap: 8px; margin: 0; }
 .wb-pvgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 12px; margin: 0 0 20px; }
@@ -2245,6 +2256,7 @@ main h1 > svg { flex: none; }
 .gp-check { fill: none; stroke: var(--info); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Spec 0055: the complete visual dictionary. Cards are at least 280px wide so a canvas's 11px text is never drawn smaller. */
+.dv { width: 100%; max-width: none; }
 .dv-strip { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 22px; padding: 12px 16px; margin: 0 0 12px; }
 .dv-strip strong { font-variant-numeric: tabular-nums; font-size: 18px; }
 .dv-strip .dv-big { font-size: 24px; color: var(--cat-3); }
@@ -2252,9 +2264,11 @@ main h1 > svg { flex: none; }
 .dv-sources .pill { border: 1px solid var(--border); border-radius: 999px; color: var(--text); }
 .dv-sources .pill.on { background: var(--accent-soft); border-color: var(--text); font-weight: 600; }
 .dv-find { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.dv-search { flex: 1 1 280px; max-width: 520px; display: flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.dv-search { flex: 1 1 280px; max-width: 560px; display: flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .dv-search input { flex: 1; border: 0; background: transparent; color: var(--text); font: inherit; outline: none; min-width: 0; }
 .dv-find select { max-width: min(100%, 360px); padding: 5px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; }
+.dv-view-toggle { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
+.dv-view-toggle .btn.on { background: var(--accent-soft); border-color: var(--text); font-weight: 600; }
 .dv-vocab { padding: 12px 16px; margin: 0 0 10px; }
 .dv-vocab h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 15px; }
 .dv-vocab-list { margin: 0; padding-left: 18px; display: grid; gap: 3px; font-size: 13.5px; }
@@ -2274,15 +2288,27 @@ main h1 > svg { flex: none; }
 .dv-tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .dv-num { color: var(--cat-3); border-color: var(--cat-3); }
 .dv-pdf { color: var(--info); border-color: var(--info); }
+.dv-poly { color: var(--warn); border-color: var(--warn); }
 .dv-fam-x_research_motion { color: var(--warn); border-color: var(--warn); }
 .dv-vis-bespoke { color: var(--cat-1); border-color: var(--cat-1); }
 .dv-vis-concept { color: var(--muted); }
+.dv-table-wrap { width: 100%; overflow-x: auto; padding: 0; }
+.dv-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.dv-table th, .dv-table td { padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); text-align: left; vertical-align: top; }
+.dv-table th { font-size: 12px; font-weight: 600; color: var(--muted); background: var(--surface-subtle); white-space: nowrap; }
+.dv-row:last-child td { border-bottom: 0; }
+.dv-row:hover td { background: var(--surface-subtle); }
+.dv-inline-vis { display: flex; flex-direction: column; gap: 4px; min-width: 104px; }
+.dv-row-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dv-row-link { all: unset; font-weight: 650; color: var(--text); cursor: pointer; }
+.dv-row-link:hover, .dv-row-link:focus-visible { text-decoration: underline; outline-offset: 2px; }
+.dv-row-def { margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 52ch; }
 .dv-empty { padding: 16px; }
-.dv-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 16px 0 8px; }
+.dv-pager { position: sticky; bottom: 0; z-index: 15; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 16px 0 8px; padding: 10px 14px; background: color-mix(in srgb, var(--surface) 94%, transparent); backdrop-filter: blur(6px); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); }
 .dv-pager .btn.disabled { opacity: .5; pointer-events: none; }
-.dv-jump { display: flex; align-items: center; gap: 6px; }
+.dv-jump { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .dv-jump input { width: 72px; padding: 3px 6px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; }
-.dv-drawer { width: min(520px, 100vw); }
+.dv-modal { width: min(720px, 100%); }
 .dv-detail h3 { margin: 12px 0 4px; font-size: 14px; }
 .dv-detail p { margin: 0 0 6px; }
 .dv-preview .dv-canvas { min-width: 0; }
@@ -2291,6 +2317,22 @@ main h1 > svg { flex: none; }
 .dv-controls label { display: flex; align-items: center; gap: 6px; }
 .dv-quote { margin: 0; padding: 8px 10px; border-left: 3px solid var(--info); background: var(--info-bg); border-radius: calc(var(--radius) / 2); font-size: 13.5px; }
 .dv-cite { font-variant-numeric: tabular-nums; }
+.fpb { display: inline-flex; align-items: center; padding: 2px 6px; border: 1px solid var(--border-subtle); border-radius: 999px; background: var(--bg); --fpb-color: var(--info); }
+.fpb-net { --fpb-color: var(--cat-1); }
+.fpb-pipe { --fpb-color: var(--cat-3); }
+.fpb-agent { --fpb-color: var(--warn); }
+.fpb-graph { --fpb-color: var(--info); }
+.fpb-mem { --fpb-color: var(--brand-gemini); }
+.fpb-sec { --fpb-color: var(--danger); }
+.fpb-svg { display: block; overflow: visible; }
+.fpb-rail { stroke: var(--border); stroke-width: 1.5; }
+.fpb-arc { fill: none; stroke: color-mix(in srgb, var(--fpb-color) 55%, transparent); stroke-width: 1.2; stroke-dasharray: 3 3; }
+.fpb-node { fill: var(--surface); stroke: var(--fpb-color); stroke-width: 1.5; }
+.fpb-hub { fill: color-mix(in srgb, var(--fpb-color) 20%, var(--surface)); stroke: var(--fpb-color); stroke-width: 1.5; }
+.fpb-packet { fill: var(--fpb-color); animation: fpb-travel 2.4s linear infinite; }
+.fpb-p2 { animation-delay: -1.2s; }
+@keyframes fpb-travel { 0% { transform: translateX(0); opacity: 0; } 12% { opacity: 1; } 88% { opacity: 1; } 100% { transform: translateX(64px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .fpb-packet { animation: none; transform: translateX(32px); opacity: 1; } }
 
 /* Spec 0059: c1 egress badges (C1EgressBadge.tsx): danger for a system c1's NetworkPolicy blocks, warn for one a switch
    still off would let through. Each colour on its own fill passes 4.5:1 in both themes (tests/contrast.test.ts). */

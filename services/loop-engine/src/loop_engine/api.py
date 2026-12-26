@@ -609,6 +609,8 @@ def _mcp_route_allowed(method: str, parts: list[str]) -> tuple[bool, bool]:
         return True, False
     if parts == ["api", "v1", "mastery", "plan"] and method == "POST":
         return True, True
+    if parts == ["api", "v1", "speedrun"] and method == "GET":
+        return True, False
     return False, False
 
 
@@ -949,6 +951,8 @@ def make_handler(
                 return self._capabilities_manifest(method, url.query)
             if parts[:3] == ["api", "v1", "mastery"]:
                 return self._mastery(method, parts[3:], url.query)
+            if parts == ["api", "v1", "speedrun"]:
+                return self._speedrun(method)
             if parts[:1] == ["workbench"] and len(parts) >= 2 and parts[1] in SYNERGY_COLLECTIONS:  # spec 0082
                 return self._synergy(method, parts[1], parts[2:], url.query)
             if parts[:2] == ["workbench", "box-templates"]:
@@ -1885,6 +1889,17 @@ def make_handler(
                     raise _Refused(422, str(exc)) from None
                 return self._send(200, {"cards": cards, "count": len(cards)})
             raise _Refused(404, "not found")
+
+        def _speedrun(self, method: str) -> None:
+            if self.headers.get("Content-Length", "0") not in ("", "0"):
+                self.close_connection = True
+            if method != "GET":
+                raise _Refused(405, "method not allowed")
+            if intake_factory is None:
+                raise _Refused(503, "feature intake is off: serve was started without an intake store")
+            with contextlib.closing(intake_factory()) as store:
+                result = store.speedrun_summary()
+            return self._send(200, result)
 
         # --- research & signal radar -----------------------------------------------------------------------------------
 

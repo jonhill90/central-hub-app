@@ -928,7 +928,7 @@ def make_handler(
                             "code": "verified_actor_required",
                         })
             if parts == ["workbench", "harness", "packs", "telemetry"]:
-                if not self._worker_only:
+                if worker_expected is None or not self._worker_only:
                     self.close_connection = True
                     return self._send(401, {"error": "worker token required for harness pack telemetry"},
                                       {"WWW-Authenticate": 'Bearer realm="loop-engine"'})
@@ -944,7 +944,7 @@ def make_handler(
             if parts[:2] == ["workbench", "harness"]:
                 return self._harness(method, parts[2:], url.query)
             if parts == ["api", "v1", "packs", "telemetry"]:
-                if self._worker_only:
+                if expected is None or self._worker_only:
                     self.close_connection = True
                     return self._send(401, {"error": "api token required for pack telemetry"},
                                       {"WWW-Authenticate": 'Bearer realm="loop-engine"'})
@@ -1059,10 +1059,16 @@ def make_handler(
                             and w.get("state") in ("online", "busy")
                         ]
                         if agy_workers:
-                            primary = agy_workers[0]
+                            tel_worker = live_tel.get("worker_id") if isinstance(live_tel, dict) else None
+                            matched_worker = next(
+                                (w for w in agy_workers if tel_worker and w.get("worker_id") == tel_worker),
+                                None,
+                            )
+                            primary = matched_worker if matched_worker is not None else agy_workers[0]
+                            matched_tel = live_tel if matched_worker is not None else None
                             probed_models: list[str] = []
-                            if isinstance(live_tel, dict):
-                                for item in live_tel.get("items") or []:
+                            if isinstance(matched_tel, dict):
+                                for item in matched_tel.get("items") or []:
                                     if isinstance(item, dict) and isinstance(item.get("model"), str) and item["model"].strip():
                                         probed_models.append(item["model"].strip())
                                     elif (
@@ -1073,9 +1079,9 @@ def make_handler(
                                     ):
                                         probed_models.append(item["name"].strip())
                             is_measured = bool(
-                                isinstance(live_tel, dict)
-                                and live_tel.get("status") == "live"
-                                and live_tel.get("fresh", True)
+                                isinstance(matched_tel, dict)
+                                and matched_tel.get("status") == "live"
+                                and matched_tel.get("fresh", True)
                             )
                             return self._send(200, {
                                 **status,
@@ -1086,7 +1092,7 @@ def make_handler(
                                 "worker_id": primary["worker_id"],
                                 "workers_online": len(agy_workers),
                                 "models": probed_models,
-                                "live_telemetry": live_tel,
+                                "live_telemetry": matched_tel,
                             })
                     is_loopback = status.get("conversations_api", {}).get("status") == "connected"
                     return self._send(200, {

@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from .agy_adapter import scrub_text
+from .pack_probes import _scrub_private_refs
 
 TELEMETRY_PATH_ENV = "HUB_PACK_TELEMETRY_PATH"
 TELEMETRY_TTL_ENV = "HUB_PACK_TELEMETRY_TTL_SECONDS"
@@ -47,7 +48,7 @@ def _iso_now() -> str:
 
 def _clean_text(value: Any, limit: int = MAX_TEXT) -> str:
     raw = str(value) if value is not None else ""
-    cleaned = scrub_text(" ".join(raw.split()))
+    cleaned = _scrub_private_refs(scrub_text(" ".join(raw.split())))
     return cleaned[:limit]
 
 

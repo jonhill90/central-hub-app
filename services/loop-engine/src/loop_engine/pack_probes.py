@@ -484,7 +484,12 @@ def _probe_local_gpu(timeout: float) -> dict[str, Any]:
         )
     code, body, err, ms = _http_get_json(f"{base}/v1/models", timeout)
     if code == 200:
-        if not isinstance(body, dict) or not isinstance(body.get("data"), list):
+        data = body.get("data") if isinstance(body, dict) else None
+        valid_models = (
+            isinstance(data, list)
+            and all(isinstance(item, dict) and isinstance(item.get("id"), str) and bool(item["id"].strip()) for item in data)
+        )
+        if not valid_models:
             return _result(
                 "local-gpu",
                 "degraded",
@@ -495,7 +500,7 @@ def _probe_local_gpu(timeout: float) -> dict[str, Any]:
                     {"label": "Models", "value": "invalid", "tone": "warn"},
                 ],
             )
-        count = len(body["data"])
+        count = len(data)
         return _result(
             "local-gpu",
             "live",
@@ -603,10 +608,20 @@ def _probe_obsidian_notebook(timeout: float) -> dict[str, Any]:
             timed_out = True
             break
         dirs[:] = [d for d in dirs if not d.startswith(".")]
-        note_count += sum(1 for name in files if name.endswith(".md"))
-        if note_count >= 5000:
+        for name in files:
+            if time.monotonic() >= deadline:
+                timed_out = True
+                break
+            if name.endswith(".md"):
+                note_count += 1
+                if note_count >= 5000:
+                    break
+        if timed_out or note_count >= 5000:
             break
-    ms = int((time.monotonic() - started) * 1000)
+    now = time.monotonic()
+    if now >= deadline:
+        timed_out = True
+    ms = int((now - started) * 1000)
     if timed_out:
         return _result(
             "obsidian-notebook",

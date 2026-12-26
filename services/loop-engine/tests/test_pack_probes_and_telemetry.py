@@ -478,7 +478,15 @@ def test_openbao_and_local_gpu_status_honesty(monkeypatch) -> None:
         assert pack_probes._probe_openbao(1.0)["status"] == "live"
 
     monkeypatch.setenv("LOCAL_GPU_URL", "http://127.0.0.1:8080")
-    for bad_body in ("<html>login</html>", {"error": "not models"}, {"data": "not-a-list"}, []):
+    for bad_body in (
+        "<html>login</html>",
+        {"error": "not models"},
+        {"data": "not-a-list"},
+        [],
+        {"data": [None]},
+        {"data": [{"id": ""}]},
+        {"data": [123]},
+    ):
         with patch.object(pack_probes, "_http_get_json", return_value=(200, bad_body, "", 7)):
             assert pack_probes._probe_local_gpu(1.0)["status"] == "degraded"
     with patch.object(pack_probes, "_http_get_json", return_value=(200, {"data": [{"id": "m1"}]}, "", 7)):
@@ -514,3 +522,111 @@ def test_obsidian_notebook_enforces_timeout(tmp_path: Path, monkeypatch) -> None
         res = pack_probes._probe_obsidian_notebook(0.1)
     assert res["status"] == "degraded"
     assert "truncated" in res["summary"].lower()
+
+    # Single-directory scan that crosses deadline right after walk completes
+    single = tmp_path / "single"
+    single.mkdir()
+    (single / "only.md").write_text("# only\n", encoding="utf-8")
+    monkeypatch.setenv("OBSIDIAN_NOTEBOOK_DIR", str(single))
+    # started=0.0, walk check=0.01, file check=0.02, post-walk now=0.5 >= deadline 0.1
+    ticks2 = iter([0.0, 0.01, 0.02, 0.5])
+    with patch.object(pack_probes.time, "monotonic", side_effect=lambda: next(ticks2, 0.5)):
+        res2 = pack_probes._probe_obsidian_notebook(0.1)
+    assert res2["status"] == "degraded"
+    assert "truncated" in res2["summary"].lower()
+
+
+def test_pack_telemetry_fails_closed_when_tokens_unconfigured(tmp_path: Path) -> None:
+    db = tmp_path / "unauth.db"
+    server = api.make_server(
+        lambda: CheckpointStore(db),
+        "127.0.0.1",
+        0,
+        None,
+        quiet=True,
+        workbench_factory=lambda: SqliteWorkbenchStore(db),
+        worker_token=None,
+    )
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    try:
+        assert _http(port, "POST", "/workbench/harness/packs/telemetry", {"worker_id": "w1", "packs": []})[0] == 401
+        assert _http(port, "POST", "/api/v1/packs/telemetry", {"worker_id": "w1", "packs": []})[0] == 401
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_pack_telemetry_scrubs_private_paths_and_hostnames(tmp_path: Path) -> None:
+    store = pack_telemetry.PackTelemetryStore(path=tmp_path / "t.json", ttl_seconds=60.0)
+    store.record_snapshot({
+        "worker_id": "ws-1",
+        "packs": [
+            {
+                "pack_id": "docker",
+                "status": "live",
+                "latency_ms": 5,
+                "summary": "cfg /Users/alice/x /home/bob/y C:\\Users\\carol\\z on node.lan app.internal box.local gpu.ts.net gw.home.arpa",
+                "metrics": [{"label": "host", "value": "node.internal", "tone": "ok"}],
+                "items": [{"path": "/Users/alice/secret", "host": "box.ts.net"}],
+            }
+        ],
+    })
+    item = store.get_pack_telemetry("docker")
+    assert item is not None
+    blob = json.dumps(item)
+    for leaked in ("/Users/alice", "/home/bob", "C:\\Users\\carol", "node.lan", "app.internal", "box.local", "gpu.ts.net", "gw.home.arpa", "node.internal", "box.ts.net"):
+        assert leaked not in blob
+
+
+def test_remote_agy_does_not_attribute_other_worker_telemetry(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("AGY_CONVERSATIONS_URL", "http://127.0.0.1:1")
+    monkeypatch.setattr("loop_engine.agy_adapter.shutil.which", lambda _name: None)
+
+    db = tmp_path / "hub-mismatch.db"
+    server = api.make_server(
+        lambda: CheckpointStore(db),
+        "127.0.0.1",
+        0,
+        ADMIN_TOKEN,
+        quiet=True,
+        workbench_factory=lambda: SqliteWorkbenchStore(db),
+        worker_token=WORKER_TOKEN,
+    )
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    try:
+        assert _http(
+            port,
+            "POST",
+            "/workbench/harness/workers/register",
+            {"worker_id": "ws-a", "harnesses": ["antigravity"], "host_label": "workstation"},
+            token=WORKER_TOKEN,
+        )[0] == 200
+        assert _http(
+            port,
+            "POST",
+            "/workbench/harness/packs/telemetry",
+            {
+                "worker_id": "ws-b",
+                "packs": [
+                    {
+                        "pack_id": "antigravity",
+                        "status": "live",
+                        "latency_ms": 10,
+                        "summary": "other worker",
+                        "items": [{"kind": "model", "name": "wrong-worker-model"}],
+                    }
+                ],
+            },
+            token=WORKER_TOKEN,
+        )[0] == 200
+        status, data = _http(port, "GET", "/api/v1/harnesses/agy/status", token=ADMIN_TOKEN)
+        assert status == 200 and data is not None
+        assert data["worker_id"] == "ws-a"
+        assert data["measured"] is False
+        assert data["models"] == []
+        assert data["live_telemetry"] is None
+    finally:
+        server.shutdown()
+        server.server_close()

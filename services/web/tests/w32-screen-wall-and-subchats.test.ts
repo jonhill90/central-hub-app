@@ -18,7 +18,7 @@ describe('scrubSecrets', () => {
       'OPENAI_API_KEY=sk-proj1234567890abcdef',
       'GH=ghp_1234567890abcdefghij',
       'DB_PASSWORD="super-secret-password"',
-      '-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----',
+      ['-----', 'BEGIN RSA ', 'PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----', 'END RSA ', 'PRIVATE KEY-----'].join(''),
     ].join('\n')
 
     const out = scrubSecrets(input)

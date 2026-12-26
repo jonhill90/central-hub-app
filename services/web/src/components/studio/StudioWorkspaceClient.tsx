@@ -7,9 +7,11 @@ import { parseStudioView, type StudioView } from '@/lib/page-views'
 import { PageViewSwitcher, usePageView, type PageViewTab } from '../PageViewSwitcher'
 import { StudioSpeedrunEngine } from '../StudioSpeedrunEngine'
 import { HubPageView } from './HubPageView'
+import { StudioPresetsAndWidgets } from './StudioPresetsAndWidgets'
 
 const TABS: readonly PageViewTab<StudioView>[] = [
   { id: 'grid', label: 'Widget Grid' },
+  { id: 'presets', label: 'Presets & Packs' },
   { id: 'speedrun', label: 'Design Speedrun' },
 ]
 
@@ -22,6 +24,8 @@ export function StudioWorkspaceClient({ initialView, liveData, sync }: { initial
     <div role="tabpanel" id={`studio-panel-${view}`} aria-labelledby={`studio-tab-${view}`} data-studio-view={view}>
       {view === 'speedrun' ? (
         <StudioSpeedrunEngine switcher={switcher} />
+      ) : view === 'presets' ? (
+        <StudioPresetsAndWidgets switcher={switcher} />
       ) : (
         <HubPageView pageId="studio-overview" liveData={liveData} showDashboardTabs sync={sync} headerExtra={switcher} />
       )}

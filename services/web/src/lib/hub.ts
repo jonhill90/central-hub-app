@@ -3,7 +3,7 @@
 //   http:  calls a backend described by the OpenAPI file in openapi/, at HUB_API_URL
 // Swapping the backend means setting HUB_API_MODE=http and HUB_API_URL; the
 // backend must pass `npm run contract`.
-import { getCatalog as readCatalog } from './catalog'
+import { getCatalog as readCatalog, loadPackWidgets as readPackWidgets } from './catalog'
 import { getAgents as readAgents } from './agents'
 import type { Catalog } from './types'
 import type { AgentView } from './sheet'
@@ -26,6 +26,7 @@ export type { FolderView, NoteMeta, NoteView, NotebookState }
 export type { NotebookGraph, NotebookGraphEdge, NotebookGraphFolder, NotebookGraphNode, NotebookGraphRead } from './notebook-graph'
 export { NotebookError } from './notebook'
 export const taskNotes = (folder: string): { path: string; props: Record<string, string> }[] => nb.folderProperties(folder)
+export const loadPackWidgets = () => readPackWidgets()
 export type { ProxmoxResource, ProxmoxSnapshot, SnapshotState } from './systems'
 export type { WorkGraph, WorkItem, WorkFinding, WorkThread, WorkTask } from './work'
 export { FactsError, GRAPH_LIMIT, parseFactQuery, TRUST_GRADES } from './facts'

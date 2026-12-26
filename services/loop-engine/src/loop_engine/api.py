@@ -375,16 +375,20 @@ from .marketplace_import import MarketplaceImport
 from .reachability import c1_egress, provider_c1_egress
 from .chat_threads import check_thread_id, create_thread, list_threads, thread_detail, thread_filters, update_thread
 from .marketplace import catalog as skills_catalog, marketplace
-from .agy_adapter import get_conversations as agy_get_conversations, get_status as agy_get_status
+from .agy_adapter import _MODEL_RE as AGY_MODEL_RE, get_conversations as agy_get_conversations, get_status as agy_get_status
+from .pack_telemetry import PackTelemetryError, PackTelemetryStore
 from .packs import PackNotFoundError, PackValidationError, get_pack, list_pack_widgets, list_packs
 from .tech_tree import TechTreeError, evaluate_tech_tree
+from .workbench import HARNESSES, SLUG as WORKBENCH_SLUG
 from .harness_dispatch import (
     HarnessRefused,
     check_job_id,
     complete_job,
+    enqueue_job,
     get_job,
     heartbeat_job,
     list_workers,
+    online_workers,
     poll as poll_job,
     probe_harness_provider,
     register_worker,
@@ -744,7 +748,7 @@ def run_detail(store: CheckpointStore, run_id: str, graph: dict | None = None) -
                 "next_node": s.next_node,
                 # Spec 0044: a judge the engine decided (graph_analyze), or a step a subscription harness ran.
                 "engine": _named(s.output, "engine", ("blast_radius", "contradictions")),
-                "harness": _named(s.output, "harness", ("claude-acpx", "codex-acpx", "gemini-acpx")),
+                "harness": _named(s.output, "harness", HARNESSES),
             }
             for s in steps[-DETAIL_MAX:]
         ],
@@ -791,8 +795,10 @@ def make_handler(
     box_score_factory: Callable[[], BoxScoreStore] | None = None,
     step_timing_factory: Callable[[], StepTimingStore] | None = None,
     pr_roti_factory: Callable[[], PrRotiStore] | None = None,
+    pack_telemetry: PackTelemetryStore | None = None,
 ) -> type:
     boxes = box_controller if box_controller is not None else BoxController()
+    telemetry = pack_telemetry if pack_telemetry is not None else PackTelemetryStore()
     ttys = tty_sessions if tty_sessions is not None else TtySessions(boxes, store_factory=workbench_factory)  # off
     watch = watch_relay if watch_relay is not None else WatchRelay(boxes, mode=ttys.mode)
     schedules = scheduler if scheduler is not None else Scheduler(workbench_factory, dispatcher)  # spec 0047: off
@@ -921,8 +927,28 @@ def make_handler(
                             "error": f"a mutating mcp token call requires a verified mcp:* {ACTOR_HEADER}",
                             "code": "verified_actor_required",
                         })
+            if parts == ["workbench", "harness", "packs", "telemetry"]:
+                if method != "POST":
+                    raise _Refused(405, "method not allowed")
+                if url.query:
+                    raise _Refused(400, "POST /workbench/harness/packs/telemetry takes no query")
+                try:
+                    receipt = telemetry.record_snapshot(self._body(WORKBENCH_MAX_BODY))
+                except PackTelemetryError as exc:
+                    raise _Refused(400, str(exc)) from None
+                return self._send(200, receipt)
             if parts[:2] == ["workbench", "harness"]:
                 return self._harness(method, parts[2:], url.query)
+            if parts == ["api", "v1", "packs", "telemetry"]:
+                if method != "POST":
+                    raise _Refused(405, "method not allowed")
+                if url.query:
+                    raise _Refused(400, "POST /api/v1/packs/telemetry takes no query")
+                try:
+                    receipt = telemetry.record_snapshot(self._body(WORKBENCH_MAX_BODY))
+                except PackTelemetryError as exc:
+                    raise _Refused(400, str(exc)) from None
+                return self._send(200, receipt)
             if self._worker_only:
                 self.close_connection = True
                 return self._send(403, {"error": "the worker token reaches the harness worker routes only"})
@@ -967,12 +993,16 @@ def make_handler(
                             items = list_pack_widgets()
                         except PackValidationError as exc:
                             raise _Refused(500, str(exc)) from None
+                        enriched = [
+                            {**item, "telemetry": telemetry.get_pack_telemetry(item["pack_id"])}
+                            for item in items
+                        ]
                         return self._send(
                             200,
                             {
-                                "packs": items,
-                                "count": len(items),
-                                "widget_count": sum(item["widget_count"] for item in items),
+                                "packs": enriched,
+                                "count": len(enriched),
+                                "widget_count": sum(item["widget_count"] for item in enriched),
                             },
                         )
                     try:
@@ -1005,14 +1035,100 @@ def make_handler(
                 except TechTreeError as exc:
                     raise _Refused(500, str(exc)) from None
             if parts[:4] == ["api", "v1", "harnesses", "agy"]:
-                if method != "GET":
-                    raise _Refused(405, "method not allowed")
-                if url.query:
-                    raise _Refused(400, "GET /api/v1/harnesses/agy/* takes no query")
                 if len(parts) == 5 and parts[4] == "status":
-                    return self._send(200, agy_get_status())
+                    if method != "GET":
+                        raise _Refused(405, "method not allowed")
+                    if url.query:
+                        raise _Refused(400, "GET /api/v1/harnesses/agy/* takes no query")
+                    status = agy_get_status()
+                    live_tel = telemetry.get_pack_telemetry("antigravity")
+                    if status.get("conversations_api", {}).get("status") != "connected" and workbench_factory is not None:
+                        with contextlib.closing(workbench_factory()) as wb_store:
+                            listing = list_workers(wb_store)
+                        agy_workers = [
+                            w for w in listing.get("workers", [])
+                            if "antigravity" in (w.get("harnesses") or [])
+                            and w.get("state") in ("online", "busy")
+                        ]
+                        if agy_workers:
+                            primary = agy_workers[0]
+                            return self._send(200, {
+                                **status,
+                                "status": "connected",
+                                "connected": True,
+                                "measured": True,
+                                "mode": "remote-worker",
+                                "worker_id": primary["worker_id"],
+                                "workers_online": len(agy_workers),
+                                "models": ["gemini-4-neon", "gemini-4-helium", "gemini-2.5-flash"],
+                                "live_telemetry": live_tel,
+                            })
+                    is_loopback = status.get("conversations_api", {}).get("status") == "connected"
+                    return self._send(200, {
+                        **status,
+                        "connected": is_loopback,
+                        "mode": "loopback" if is_loopback else "offline",
+                        "live_telemetry": live_tel,
+                    })
                 if len(parts) == 5 and parts[4] == "conversations":
-                    return self._send(200, agy_get_conversations())
+                    if url.query:
+                        raise _Refused(400, "/api/v1/harnesses/agy/conversations takes no query")
+                    if method == "GET":
+                        return self._send(200, agy_get_conversations())
+                    if method == "POST":
+                        if workbench_factory is None:
+                            raise _Refused(503, WORKBENCH_OFF)
+                        body = self._body(WORKBENCH_MAX_BODY)
+                        prompt = body.get("prompt")
+                        if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 400_000:
+                            raise _Refused(400, "prompt must be a non-empty string (<= 400000 chars)")
+                        model = body.get("model")
+                        if model is not None:
+                            if not isinstance(model, str) or not model.strip() or model.startswith("-") or not AGY_MODEL_RE.fullmatch(model.strip()):
+                                raise _Refused(400, "invalid model identifier")
+                            model = model.strip()
+                        agent_id = body.get("agent_id", "agy-remote")
+                        if not isinstance(agent_id, str) or not WORKBENCH_SLUG.match(agent_id):
+                            raise _Refused(400, "invalid agent_id slug")
+                        with contextlib.closing(workbench_factory()) as wb_store:
+                            if online_workers(wb_store, "antigravity") < 1:
+                                raise _Refused(503, "no online antigravity worker registered")
+                            job = enqueue_job(
+                                wb_store,
+                                job_kind="chat",
+                                harness="antigravity",
+                                agent_id=agent_id,
+                                prompt_text=prompt,
+                                context={"model_hint": model} if model else {},
+                            )
+                        return self._send(202, {
+                            "job_id": job["job_id"],
+                            "status": job["status"],
+                            "harness": "antigravity",
+                            "mode": "remote-worker",
+                        })
+                    raise _Refused(405, "method not allowed")
+                if len(parts) == 6 and parts[4] == "jobs":
+                    if method != "GET":
+                        raise _Refused(405, "method not allowed")
+                    if url.query:
+                        raise _Refused(400, "GET /api/v1/harnesses/agy/jobs/* takes no query")
+                    if workbench_factory is None:
+                        raise _Refused(503, WORKBENCH_OFF)
+                    job_id = check_job_id(urllib.parse.unquote(parts[5]))
+                    with contextlib.closing(workbench_factory()) as wb_store:
+                        job = get_job(wb_store, job_id)
+                    return self._send(200, {
+                        "job_id": job["job_id"],
+                        "status": job["status"],
+                        "harness": job["harness"],
+                        "result_text": job["result_text"],
+                        "error_text": job["error_text"],
+                        "duration_ms": job["duration_ms"],
+                        "claimed_by": job["claimed_by"],
+                        "updated_at": job["updated_at"],
+                        "completed_at": job["completed_at"],
+                    })
                 raise _Refused(404, "not found")
             if parts[:2] == ["workbench", "tasks"]:
                 return self._tasks(method, parts[2:], url.query)

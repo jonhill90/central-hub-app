@@ -42,9 +42,18 @@ import urllib.parse
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from .agy_adapter import _MODEL_RE as AGY_MODEL_RE, build_agy_command, scrub_text
 from .providers import redact
 
-HARNESSES = ("claude-acpx", "codex-acpx", "gemini-acpx")
+HARNESSES = (
+    "claude-acpx",
+    "codex-acpx",
+    "gemini-acpx",
+    "antigravity",
+    "hermes",
+    "claude-code",
+    "codex",
+)
 DEFAULT_TEMPLATE = "acpx --approve-reads {agent} exec"
 WORKER_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
@@ -52,6 +61,7 @@ REQUEST_TIMEOUT = 30.0
 RESULT_MAX = 64_000
 ERROR_MAX = 1000
 REGISTER_EVERY = 30.0
+DEFAULT_TELEMETRY_INTERVAL = 60.0
 
 
 class WorkerError(Exception):
@@ -78,6 +88,52 @@ def command_for(template: str, harness: str) -> list[str]:
             raise WorkerError("--command-template takes only the {agent} and {harness} placeholders")
         out.append(arg.replace("{agent}", agent_of(harness)).replace("{harness}", harness))
     return out
+
+
+def build_harness_invocation(
+    template: str,
+    harness: str,
+    prompt: str,
+    *,
+    model_hint: str | None = None,
+) -> tuple[list[str], str | None]:
+    """Return ``(argv, stdin_text)`` for one job with ``shell=False``.
+
+    Backwards-compatible ``*-acpx`` harnesses and custom ``--command-template`` overrides always run
+    ``command_for(template, harness)`` with the prompt on stdin. Official direct harnesses invoke
+    their first-party non-interactive CLI safely.
+    """
+    if harness.endswith("-acpx") or template != DEFAULT_TEMPLATE:
+        return command_for(template, harness), prompt
+
+    safe_model: str | None = None
+    if isinstance(model_hint, str) and model_hint.strip() and not model_hint.startswith("-"):
+        if AGY_MODEL_RE.fullmatch(model_hint.strip()):
+            safe_model = model_hint.strip()
+
+    if harness == "antigravity":
+        try:
+            argv = build_agy_command(prompt=prompt, model=safe_model)
+        except ValueError as exc:
+            raise WorkerError(str(exc)) from None
+        return argv, None
+    if harness == "claude-code":
+        argv = ["claude", "-p"]
+        if safe_model:
+            argv.extend(["--model", safe_model])
+        return argv, prompt
+    if harness == "codex":
+        argv = ["codex", "exec"]
+        if safe_model:
+            argv.extend(["--model", safe_model])
+        argv.append("-")
+        return argv, prompt
+    if harness == "hermes":
+        argv = ["hermes", "chat", "-q"]
+        if safe_model:
+            argv.extend(["--model", safe_model])
+        return argv, prompt
+    return command_for(template, harness), prompt
 
 
 def check_hub_url(url: str) -> urllib.parse.SplitResult:
@@ -163,6 +219,7 @@ class HarnessWorker:
     def __init__(self, client: HubClient, worker_id: str, harnesses: list[str], *, display_name: str | None = None,
                  host_label: str = "agent-box", template: str = DEFAULT_TEMPLATE,
                  workdir: str | None = None, job_timeout: float = 900.0, poll_interval: float = 2.0,
+                 push_pack_telemetry: bool = False, telemetry_interval: float = DEFAULT_TELEMETRY_INTERVAL,
                  log: Callable[[str], None] | None = None) -> None:
         if not WORKER_ID.match(worker_id):
             raise WorkerError("--worker-id is 1 to 64 lower-case letters, digits, '.', '_' or '-'")
@@ -177,6 +234,8 @@ class HarnessWorker:
         self.template = template
         self.workdir = workdir or tempfile.mkdtemp(prefix="acpx-worker-")
         self.job_timeout, self.poll_interval = job_timeout, poll_interval
+        self.push_pack_telemetry = bool(push_pack_telemetry)
+        self.telemetry_interval = max(5.0, float(telemetry_interval))
         self.stopping = threading.Event()
         self._child: subprocess.Popen | None = None
         self._child_lock = threading.Lock()
@@ -236,8 +295,10 @@ class HarnessWorker:
 
     def _execute(self, job: dict, lost: threading.Event) -> tuple[str, str | None, str | None]:
         prompt = job.get("prompt_text") or ""
+        context = job.get("context") if isinstance(job.get("context"), dict) else {}
+        model_hint = context.get("model_hint") if isinstance(context.get("model_hint"), str) else None
         try:
-            argv = command_for(self.template, job["harness"])
+            argv, stdin_text = build_harness_invocation(self.template, job["harness"], prompt, model_hint=model_hint)
         except WorkerError as exc:
             return "failed", None, str(exc)
         try:
@@ -249,7 +310,7 @@ class HarnessWorker:
         with self._child_lock:
             self._child = child
         try:
-            out, err = child.communicate(prompt, timeout=self.job_timeout)
+            out, err = child.communicate(stdin_text, timeout=self.job_timeout)
         except subprocess.TimeoutExpired:
             self._stop_child()
             child.communicate()
@@ -260,10 +321,10 @@ class HarnessWorker:
         if self.stopping.is_set() and child.returncode != 0:
             return "failed", None, "the worker was stopped while the harness ran"
         if child.returncode != 0 or not out.strip():
-            tail = redact((err or "").strip())[-ERROR_MAX + 60:]
+            tail = scrub_text(redact((err or "").strip()))[-ERROR_MAX + 60:]
             why = f"exit code {child.returncode}" if child.returncode != 0 else "no output"
             return "failed", None, f"the harness failed ({why})" + (f": {tail}" if tail else "")
-        return "completed", out.strip()[:RESULT_MAX], None
+        return "completed", scrub_text(redact(out.strip()))[:RESULT_MAX], None
 
     def _heartbeat(self, job_id: str, lease_seconds: Any, lost: threading.Event, done: threading.Event) -> None:
         every = max(1.0, float(lease_seconds if isinstance(lease_seconds, (int, float)) else 120) / 4)
@@ -301,6 +362,29 @@ class HarnessWorker:
         self.stopping.set()
         self._stop_child(wait=False)
 
+    def push_telemetry(self) -> dict[str, Any] | None:
+        """Run the parallel 19-pack probe engine and POST the snapshot to loop-engine."""
+        from .pack_probes import run_all_probes
+
+        snapshot = run_all_probes()
+        answer = self.client.post(
+            "/workbench/harness/packs/telemetry",
+            {
+                "worker_id": self.worker_id,
+                "collected_at": snapshot["collected_at"],
+                "packs": snapshot["packs"],
+            },
+        )
+        if answer.status not in (200, 202):
+            raise WorkerError(f"loop-engine refused pack telemetry (HTTP {answer.status})")
+        summary = snapshot.get("summary") or {}
+        self._log(
+            f"pushed pack telemetry ({snapshot.get('count', 0)} packs: "
+            f"{summary.get('live', 0)} live, {summary.get('degraded', 0)} degraded, "
+            f"{summary.get('offline', 0)} offline, {summary.get('unconfigured', 0)} unconfigured)"
+        )
+        return answer.body
+
     def run_once(self) -> str | None:
         job = self.poll()
         return None if job is None else self.run_job(job)
@@ -309,14 +393,22 @@ class HarnessWorker:
         self.register()
         self._log(f"{self.worker_id} registered for {', '.join(self.harnesses)}")
         last_register, idle = time.monotonic(), self.poll_interval
+        last_telemetry = 0.0
         try:
             while not self.stopping.is_set():
                 if max_jobs is not None and self.jobs_done >= max_jobs:
                     break
                 try:
-                    if time.monotonic() - last_register >= REGISTER_EVERY:
+                    now_mono = time.monotonic()
+                    if now_mono - last_register >= REGISTER_EVERY:
                         self.register()
-                        last_register = time.monotonic()
+                        last_register = now_mono
+                    if self.push_pack_telemetry and (last_telemetry == 0.0 or now_mono - last_telemetry >= self.telemetry_interval):
+                        try:
+                            self.push_telemetry()
+                        except WorkerError as exc:
+                            self._log(f"pack telemetry push failed ({exc})")
+                        last_telemetry = time.monotonic()
                     outcome = self.run_once()
                 except WorkerError as exc:
                     self._log(str(exc))
@@ -348,6 +440,10 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--workdir", help="the folder the harness runs in (default a new empty one)")
     parser.add_argument("--job-timeout", type=float, default=900.0, help="seconds one job may run (default 900)")
     parser.add_argument("--poll-interval", type=float, default=2.0, help="seconds between empty polls (default 2)")
+    parser.add_argument("--push-pack-telemetry", action="store_true",
+                        help="periodically run pack probes and push snapshots to POST /workbench/harness/packs/telemetry")
+    parser.add_argument("--telemetry-interval", type=float, default=DEFAULT_TELEMETRY_INTERVAL,
+                        help=f"seconds between pack telemetry pushes (default {int(DEFAULT_TELEMETRY_INTERVAL)})")
     parser.add_argument("--max-jobs", type=int, help="stop after this many jobs (default: run until stopped)")
 
 
@@ -359,7 +455,9 @@ def main(args: argparse.Namespace) -> int:
             client, args.worker_id, [h.strip() for h in args.harnesses.split(",") if h.strip()],
             display_name=args.display_name, host_label=args.host_label, template=args.command_template,
             workdir=args.workdir, job_timeout=args.job_timeout,
-            poll_interval=args.poll_interval)
+            poll_interval=args.poll_interval,
+            push_pack_telemetry=bool(getattr(args, "push_pack_telemetry", False)),
+            telemetry_interval=float(getattr(args, "telemetry_interval", DEFAULT_TELEMETRY_INTERVAL)))
     except WorkerError as exc:
         print(f"loop-engine worker: {exc}", file=sys.stderr)
         return 2

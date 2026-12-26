@@ -103,7 +103,17 @@ BOX_RUNTIMES = ("k8s-job", "container", "none")
 BOX_TARGETS = ("c1", "talos", "azure")
 PROVIDER_KINDS = ("anthropic", "openai", "openai_compatible", "ollama", "acpx_harness")
 # Spec 0044: the subscription harnesses an acpx_harness provider names, as acpx://<harness>.
-HARNESSES = ("claude-acpx", "codex-acpx", "gemini-acpx")
+ACPX_HARNESSES = ("claude-acpx", "codex-acpx", "gemini-acpx")
+# W38: expanded with official direct workstation-bridge harnesses for worker dispatch.
+HARNESSES = (
+    "claude-acpx",
+    "codex-acpx",
+    "gemini-acpx",
+    "antigravity",
+    "hermes",
+    "claude-code",
+    "codex",
+)
 HARNESS_SCHEME = "acpx://"
 # Spec 0047: a provider's lane; `subscription` is an acpx_harness provider's and only its.
 LANES = ("api", "open_weight_fast", "subscription")
@@ -319,7 +329,7 @@ def check_base_url(kind: str, value: Any) -> str:
     password, query or fragment. Returned without a trailing '/'."""
     _text(value, "base_url", 1, MAX_URL)
     if kind == "acpx_harness" or value.startswith(HARNESS_SCHEME):
-        if kind != "acpx_harness" or value not in harness_urls():
+        if kind != "acpx_harness" or value not in acpx_harness_urls():
             raise WorkbenchInvalid("an acpx_harness provider's base_url is acpx://claude-acpx, acpx://codex-acpx or"
                                    " acpx://gemini-acpx, and only it names one")
         return value
@@ -359,6 +369,10 @@ def check_base_url(kind: str, value: Any) -> str:
             except SsrfBlockedError:
                 raise EgressNotAllowed("base_url's address is not a public one") from None
     return value.rstrip("/") if split.path not in ("", "/") else f"{scheme}://{split.netloc}"
+
+
+def acpx_harness_urls() -> tuple[str, ...]:
+    return tuple(HARNESS_SCHEME + h for h in ACPX_HARNESSES)
 
 
 def harness_urls() -> tuple[str, ...]:
@@ -1590,7 +1604,7 @@ CREATE TABLE IF NOT EXISTS harness_workers (
 CREATE TABLE IF NOT EXISTS harness_jobs (
   job_id           TEXT PRIMARY KEY CHECK (length(job_id) BETWEEN 11 AND 67),
   job_kind         TEXT NOT NULL CHECK (job_kind IN ('chat', 'loop_step')),
-  harness          TEXT NOT NULL CHECK (harness IN ('claude-acpx', 'codex-acpx', 'gemini-acpx')),
+  harness          TEXT NOT NULL CHECK (harness IN ('claude-acpx', 'codex-acpx', 'gemini-acpx', 'antigravity', 'hermes', 'claude-code', 'codex')),
   agent_id         TEXT NOT NULL CHECK (length(agent_id) BETWEEN 1 AND 64),
   thread_id        TEXT,
   run_id           TEXT,

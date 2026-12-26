@@ -394,6 +394,16 @@ def _mastery_factory(args: argparse.Namespace) -> Callable[[], Any]:
     return lambda: ToolMasteryStore(db_path)
 
 
+def _trigger_bus(args: argparse.Namespace) -> Any:
+    """serve's SQLite-backed in-process event trigger bus (W27-S2)."""
+    from .trigger_bus import TriggerBus
+
+    db_path = os.environ.get("LOOP_ENGINE_TRIGGER_BUS_DB", "").strip()
+    if not db_path:
+        db_path = getattr(args, "db", None) or "trigger_events.sqlite"
+    return TriggerBus(db_path)
+
+
 def _signals_factory(args: argparse.Namespace) -> Callable[[], Any]:
     """serve's research & signal radar store, on the same database as its checkpoints, opened per request."""
     if not args.pg_dsn_env:
@@ -759,6 +769,7 @@ def _serve(args: argparse.Namespace) -> int:
         if scheduler_on and dispatcher is None:
             raise _Usage(f"--enable-scheduler ({SCHEDULER_ENV}=1) goes with --graphs-dir")
         scheduler = Scheduler(workbench, dispatcher, enabled=scheduler_on, tick_seconds=args.scheduler_tick_seconds)
+        trigger_bus = _trigger_bus(args)
         server = make_server(
             factory, args.host, args.port, token, dispatcher=dispatcher, workbench_factory=workbench,
             chat=chat, work_factory=work, facts_factory=facts, rag_factory=_rag_factory(args),
@@ -767,6 +778,7 @@ def _serve(args: argparse.Namespace) -> int:
             signals_factory=_signals_factory(args), signal_system1=_signal_system1(),
             intake_factory=_intake_factory(args),
             mastery_factory=_mastery_factory(args),
+            trigger_bus=trigger_bus,
             synergy_factory=_synergy_factory(args), mcp_token=mcp_token,
         )
     except (_Usage, StartupError, CheckpointError) as exc:
@@ -799,6 +811,7 @@ def _serve(args: argparse.Namespace) -> int:
     finally:
         scheduler.stop()
         ttys.close_all()
+        trigger_bus.close()
         server.server_close()
     return 0
 

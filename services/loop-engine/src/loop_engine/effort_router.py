@@ -27,7 +27,7 @@ D0005_PILLARS = (
 
 _HIGH_CLASSES = frozenset({"architecture", "novel_architecture", "design", "rfc", "adr"})
 _MED_CLASSES = frozenset({"integration", "multi_file", "refactor", "feature", "migration"})
-_NONE_CLASSES = frozenset({"trivial", "lint", "format", "typo", "lookup", "read_only", "noop"})
+_NONE_CLASSES = frozenset({"trivial", "lint", "format", "typo", "rename", "lookup", "read_only", "noop"})
 _LOW_CLASSES = frozenset({"routine", "triage", "bugfix", "docs", "test", "chore", "config"})
 
 _HIGH_KEYWORDS = re.compile(
@@ -132,15 +132,31 @@ def route_effort(payload: dict[str, Any]) -> dict[str, Any]:
     file_count: int = clean["file_count"]
     novel_architecture: bool = clean["novel_architecture"]
 
-    if novel_architecture or task_class in _HIGH_CLASSES or _HIGH_KEYWORDS.search(description):
+    if novel_architecture or task_class in _HIGH_CLASSES:
         complexity_tier = "high"
         recommended_model = "gemini-neon"
         recommended_effort = "high"
-    elif task_class in _MED_CLASSES or file_count >= 4 or _MED_KEYWORDS.search(description):
+    elif task_class in _NONE_CLASSES:
+        complexity_tier = "none"
+        recommended_model = "gemini-helium-low"
+        recommended_effort = "none"
+    elif task_class in _LOW_CLASSES and file_count < 4:
+        complexity_tier = "low"
+        recommended_model = "gemini-helium-low"
+        recommended_effort = "low"
+    elif task_class in _MED_CLASSES or file_count >= 4:
         complexity_tier = "med"
         recommended_model = "gemini-helium-med"
         recommended_effort = "med"
-    elif task_class in _NONE_CLASSES or (file_count == 0 and not description) or _NONE_KEYWORDS.search(description):
+    elif _HIGH_KEYWORDS.search(description):
+        complexity_tier = "high"
+        recommended_model = "gemini-neon"
+        recommended_effort = "high"
+    elif _MED_KEYWORDS.search(description):
+        complexity_tier = "med"
+        recommended_model = "gemini-helium-med"
+        recommended_effort = "med"
+    elif (file_count == 0 and not description) or _NONE_KEYWORDS.search(description):
         complexity_tier = "none"
         recommended_model = "gemini-helium-low"
         recommended_effort = "none"

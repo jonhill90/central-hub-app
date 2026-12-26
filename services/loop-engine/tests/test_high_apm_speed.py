@@ -162,8 +162,62 @@ def test_trigger_bus_validation(tmp_path: Path) -> None:
             bus.emit("INVALID EVENT!", {})
         with pytest.raises(TriggerBusInvalid):
             bus.emit("worker.stopped", {"big": "x" * 20_000})
+        for bad_payload in ([], "", 0, False, {"bad": float("nan")}, {"bad": float("inf")}):
+            with pytest.raises(TriggerBusInvalid):
+                bus.emit("worker.stopped", bad_payload)  # type: ignore[arg-type]
         with pytest.raises(TriggerBusInvalid):
             bus.list_recent(limit=0)
+    finally:
+        bus.close()
+
+
+def test_trigger_bus_persist_first_and_subscriber_isolation(tmp_path: Path) -> None:
+    bus = TriggerBus(tmp_path / "events.sqlite")
+    seen: list[str] = []
+    try:
+        def _boom(_ev: dict) -> None:
+            raise RuntimeError("subscriber crashed")
+
+        bus.subscribe("gate.passed", _boom)
+        bus.subscribe("gate.passed", lambda ev: seen.append(ev["event_id"]))
+
+        res = bus.emit("gate.passed", {"step": 1})
+        assert res["dispatched_subscribers"] == 1
+        assert res["failed_subscribers"] == 1
+        assert seen == [res["event_id"]]
+
+        recent = bus.list_recent(event_type="gate.passed", limit=5)
+        assert recent["count"] == 1
+        assert recent["events"][0]["event_id"] == res["event_id"]
+        assert recent["events"][0]["failed_subscribers"] == 1
+    finally:
+        bus.close()
+
+
+def test_effort_router_explicit_low_class_not_escalated_by_description() -> None:
+    for task_class in ("typo", "lint", "rename"):
+        res = route_effort(
+            {
+                "task_class": task_class,
+                "description": "Fix architecture diagram label spelling",
+                "file_count": 1,
+                "requested_effort": "high",
+            }
+        )
+        assert res["complexity_tier"] == "none"
+        assert res["downshift_warning"] is not None
+
+
+def test_cli_wires_trigger_bus(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+    from loop_engine import cli
+
+    db = tmp_path / "cli-events.sqlite"
+    monkeypatch.setenv("LOOP_ENGINE_TRIGGER_BUS_DB", str(db))
+    bus = cli._trigger_bus(SimpleNamespace(db=str(tmp_path / "fallback.sqlite")))
+    try:
+        res = bus.emit("intake.created", {"ok": True})
+        assert res["event_type"] == "intake.created"
     finally:
         bus.close()
 

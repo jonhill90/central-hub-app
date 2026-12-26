@@ -127,6 +127,7 @@ def _backup_sqlite(src: Path, dst: Path) -> None:
 def _collect_pack_files(packs_dir: Path) -> list[tuple[PurePosixPath, Path]]:
     if not packs_dir.exists():
         return []
+    _check_no_symlink_components(packs_dir, "packs_dir")
     if not packs_dir.is_dir():
         raise MigrationError(f"packs_dir is not a directory: {packs_dir}")
     root = packs_dir.resolve()
@@ -145,10 +146,12 @@ def _collect_pack_files(packs_dir: Path) -> list[tuple[PurePosixPath, Path]]:
 
 def export_bundle(db_path: Path, packs_dir: Path | None, out_dir: Path) -> dict[str, Any]:
     """Export a Starter Hub SQLite DB and optional pack config into a checksummed bundle."""
+    _check_no_symlink_components(db_path, "source database")
     if not db_path.is_file():
         raise MigrationError(f"source database not found: {db_path}")
     _sqlite_integrity_check(db_path)
 
+    _check_no_symlink_components(out_dir, "output bundle directory")
     out_dir.mkdir(parents=True, exist_ok=True)
     bundle_db = out_dir / BUNDLE_DB_RELPATH
     _backup_sqlite(db_path, bundle_db)
@@ -273,6 +276,13 @@ def import_bundle(
         for bundle_rel, pack_rel in pack_entries:
             src_file = _resolve_inside(bundle_dir, bundle_rel)
             dst_file = _resolve_inside(target_packs_dir, pack_rel)
+            if dst_file.exists() and dst_file.is_dir():
+                raise MigrationError(f"pack destination is a directory: {pack_rel.as_posix()!r}")
+            parent = dst_file.parent
+            while parent != target_packs_dir and parent != parent.parent:
+                if parent.exists() and not parent.is_dir():
+                    raise MigrationError(f"pack destination parent is not a directory: {pack_rel.as_posix()!r}")
+                parent = parent.parent
             validated_pack_copies.append((src_file, dst_file))
 
     if dry_run:

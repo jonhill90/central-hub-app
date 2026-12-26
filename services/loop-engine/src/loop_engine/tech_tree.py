@@ -34,7 +34,14 @@ def load_tech_tree(packs_dir: Path | str | None = None) -> dict[str, Any]:
     if not isinstance(tiers, list) or not isinstance(nodes, list):
         raise TechTreeError("tech-tree.json must define 'tiers' and 'nodes' arrays")
 
-    tier_orders = {t.get("order") for t in tiers if isinstance(t, dict) and isinstance(t.get("order"), int)}
+    tier_orders: set[int] = set()
+    for t in tiers:
+        if not isinstance(t, dict):
+            raise TechTreeError("every tech tree tier must be an object")
+        order = t.get("order")
+        if isinstance(order, bool) or not isinstance(order, int):
+            raise TechTreeError(f"tier order must be an integer: {order!r}")
+        tier_orders.add(order)
     seen_ids: set[str] = set()
     for node in nodes:
         if not isinstance(node, dict):

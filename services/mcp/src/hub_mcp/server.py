@@ -563,10 +563,28 @@ def connector_read(connector_id: str, action: str, params: dict | None = None, w
     return connector_bridge.read(connector_id, action, params, writes)
 
 
+def pack_list() -> dict:
+    """List validated Dual-Unlock Integration Packs registered in loop-engine (GET /api/v1/packs).
+
+    Read-only: any signed-in caller. Registered only when HUB_MCP_CONNECTORS_ENABLED=1.
+    """
+    return connector_bridge.list_packs()
+
+
+def pack_inspect(pack_id: str) -> dict:
+    """Inspect one validated Dual-Unlock Integration Pack manifest (GET /api/v1/packs/<pack_id>).
+
+    Read-only: any signed-in caller. Registered only when HUB_MCP_CONNECTORS_ENABLED=1.
+    """
+    return connector_bridge.inspect_pack(pack_id)
+
+
 if connector_bridge.enabled():
     mcp.tool()(connector_list)
     mcp.tool()(connector_catalog)
     mcp.tool()(connector_read)
+    mcp.tool()(pack_list)
+    mcp.tool()(pack_inspect)
 
 
 # Opt-in Research & Signal Radar tools, registered only with HUB_MCP_SIGNALS_ENABLED=1 (signals.py), preserving the

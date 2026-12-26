@@ -1,0 +1,220 @@
+"""Pure-stdlib loader and strict validator for Dual-Unlock Integration Pack manifests (v1).
+
+Scans ``packs/<pack_id>/pack.json`` (configurable via ``HUB_PACKS_DIR``), validates each
+manifest against the v1 schema contract, fails closed on invalid manifests or path traversal,
+and rejects secret literals or non-placeholder inline credentials.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+PACKS_DIR_ENV = "HUB_PACKS_DIR"
+REQUIRED_FIELDS = (
+    "schema_version",
+    "id",
+    "name",
+    "version",
+    "license",
+    "description",
+    "connector",
+    "widgets",
+)
+CONNECTOR_MODES = frozenset({"connect-existing", "deploy-optional"})
+WIDGET_PRIMITIVES = frozenset({
+    "stat-strip",
+    "status-list",
+    "data-table",
+    "log-stream",
+    "timeline",
+    "key-value",
+    "action-bar",
+    "live-feed",
+})
+PACK_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
+SEMVER_RE = re.compile(
+    r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
+    r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
+)
+ENV_PLACEHOLDER_RE = re.compile(r"^\$\{[A-Z_][A-Z0-9_]*\}$")
+SECRET_KEY_RE = re.compile(r"(password|passwd|secret|token|api[_-]?key|private[_-]?key)", re.I)
+SECRET_LITERAL_RE = re.compile(
+    r"(sk-[A-Za-z0-9_-]{20,}"
+    r"|gh[pousr]_[A-Za-z0-9]{20,}"
+    r"|github_pat_[A-Za-z0-9_]{20,}"
+    r"|AKIA[0-9A-Z]{16}"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----)"
+)
+
+
+class PackError(Exception):
+    """Base error for integration pack loading and validation."""
+
+
+class PackNotFoundError(PackError):
+    """Raised when a pack id is unknown or invalid."""
+
+
+class PackValidationError(PackError):
+    """Raised when a pack manifest fails strict schema or security validation."""
+
+
+def default_packs_dir() -> Path:
+    """Resolve the packs root directory from ``HUB_PACKS_DIR`` or the repo ``packs/`` dir."""
+    env = os.environ.get(PACKS_DIR_ENV)
+    if env:
+        return Path(env)
+    return Path(__file__).resolve().parents[4] / "packs"
+
+
+def _check_no_secrets(value: Any, path: str = "$") -> None:
+    if isinstance(value, str):
+        if SECRET_LITERAL_RE.search(value):
+            raise PackValidationError(f"{path}: secret literal detected in pack manifest")
+        return
+    if isinstance(value, list):
+        for idx, item in enumerate(value):
+            _check_no_secrets(item, f"{path}[{idx}]")
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            key_str = str(key)
+            child_path = f"{path}.{key_str}"
+            if SECRET_KEY_RE.search(key_str) and isinstance(item, str) and item.strip():
+                if not ENV_PLACEHOLDER_RE.fullmatch(item.strip()):
+                    raise PackValidationError(
+                        f"{child_path}: inline credential value must be an env-var placeholder like ${{ENV_VAR}}"
+                    )
+            _check_no_secrets(item, child_path)
+
+
+def validate_pack(data: Any, *, expected_id: str | None = None) -> dict[str, Any]:
+    """Validate a parsed pack manifest dictionary and return a normalized shallow copy."""
+    if not isinstance(data, dict):
+        raise PackValidationError("pack manifest must be a JSON object")
+
+    for field in REQUIRED_FIELDS:
+        if field not in data:
+            raise PackValidationError(f"missing required field: {field}")
+
+    if data["schema_version"] != "1":
+        raise PackValidationError("schema_version must be '1'")
+
+    pack_id = data["id"]
+    if not isinstance(pack_id, str) or not PACK_ID_RE.fullmatch(pack_id):
+        raise PackValidationError("id must match ^[a-z0-9][a-z0-9-]{1,62}$")
+    if expected_id is not None and pack_id != expected_id:
+        raise PackValidationError(f"pack id '{pack_id}' does not match directory '{expected_id}'")
+
+    for text_field in ("name", "license", "description"):
+        val = data[text_field]
+        if not isinstance(val, str) or not val.strip():
+            raise PackValidationError(f"{text_field} must be a non-empty string")
+
+    version = data["version"]
+    if not isinstance(version, str) or not SEMVER_RE.fullmatch(version):
+        raise PackValidationError("version must be a valid semver string")
+
+    connector = data["connector"]
+    if not isinstance(connector, dict):
+        raise PackValidationError("connector must be an object")
+    for req in ("mode", "probe", "auth", "actions"):
+        if req not in connector:
+            raise PackValidationError(f"connector missing required field: {req}")
+    if connector["mode"] not in CONNECTOR_MODES:
+        raise PackValidationError(f"connector.mode must be one of {sorted(CONNECTOR_MODES)}")
+    if not isinstance(connector["probe"], dict):
+        raise PackValidationError("connector.probe must be an object")
+    if not isinstance(connector["auth"], dict):
+        raise PackValidationError("connector.auth must be an object")
+    if not isinstance(connector["actions"], list):
+        raise PackValidationError("connector.actions must be an array")
+    if "read_only" in connector and not isinstance(connector["read_only"], bool):
+        raise PackValidationError("connector.read_only must be a boolean")
+
+    widgets = data["widgets"]
+    if not isinstance(widgets, list):
+        raise PackValidationError("widgets must be an array")
+    for idx, widget in enumerate(widgets):
+        if not isinstance(widget, dict):
+            raise PackValidationError(f"widgets[{idx}] must be an object")
+        for req in ("id", "primitive", "title"):
+            if req not in widget or not isinstance(widget[req], str) or not widget[req].strip():
+                raise PackValidationError(f"widgets[{idx}].{req} must be a non-empty string")
+        if widget["primitive"] not in WIDGET_PRIMITIVES:
+            raise PackValidationError(
+                f"widgets[{idx}].primitive '{widget['primitive']}' is not a valid widget primitive"
+            )
+
+    if "room" in data and not isinstance(data["room"], dict):
+        raise PackValidationError("room must be an object")
+    if "deploy" in data and not isinstance(data["deploy"], dict):
+        raise PackValidationError("deploy must be an object")
+    if "skill_path" in data:
+        skill_path = data["skill_path"]
+        if not isinstance(skill_path, str) or not skill_path.strip() or ".." in Path(skill_path).parts:
+            raise PackValidationError("skill_path must be a safe relative path")
+    if "tags" in data:
+        if not isinstance(data["tags"], list) or not all(isinstance(t, str) and t.strip() for t in data["tags"]):
+            raise PackValidationError("tags must be an array of non-empty strings")
+
+    _check_no_secrets(data)
+
+    normalized = dict(data)
+    normalized["connector"] = {"read_only": True, **connector}
+    return normalized
+
+
+def _resolve_pack_manifest(root: Path, pack_id: str) -> Path:
+    if not isinstance(pack_id, str) or not PACK_ID_RE.fullmatch(pack_id):
+        raise PackNotFoundError(f"invalid pack id: {pack_id!r}")
+    root_resolved = root.resolve()
+    manifest = (root_resolved / pack_id / "pack.json").resolve()
+    try:
+        manifest.relative_to(root_resolved)
+    except ValueError as exc:
+        raise PackValidationError(f"path traversal detected for pack id '{pack_id}'") from exc
+    return manifest
+
+
+def _load_manifest(manifest: Path, expected_id: str) -> dict[str, Any]:
+    try:
+        raw = manifest.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise PackValidationError(f"unable to read pack manifest '{expected_id}': {exc}") from exc
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise PackValidationError(f"invalid JSON in pack manifest '{expected_id}': {exc}") from exc
+    return validate_pack(data, expected_id=expected_id)
+
+
+def list_packs(packs_dir: Path | str | None = None) -> list[dict[str, Any]]:
+    """Return all validated packs sorted deterministically by ``id``."""
+    root = Path(packs_dir) if packs_dir is not None else default_packs_dir()
+    if not root.exists():
+        return []
+    packs: list[dict[str, Any]] = []
+    for entry in sorted(root.iterdir(), key=lambda p: p.name):
+        if not entry.is_dir() or entry.name == "schema":
+            continue
+        manifest = entry / "pack.json"
+        if not manifest.is_file():
+            continue
+        packs.append(_load_manifest(_resolve_pack_manifest(root, entry.name), expected_id=entry.name))
+    packs.sort(key=lambda p: p["id"])
+    return packs
+
+
+def get_pack(pack_id: str, packs_dir: Path | str | None = None) -> dict[str, Any]:
+    """Load and validate a single pack by ``pack_id``."""
+    root = Path(packs_dir) if packs_dir is not None else default_packs_dir()
+    manifest = _resolve_pack_manifest(root, pack_id)
+    if not manifest.is_file():
+        raise PackNotFoundError(f"pack not found: {pack_id}")
+    return _load_manifest(manifest, expected_id=pack_id)

@@ -375,6 +375,7 @@ from .marketplace_import import MarketplaceImport
 from .reachability import c1_egress, provider_c1_egress
 from .chat_threads import check_thread_id, create_thread, list_threads, thread_detail, thread_filters, update_thread
 from .marketplace import catalog as skills_catalog, marketplace
+from .packs import PackNotFoundError, PackValidationError, get_pack, list_packs
 from .harness_dispatch import (
     HarnessRefused,
     check_job_id,
@@ -591,6 +592,10 @@ def _mcp_route_allowed(method: str, parts: list[str]) -> tuple[bool, bool]:
     if parts == ["workbench", "ids", "mint"] and method == "POST":
         return True, True
     if parts == ["workbench", "glossary", "lint"] and method == "POST":
+        return True, False
+    if parts == ["api", "v1", "packs"] and method == "GET":
+        return True, False
+    if len(parts) == 4 and parts[:3] == ["api", "v1", "packs"] and parts[3] and method == "GET":
         return True, False
     return False, False
 
@@ -854,6 +859,27 @@ def make_handler(
                 if url.query:
                     raise _Refused(400, "GET /pressure takes no query")
                 return self._send(200, PRESSURE_OFF if dispatcher is None else dispatcher.pressure_status())
+            if parts[:3] == ["api", "v1", "packs"]:
+                if method != "GET":
+                    raise _Refused(405, "method not allowed")
+                if url.query:
+                    raise _Refused(400, "GET /api/v1/packs takes no query")
+                if len(parts) == 3:
+                    try:
+                        packs = list_packs()
+                    except PackValidationError as exc:
+                        raise _Refused(500, str(exc)) from None
+                    return self._send(200, {"packs": packs, "count": len(packs)})
+                if len(parts) == 4:
+                    pack_id = urllib.parse.unquote(parts[3])
+                    try:
+                        pack = get_pack(pack_id)
+                    except PackNotFoundError:
+                        raise _Refused(404, "pack not found") from None
+                    except PackValidationError as exc:
+                        raise _Refused(500, str(exc)) from None
+                    return self._send(200, {"pack": pack})
+                raise _Refused(404, "not found")
             if parts[:2] == ["workbench", "tasks"]:
                 return self._tasks(method, parts[2:], url.query)
             if parts[:3] == ["workbench", "chat", "threads"]:

@@ -20,7 +20,7 @@ import urllib.parse
 from hub_mcp import loop_control
 
 ENABLED_ENV = "HUB_MCP_CONNECTORS_ENABLED"
-TOOLS = ("connector_list", "connector_catalog", "connector_read")
+TOOLS = ("connector_list", "connector_catalog", "connector_read", "pack_list", "pack_inspect")
 CONNECTOR_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 ACTION = re.compile(r"[a-z][a-z0-9_]{0,63}")
 PARAM_KEY = re.compile(r"[a-z][a-z0-9_]{0,31}")
@@ -109,3 +109,26 @@ def read(connector_id: str, action: str, params: dict | None = None, writes: boo
     path = "/workbench/connector-reads/" + urllib.parse.quote(connector_id, safe="") + "/read"
     return _scrubbed(loop_control._control(check, lambda: (path, {"action": action, "params": dict(params or {})}),
                                           admin=False))
+
+
+PACK_ID = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
+
+
+def list_packs() -> dict:
+    """GET /api/v1/packs: validated Dual-Unlock Integration Packs registered in loop-engine."""
+    return _scrubbed(loop_control._control(lambda: None, lambda: ("/api/v1/packs", None), admin=False))
+
+
+def inspect_pack(pack_id: str) -> dict:
+    """GET /api/v1/packs/<pack_id>: one validated Dual-Unlock Integration Pack manifest."""
+    def check() -> None:
+        if not isinstance(pack_id, str) or not PACK_ID.fullmatch(pack_id):
+            raise ValueError("pack_id must be a lowercase slug matching ^[a-z0-9][a-z0-9-]{1,62}$")
+
+    return _scrubbed(
+        loop_control._control(
+            check,
+            lambda: ("/api/v1/packs/" + urllib.parse.quote(pack_id, safe=""), None),
+            admin=False,
+        )
+    )

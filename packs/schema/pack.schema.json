@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://central-hub.example.test/schemas/pack.schema.json",
+  "title": "Dual-Unlock Integration Pack Manifest v1",
+  "description": "Declarative manifest for a Central Hub Dual-Unlock Integration Pack combining connector metadata, optional deployment metadata, room binding, and typed UI widget declarations.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "name",
+    "version",
+    "license",
+    "description",
+    "connector",
+    "widgets"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1",
+      "description": "Manifest schema version."
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,62}$",
+      "description": "Lowercase slug identifier matching the pack directory name."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "Human-readable display name."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$",
+      "description": "Semantic version string."
+    },
+    "license": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "OSI-approved SPDX license identifier."
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "description": "Short plain-English summary of what the pack integrates."
+    },
+    "connector": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["mode", "probe", "auth", "actions"],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["connect-existing", "deploy-optional"],
+          "description": "Whether the pack only connects to an existing service or also offers optional deployment metadata."
+        },
+        "read_only": {
+          "type": "boolean",
+          "default": true,
+          "description": "Default safety posture for connector actions."
+        },
+        "probe": {
+          "type": "object",
+          "description": "Read-only connectivity probe specification."
+        },
+        "auth": {
+          "type": "object",
+          "description": "Authentication scheme metadata using env-var placeholders only (never literal secrets)."
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "summary": { "type": "string" },
+              "read_only": { "type": "boolean", "default": true }
+            }
+          },
+          "description": "Declared connector actions (read-only by default)."
+        }
+      }
+    },
+    "widgets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "primitive", "title"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          },
+          "primitive": {
+            "type": "string",
+            "enum": [
+              "stat-strip",
+              "status-list",
+              "data-table",
+              "log-stream",
+              "timeline",
+              "key-value",
+              "action-bar",
+              "live-feed"
+            ],
+            "description": "One of the 8 core Central Hub widget primitives."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "config": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "room": {
+      "type": "object",
+      "description": "Optional workspace room binding metadata."
+    },
+    "skill_path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "Relative path to the pack's SKILL.md guide."
+    },
+    "deploy": {
+      "type": "object",
+      "description": "Optional deployment recipe metadata slot."
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 48
+      }
+    }
+  }
+}

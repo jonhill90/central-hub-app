@@ -87,7 +87,7 @@ export function scrubSecrets(input: string, extraSecrets?: readonly string[]): s
 
   if (extraSecrets) {
     for (const secret of extraSecrets) {
-      if (secret && secret.length >= 6) {
+      if (secret) {
         out = out.split(secret).join('[REDACTED_TOKEN]')
       }
     }

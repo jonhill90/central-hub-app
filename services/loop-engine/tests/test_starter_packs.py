@@ -1,4 +1,4 @@
-"""Validation and live HTTP smoke tests for the 3 starter Dual-Unlock Integration Packs."""
+"""Validation and live HTTP smoke tests for the 4 starter Dual-Unlock Integration Packs."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 
 from loop_engine import api, packs
 
-EXPECTED_IDS = ["docker", "github", "mem0-qdrant"]
+EXPECTED_IDS = ["antigravity", "docker", "github", "mem0-qdrant"]
 
 
 def _repo_packs_dir() -> Path:
@@ -20,7 +20,7 @@ def _repo_packs_dir() -> Path:
 def test_starter_packs_load_and_validate():
     root = _repo_packs_dir()
     listed = packs.list_packs(packs_dir=root)
-    assert len(listed) == 3
+    assert len(listed) == 4
     assert [p["id"] for p in listed] == EXPECTED_IDS
 
     for pack_id in EXPECTED_IDS:
@@ -45,7 +45,7 @@ def test_starter_packs_served_over_live_http(monkeypatch):
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/v1/packs") as resp:
             assert resp.status == 200
             data = json.loads(resp.read().decode("utf-8"))
-            assert data["count"] == 3
+            assert data["count"] == 4
             assert [p["id"] for p in data["packs"]] == EXPECTED_IDS
 
         for pack_id in EXPECTED_IDS:

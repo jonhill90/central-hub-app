@@ -5,6 +5,8 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
+export type PluggableAuthMode = 'loopback-none' | 'local' | 'oidc'
+
 export type AuthConfig =
   | { mode: 'off' }
   | { mode: 'broken'; reason: string }
@@ -12,7 +14,57 @@ export type AuthConfig =
       /** Spec 0079: group id to the name the app admits (Entra ID sends object ids), from the mounted group-map file. */
       groupMap?: Record<string, string> }
 
+export type PluggableAuthConfig =
+  | AuthConfig
+  | { mode: 'loopback-none'; host: string }
+  | { mode: 'local'; username: string; passwordHash: string; sessionSecret: string; groups: string[] }
+
 const read = (file: string): string => { try { return readFileSync(file, 'utf8').trim() } catch { return '' } }
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
+
+/** True only when host is a loopback address (`127.0.0.1`, `localhost`, `::1`). */
+export function isLoopbackHost(host: string): boolean {
+  const normalized = host.trim().toLowerCase()
+  return LOOPBACK_HOSTS.has(normalized)
+}
+
+/** Resolve the effective pluggable auth mode from env, preserving c1 Keycloak default when HUB_AUTH_MODE is unset. */
+export function resolveAuthMode(env: Record<string, string | undefined> = process.env): PluggableAuthMode | 'invalid' {
+  const explicit = env.HUB_AUTH_MODE?.trim()
+  if (explicit) {
+    if (explicit === 'loopback-none' || explicit === 'local' || explicit === 'oidc') return explicit
+    return 'invalid'
+  }
+  if (env.HUB_AUTH === 'oidc' || env.HUB_OIDC_ISSUER || env.HUB_OIDC_DIR) return 'oidc'
+  return 'loopback-none'
+}
+
+/** Load pluggable Starter Hub auth config (`HUB_AUTH_MODE=loopback-none | local | oidc`) with fail-closed guards. */
+export function loadPluggableAuthConfig(env: Record<string, string | undefined> = process.env, readFile: (f: string) => string = read): PluggableAuthConfig {
+  const resolved = resolveAuthMode(env)
+  if (resolved === 'invalid') {
+    return { mode: 'broken', reason: `HUB_AUTH_MODE must be loopback-none, local, or oidc, not ${env.HUB_AUTH_MODE}` }
+  }
+  if (resolved === 'oidc') {
+    return loadConfig({ ...env, HUB_AUTH: 'oidc' }, readFile)
+  }
+  if (resolved === 'local') {
+    const passwordHash = env.HUB_LOCAL_PASSWORD_HASH || (env.HUB_LOCAL_PASSWORD_HASH_FILE ? readFile(env.HUB_LOCAL_PASSWORD_HASH_FILE) : '')
+    const sessionSecret = env.HUB_LOCAL_SESSION_SECRET || (env.HUB_LOCAL_SESSION_SECRET_FILE ? readFile(env.HUB_LOCAL_SESSION_SECRET_FILE) : '')
+    const missing = [!passwordHash && 'HUB_LOCAL_PASSWORD_HASH', !sessionSecret && 'HUB_LOCAL_SESSION_SECRET'].filter(Boolean)
+    if (missing.length) return { mode: 'broken', reason: `local auth is on but not configured: ${missing.join(', ')}` }
+    const username = (env.HUB_LOCAL_USERNAME || 'local-admin').trim() || 'local-admin'
+    const groups = (env.HUB_LOCAL_GROUPS || 'lab-admins').split(',').map((g) => g.trim()).filter(Boolean)
+    return { mode: 'local', username, passwordHash, sessionSecret, groups }
+  }
+  const host = (env.HUB_BIND_HOST || env.HOSTNAME || '127.0.0.1').trim()
+  const allowInsecure = env.HUB_ALLOW_INSECURE_NON_LOOPBACK === '1'
+  if (!isLoopbackHost(host) && !allowInsecure) {
+    return { mode: 'broken', reason: `HUB_AUTH_MODE=loopback-none is refused on non-loopback host "${host}" (set HUB_ALLOW_INSECURE_NON_LOOPBACK=1 only for explicit dev override)` }
+  }
+  return { mode: 'loopback-none', host }
+}
 
 export function loadConfig(env: Record<string, string | undefined> = process.env, readFile: (f: string) => string = read): AuthConfig {
   const mode = env.HUB_AUTH ?? 'off'

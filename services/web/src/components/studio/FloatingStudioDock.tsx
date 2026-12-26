@@ -324,13 +324,14 @@ export function buildIntakePayload(input: {
     )
   }
   if (input.annotation && input.annotation.strokeCount > 0) {
+    const truncatedSvg = input.annotation.svg.slice(0, 4000)
     parts.push(
-      `Screen annotation (${input.annotation.strokeCount} stroke(s), viewport ${input.annotation.viewport.width}x${input.annotation.viewport.height}):\n${input.annotation.svg}`,
+      `Screen annotation (${input.annotation.strokeCount} stroke(s), viewport ${input.annotation.viewport.width}x${input.annotation.viewport.height}):\n${truncatedSvg}`,
     )
   }
   return {
     title: input.prompt.trim().slice(0, 120) || 'Studio Dock edit request',
-    prompt: parts.join('\n\n').slice(0, 16000),
+    prompt: parts.join('\n\n').slice(0, 7800),
     source_harness: 'studio-dock',
   }
 }
@@ -386,8 +387,8 @@ export function parseChatLayoutIntent(
     }
   }
 
-  // Remove target: explicit name takes precedence over picked element; deictic words ("this"/"it") use picked element
-  if (/(remove|delete|hide|drop)\b/.test(lower)) {
+  // Remove target: anchor verb to start of phrase/clause so "add a drop shadow" is never misclassified as remove
+  if (/(?:^|,)\s*(?:remove|delete|hide|drop)\b/.test(lower)) {
     const namedTarget = extractNamedTarget(clean)
     const hasDeictic = /\b(this|selected|picked|it|that)\b/.test(lower)
     const usePicked = !namedTarget && (hasDeictic || Boolean(pickedElement?.blockId || pickedElement?.packId))
@@ -436,18 +437,27 @@ export function parseChatLayoutIntent(
     return { kind: 'compile_only' }
   }
 
-  // Multi-pack add (e.g. "add docker and local-gpu widgets") matched against real pack catalog when loaded
-  if (/\badd\b/.test(lower)) {
+  // Multi-pack add (e.g. "add docker and local-gpu widgets") matched against real pack catalog when loaded.
+  // Skip styling/code edits like "add a drop shadow to this card" so they route to prompt/compile + intake.
+  const isStyleOrCodeAdd = /\b(shadow|border|padding|margin|color|colour|font|spacing|style|css|animation|hover|focus|radius|opacity|button|tooltip|badge|text|label|icon|column|row)\b/.test(lower)
+  const hasExplicitWidgetWord = /\b(widgets?|packs?|panel|tile)\b/.test(lower)
+  if (/\badd\b/.test(lower) && !isStyleOrCodeAdd) {
     const afterAdd = lower
       .replace(/^.*?\badd\s+(?:a\s+|the\s+)?/, '')
-      .replace(/\b(widgets?|blocks?|cards?|to\s+(?:this|the)\s+page|here|please)\b/gi, '')
+      .replace(/\b(widgets?|blocks?|cards?|packs?|to\s+(?:this|the)\s+page|here|please)\b/gi, '')
       .trim()
     const rawParts = afterAdd
       .split(/\s*(?:,|&|\band\b)\s*/i)
       .map((s) => s.trim().replace(/[^a-z0-9-\s]/g, '').trim())
       .filter((s) => s.length > 0 && !TARGET_STOP_WORDS.has(s))
 
-    if (rawParts.length > 0) {
+    const knownPackHit = rawParts.some((part) => {
+      const first = part.split(/\s+/)[0]
+      return availablePacks.some((pk) => pk.pack_id.toLowerCase() === first.toLowerCase())
+    })
+    const shortCommandShape = rawParts.length > 0 && rawParts.every((p) => p.split(/\s+/).length <= 2)
+
+    if (rawParts.length > 0 && (knownPackHit || hasExplicitWidgetWord || shortCommandShape)) {
       const ops: DockLayoutOp[] = []
       const roomOps: Record<string, unknown>[] = []
       const labels: string[] = []
@@ -717,38 +727,43 @@ export function FloatingStudioDock({
       return
     }
     if (intent.kind === 'ops') {
-      let didChange = false
-      const targetPageId = doc.pages.some((p) => p.id === studioPageId || p.slug === studioPageId)
-        ? studioPageId
-        : activePageId
-      setDoc((prev) => {
-        const ensured = isNativeStudioPath(pathname)
-          ? { doc: prev, page: prev.pages.find((p) => p.id === targetPageId || p.slug === targetPageId) ?? prev.pages[0] }
-          : ensureRoutePageDoc(prev, pathname)
-        let next = ensured.doc
-        for (const op of intent.ops) {
-          next = applyDockLayoutOp(next, ensured.page.id, op)
-        }
-        didChange = next !== ensured.doc
-        return next
-      })
+      const hasActivePage = Boolean(studioPageId && doc.pages.some((p) => p.id === studioPageId || p.slug === studioPageId))
+      const ensured = hasActivePage
+        ? { doc, page: doc.pages.find((p) => p.id === studioPageId || p.slug === studioPageId)! }
+        : isNativeStudioPath(pathname)
+          ? { doc, page: doc.pages.find((p) => p.id === activePageId || p.slug === activePageId) ?? doc.pages[0] }
+          : ensureRoutePageDoc(doc, pathname)
+      let nextDoc = ensured.doc
+      for (const op of intent.ops) {
+        nextDoc = applyDockLayoutOp(nextDoc, ensured.page.id, op)
+      }
+      const didChange = nextDoc !== ensured.doc
       if (didChange) {
+        setDoc(() => nextDoc)
         for (const roomOp of intent.roomOps) {
           persistRoomOpLocal(roomOp)
         }
         setNotice(intent.summary)
+        setPrompt('')
       } else {
         setNotice('No matching block found.')
       }
-      setPrompt('')
       setBusy(false)
       return
     }
 
     // Deeper code/visual edit beyond deterministic layout ops:
-    // compile via POST /api/v1/prompt/compile ({ text, context }) and dispatch to POST /api/v1/intake ({ title, prompt, source_harness })
+    // compile via POST /api/v1/prompt/compile ({ text, context }) with compact annotation summary (<= 16 KiB)
+    // and dispatch to POST /api/v1/intake ({ title, prompt, source_harness })
     let compiledPrompt = ''
     let compileError = ''
+    const compactAnnotation = payload.annotation
+      ? {
+          stroke_count: payload.annotation.strokeCount,
+          viewport: payload.annotation.viewport,
+          svg: payload.annotation.svg.slice(0, 4000),
+        }
+      : null
     try {
       const res = await fetch('/api/v1/prompt/compile', {
         method: 'POST',
@@ -762,7 +777,7 @@ export function FloatingStudioDock({
             routePath: payload.routePath,
             pageId: payload.pageId,
             pickedElement: payload.pickedElement,
-            annotation: payload.annotation,
+            annotation_summary: compactAnnotation,
           },
         }),
       })

@@ -1817,7 +1817,7 @@ export function AgentBentoTabs({
             Customize <strong>/agents</strong> directly inside the unified Central Hub Studio Mode with all discovered
             integration pack widgets, 1-click presets, Click-to-Pick, and Draw-on-Screen annotations.
           </p>
-          <div className="grid gap-2 sm:grid-cols-2" data-testid="agent-identity-inline-prefs">
+          <div className="grid gap-2 sm:grid-cols-2" key={profile.id} data-testid="agent-identity-inline-prefs">
             <label className="flex flex-col gap-1 text-xs">
               <span className="apg-muted">Display Name</span>
               <input

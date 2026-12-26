@@ -18,6 +18,8 @@ import {
 import { GET as getPackWidgets } from '@/app/api/v1/packs/widgets/route'
 import type { PackWidgetGroup } from '@/lib/studio-presets'
 import { PackWidgetBlock } from '@/components/studio/PackWidgetBlock'
+import { NextRequest } from 'next/server'
+import { POST as postIntake } from '@/app/api/v1/intake/route'
 import {
   FloatingStudioDock,
   buildDockAnnotationPayload,
@@ -321,6 +323,39 @@ describe('Global bottom-center FloatingStudioDock (SPEC-0102)', () => {
     const bento = src('src/components/agent-profiles/AgentBentoTabs.tsx')
     expect(bento).toContain('saveAgentPrefs')
     expect(bento).toContain('agent-identity-inline-prefs')
+    expect(bento).toContain('key={profile.id} data-testid="agent-identity-inline-prefs"')
+  })
+
+  it('guards drop-shadow add prompts, caps intake prompt <= 7800 chars, and validates POST /api/v1/intake route', async () => {
+    const dropShadow = parseChatLayoutIntent('add a drop shadow to this card')
+    expect(dropShadow.kind).not.toBe('ops')
+
+    const hugeIntake = buildIntakePayload({
+      prompt: 'x'.repeat(12000),
+      routePath: '/systems',
+      pickedElement: null,
+      annotation: {
+        svg: `<svg>${'a'.repeat(10000)}</svg>`,
+        strokeCount: 1,
+        strokes: [],
+        viewport: { width: 1280, height: 720 },
+      },
+    })
+    expect(hugeIntake.prompt.length).toBeLessThanOrEqual(7800)
+
+    const prevUrl = process.env.LOOP_ENGINE_API_URL
+    delete process.env.LOOP_ENGINE_API_URL
+    try {
+      const req = new NextRequest('https://hub.example.test/api/v1/intake', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-central-hub-action': '1' },
+        body: JSON.stringify({ title: 'Test', prompt: 'Test prompt', source_harness: 'studio-dock' }),
+      })
+      const res = await postIntake(req)
+      expect(res.status).toBe(503)
+    } finally {
+      if (prevUrl !== undefined) process.env.LOOP_ENGINE_API_URL = prevUrl
+    }
   })
 })
 

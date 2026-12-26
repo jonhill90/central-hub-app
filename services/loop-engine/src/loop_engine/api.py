@@ -1971,6 +1971,8 @@ def make_handler(
                 result = trigger_bus.list_recent(event_type=event_type, limit=limit)
             except TriggerBusInvalid as exc:
                 raise _Refused(400, str(exc)) from None
+            return self._send(200, result)
+
         # --- passive agent box score ledger (W27-S4) -------------------------------------------------------------------
 
         def _receipt_run(self, method: str) -> None:
@@ -3154,7 +3156,7 @@ def make_server(
                      facts_factory, rag_factory, connector_probe, worker_token, vault, box_controller,
                      connector_executor, scheduler, tty_sessions, watch_relay, marketplace_import,
                      signals_factory, signal_transport, signal_system1, synergy_factory, mcp_token, intake_factory,
-                     mastery_factory, trigger_bus),
+                     mastery_factory, trigger_bus,
                      box_score_factory),
     )
     server.daemon_threads = True

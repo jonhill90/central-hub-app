@@ -31,6 +31,63 @@ describe('scrubSecrets', () => {
     expect(out).toContain('[REDACTED_PRIVATE_KEY]')
     expect(out).toContain('DB_PASSWORD=[REDACTED]')
   })
+  it('redacts JSON-formatted credentials', () => {
+    const input = '{"password":"my-json-pass","apiKey":"abc123xyz","access_token":"tok_999"}'
+    const out = scrubSecrets(input)
+    expect(out).not.toContain('my-json-pass')
+    expect(out).not.toContain('abc123xyz')
+    expect(out).not.toContain('tok_999')
+    expect(out).toContain('"password":"[REDACTED]"')
+    expect(out).toContain('"apiKey":"[REDACTED]"')
+    expect(out).toContain('"access_token":"[REDACTED]"')
+  })
+
+  it('scrubs tile reason and never emits live when measured is false or string "false"', async () => {
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          status: 'cli_available',
+          measured: false,
+          reason: 'auth failed: {"token":"secret-tok"}',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    const wall = await probeScreenWall({
+      env: { LOOP_ENGINE_API_URL: 'https://loop.example.test' },
+      fetcher: mockFetch,
+    })
+    expect(wall.tiles[0].status).toBe('unmeasured')
+    expect(wall.tiles[0].provenance).toBe('unmeasured')
+    expect(wall.tiles[0].reason).not.toContain('secret-tok')
+    expect(wall.tiles[0].reason).toContain('[REDACTED]')
+  })
+
+  it('treats string measured: "false" as unmeasured in subagent feed and scrubs stream id', async () => {
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          measured: 'false',
+          conversations: [
+            {
+              id: 'sub-Bearer abcdefghijklmnop',
+              parent_agent_id: 'orchestrator',
+              title: 'Child',
+              status: 'running',
+              messages: [],
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    const feed = await probeSubagentChatFeed({
+      env: { LOOP_ENGINE_API_URL: 'https://loop.example.test' },
+      fetcher: mockFetch,
+    })
+    expect(feed.streams[0].provenance).toBe('unmeasured')
+    expect(feed.streams[0].status).toBe('unmeasured')
+    expect(feed.streams[0].id).not.toContain('abcdefghijklmnop')
+    expect(feed.streams[0].id).toContain('Bearer [REDACTED]')
+  })
 })
 
 describe('probeScreenWall', () => {

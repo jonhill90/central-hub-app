@@ -108,6 +108,12 @@ export function scrubSecrets(input: string): string {
     '$1=[REDACTED]',
   )
 
+  // JSON-formatted credential fields (e.g. "password": "...", "apiKey": "...")
+  out = out.replace(
+    /("(?:password|passwd|secret|token|api_key|apiKey|access_token|accessToken|private_key|privateKey|client_secret|clientSecret)"\s*:\s*")((?:\\.|[^"\\])*)(")/gi,
+    '$1[REDACTED]$3',
+  )
+
   return out
 }
 
@@ -240,11 +246,18 @@ const defaultAgyStatusAdapter: ScreenSourceAdapter = {
     }
     const data = (await res.json()) as Record<string, unknown>
     const connected = data.status === 'connected' || data.status === 'cli_available'
+    const isMeasured = data.measured === true
     const now = new Date().toISOString()
     const summary =
       data.usage && typeof data.usage === 'object' && typeof (data.usage as Record<string, unknown>).summary === 'string'
         ? scrubSecrets(String((data.usage as Record<string, unknown>).summary))
         : 'Harness status reported.'
+    const tileStatus: ScreenStatus =
+      connected && isMeasured ? 'live' : connected ? 'unmeasured' : 'offline'
+    const tileProvenance: ScreenProvenance =
+      connected && isMeasured ? 'measured_live' : connected ? 'unmeasured' : 'offline'
+    const reason =
+      typeof data.reason === 'string' ? scrubSecrets(data.reason) : connected && isMeasured ? undefined : 'not_connected'
     const agyTile: ScreenTile = {
       id: 'tile-agy-terminal',
       agentId: 'orchestrator',
@@ -252,18 +265,18 @@ const defaultAgyStatusAdapter: ScreenSourceAdapter = {
       role: 'Coordinator',
       laneLabel: 'agy-main',
       sourceKind: 'terminal_pty',
-      status: connected ? 'live' : 'offline',
-      provenance: connected && data.measured ? 'measured_live' : 'offline',
+      status: tileStatus,
+      provenance: tileProvenance,
       controlMode: normalizeControlMode(data.control_mode),
       host: 'loop-engine.example.test',
       target: 'pty/agy-orchestrator',
       contextFillPct: null,
       previewLines: sanitizePreviewLines([
-        `status: ${typeof data.status === 'string' ? data.status : 'unknown'}`,
+        `status: ${typeof data.status === 'string' ? scrubSecrets(data.status) : 'unknown'}`,
         summary,
       ]),
       lastUpdated: now,
-      ...(connected ? {} : { reason: typeof data.reason === 'string' ? data.reason : 'not_connected' }),
+      ...(reason ? { reason } : {}),
     }
     return [agyTile, ...DEFAULT_OFFLINE_TILES.slice(1).map((t) => ({ ...t, lastUpdated: now }))]
   },
@@ -388,24 +401,25 @@ export async function probeSubagentChatFeed(options?: {
     }
     const data = (await res.json()) as Record<string, unknown>
     const rawConversations = Array.isArray(data.conversations) ? data.conversations : []
-    const measured = Boolean(data.measured)
+    const measured = data.measured === true
     let streams: SubagentStream[] = rawConversations
       .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && typeof (item as Record<string, unknown>).id === 'string'))
       .map((item) => {
         const rawMessages = Array.isArray(item.messages) ? item.messages : []
         const messages = rawMessages.map((msg, idx) => sanitizeSubagentMessage(msg, idx))
         const rawStatus = typeof item.status === 'string' ? item.status : 'idle'
-        const status: SubagentStatus =
-          rawStatus === 'running' || rawStatus === 'active'
+        const status: SubagentStatus = !measured
+          ? 'unmeasured'
+          : rawStatus === 'running' || rawStatus === 'active'
             ? 'running'
             : rawStatus === 'offline'
               ? 'offline'
               : 'idle'
         return {
-          id: String(item.id),
-          parentAgentId: typeof item.parent_agent_id === 'string' ? item.parent_agent_id : 'orchestrator',
+          id: scrubSecrets(String(item.id)),
+          parentAgentId: typeof item.parent_agent_id === 'string' ? scrubSecrets(item.parent_agent_id) : 'orchestrator',
           parentAgentName: typeof item.parent_agent_name === 'string' ? scrubSecrets(item.parent_agent_name) : 'Orchestrator',
-          subagentName: typeof item.title === 'string' ? scrubSecrets(item.title) : String(item.id),
+          subagentName: typeof item.title === 'string' ? scrubSecrets(item.title) : scrubSecrets(String(item.id)),
           source: item.source === 'acpx' || item.source === 'rex' || item.source === 'loop_engine' ? item.source : 'agy',
           status,
           provenance: measured ? 'measured_live' : 'unmeasured',

@@ -14,7 +14,7 @@
       <button hidden id="chip" title="Remove selection"></button>
       <article role="log"></article>
       <textarea rows="3" aria-label="Prompt" placeholder="What should change?"></textarea>
-      <footer><label>Agent <select><option value="">Bridge default</option><option>codex</option><option>agy</option><option>claude</option></select></label><button id="send">Send</button></footer>
+      <footer><label>Agent <select><option value="">Bridge default</option><option>codex</option><option>agy</option><option>claude</option></select></label><input id="token" type="password" aria-label="Bridge token" placeholder="Live token" autocomplete="off"><button id="send">Send</button></footer>
     </aside>
     <nav hidden><small></small><button id="red">Red</button><button id="green">Emerald</button>
       <button id="clear">Clear</button><button id="done">Done</button></nav>
@@ -185,8 +185,11 @@
       const payload = { prompt, url: location.href, selectedElement: selection,
         harness: $("select").value || undefined, annotatedImageDataUrl: ink ? await capture() : null };
       status.textContent = "Waiting for agent…";
+      const headers = { "Content-Type": "application/json" };
+      const token = $("#token").value.trim();
+      if (token) headers["X-Hub-Overlay-Token"] = token;
       const response = await fetch("http://127.0.0.1:3789/api/overlay/edit", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
+        method: "POST", headers, body: JSON.stringify(payload)
       }).catch(() => { throw new Error("Bridge offline · Run node bridge-server.mjs"); });
       const data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || "Bridge failed");

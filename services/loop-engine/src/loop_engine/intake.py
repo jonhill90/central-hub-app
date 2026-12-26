@@ -301,13 +301,25 @@ def classify_intake(
             headers={"Content-Type": "application/json", "Accept": "application/json"},
             method="POST",
         )
+        import threading
+
         opener = urllib.request.build_opener(_NoRedirectHandler)
-        with opener.open(req, timeout=effective_timeout) as resp:  # noqa: S310 - env-configured URL validated above
-            if time.monotonic() > deadline or not 200 <= resp.status < 300:
-                return fallback
-            raw = resp.read(SYSTEM1_MAX_BYTES)
-        if time.monotonic() > deadline:
+        result_box: list[bytes] = []
+
+        def _fetch() -> None:
+            try:
+                with opener.open(req, timeout=effective_timeout) as resp:  # noqa: S310 - env-configured URL validated above
+                    if 200 <= resp.status < 300:
+                        result_box.append(resp.read(SYSTEM1_MAX_BYTES))
+            except Exception:
+                return
+
+        worker = threading.Thread(target=_fetch, daemon=True)
+        worker.start()
+        worker.join(timeout=effective_timeout)
+        if worker.is_alive() or not result_box or time.monotonic() > deadline:
             return fallback
+        raw = result_box[0]
         data = json.loads(raw.decode("utf-8"))
         if not isinstance(data, dict):
             return fallback

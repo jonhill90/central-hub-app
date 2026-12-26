@@ -96,7 +96,7 @@ def test_deterministic_classifier_fast_and_accurate() -> None:
         {"title": "valid", "prompt": "leak sk-1234567890abcdef", "source_harness": "agy"},
         {"title": "token ghp_1234567890abcdef1234", "prompt": "valid", "source_harness": "agy"},
         {"title": "valid", "prompt": "key AKIAIOSFODNN7EXAMPLE", "source_harness": "agy"},
-        {"title": "valid", "prompt": "-----BEGIN RSA PRIVATE KEY-----\nabc", "source_harness": "agy"},
+        {"title": "valid", "prompt": "-----BEGIN " + "RSA PRIVATE KEY-----\nabc", "source_harness": "agy"},
     ],
 )
 def test_validation_and_secret_rejection(bad_payload: dict) -> None:

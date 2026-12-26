@@ -24,6 +24,8 @@ REQUIRED_FIELDS = (
     "connector",
     "widgets",
 )
+OPTIONAL_FIELDS = ("room", "skill_path", "deploy", "tags")
+ALLOWED_TOP_LEVEL_FIELDS = frozenset(REQUIRED_FIELDS + OPTIONAL_FIELDS)
 CONNECTOR_MODES = frozenset({"connect-existing", "deploy-optional"})
 WIDGET_PRIMITIVES = frozenset({
     "stat-strip",
@@ -41,14 +43,19 @@ SEMVER_RE = re.compile(
     r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
     r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
 )
-ENV_PLACEHOLDER_RE = re.compile(r"^\$\{[A-Z_][A-Z0-9_]*\}$")
-SECRET_KEY_RE = re.compile(r"(password|passwd|secret|token|api[_-]?key|private[_-]?key)", re.I)
+ENV_PLACEHOLDER_RE = re.compile(r"^(?:(?:Bearer|Basic)\s+)?\$\{[A-Z_][A-Z0-9_]*\}$", re.I)
+SECRET_KEY_RE = re.compile(
+    r"(passwords?|passwd|secrets?|tokens?|api[_-]?keys?|private[_-]?keys?|authorization|credentials?)",
+    re.I,
+)
 SECRET_LITERAL_RE = re.compile(
     r"(sk-[A-Za-z0-9_-]{20,}"
     r"|gh[pousr]_[A-Za-z0-9]{20,}"
     r"|github_pat_[A-Za-z0-9_]{20,}"
     r"|AKIA[0-9A-Z]{16}"
-    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----)"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+    r"|\b(?:Bearer|Basic)\s+(?!\$\{[A-Z_][A-Z0-9_]*\})\S+)",
+    re.I,
 )
 
 
@@ -72,31 +79,40 @@ def default_packs_dir() -> Path:
     return Path(__file__).resolve().parents[4] / "packs"
 
 
-def _check_no_secrets(value: Any, path: str = "$") -> None:
+def _check_no_secrets(value: Any, path: str = "$", *, sensitive_key: bool = False) -> None:
     if isinstance(value, str):
         if SECRET_LITERAL_RE.search(value):
             raise PackValidationError(f"{path}: secret literal detected in pack manifest")
+        if sensitive_key and value.strip() and not ENV_PLACEHOLDER_RE.fullmatch(value.strip()):
+            raise PackValidationError(
+                f"{path}: inline credential value must be an env-var placeholder like ${{ENV_VAR}}"
+            )
         return
     if isinstance(value, list):
         for idx, item in enumerate(value):
-            _check_no_secrets(item, f"{path}[{idx}]")
+            _check_no_secrets(item, f"{path}[{idx}]", sensitive_key=sensitive_key)
         return
     if isinstance(value, dict):
         for key, item in value.items():
             key_str = str(key)
             child_path = f"{path}.{key_str}"
-            if SECRET_KEY_RE.search(key_str) and isinstance(item, str) and item.strip():
-                if not ENV_PLACEHOLDER_RE.fullmatch(item.strip()):
-                    raise PackValidationError(
-                        f"{child_path}: inline credential value must be an env-var placeholder like ${{ENV_VAR}}"
-                    )
-            _check_no_secrets(item, child_path)
+            is_sensitive = sensitive_key or bool(SECRET_KEY_RE.search(key_str))
+            _check_no_secrets(item, child_path, sensitive_key=is_sensitive)
 
 
-def validate_pack(data: Any, *, expected_id: str | None = None) -> dict[str, Any]:
+def validate_pack(
+    data: Any,
+    *,
+    expected_id: str | None = None,
+    pack_dir: Path | None = None,
+) -> dict[str, Any]:
     """Validate a parsed pack manifest dictionary and return a normalized shallow copy."""
     if not isinstance(data, dict):
         raise PackValidationError("pack manifest must be a JSON object")
+
+    unknown_fields = sorted(set(data.keys()) - ALLOWED_TOP_LEVEL_FIELDS)
+    if unknown_fields:
+        raise PackValidationError(f"unknown top-level field(s): {', '.join(unknown_fields)}")
 
     for field in REQUIRED_FIELDS:
         if field not in data:
@@ -134,6 +150,18 @@ def validate_pack(data: Any, *, expected_id: str | None = None) -> dict[str, Any
         raise PackValidationError("connector.auth must be an object")
     if not isinstance(connector["actions"], list):
         raise PackValidationError("connector.actions must be an array")
+    normalized_actions: list[dict[str, Any]] = []
+    for idx, action in enumerate(connector["actions"]):
+        if not isinstance(action, dict):
+            raise PackValidationError(f"connector.actions[{idx}] must be an object")
+        action_id = action.get("id")
+        if not isinstance(action_id, str) or not action_id.strip():
+            raise PackValidationError(f"connector.actions[{idx}].id must be a non-empty string")
+        if "summary" in action and not isinstance(action["summary"], str):
+            raise PackValidationError(f"connector.actions[{idx}].summary must be a string")
+        if "read_only" in action and not isinstance(action["read_only"], bool):
+            raise PackValidationError(f"connector.actions[{idx}].read_only must be a boolean")
+        normalized_actions.append({"read_only": True, **action})
     if "read_only" in connector and not isinstance(connector["read_only"], bool):
         raise PackValidationError("connector.read_only must be a boolean")
 
@@ -157,8 +185,21 @@ def validate_pack(data: Any, *, expected_id: str | None = None) -> dict[str, Any
         raise PackValidationError("deploy must be an object")
     if "skill_path" in data:
         skill_path = data["skill_path"]
-        if not isinstance(skill_path, str) or not skill_path.strip() or ".." in Path(skill_path).parts:
+        if (
+            not isinstance(skill_path, str)
+            or not skill_path.strip()
+            or skill_path.startswith(("/", "\\"))
+            or Path(skill_path).is_absolute()
+            or ".." in Path(skill_path).parts
+        ):
             raise PackValidationError("skill_path must be a safe relative path")
+        if pack_dir is not None:
+            resolved_dir = pack_dir.resolve()
+            resolved_skill = (resolved_dir / skill_path).resolve()
+            try:
+                resolved_skill.relative_to(resolved_dir)
+            except ValueError as exc:
+                raise PackValidationError("skill_path escapes pack directory") from exc
     if "tags" in data:
         if not isinstance(data["tags"], list) or not all(isinstance(t, str) and t.strip() for t in data["tags"]):
             raise PackValidationError("tags must be an array of non-empty strings")
@@ -166,7 +207,7 @@ def validate_pack(data: Any, *, expected_id: str | None = None) -> dict[str, Any
     _check_no_secrets(data)
 
     normalized = dict(data)
-    normalized["connector"] = {"read_only": True, **connector}
+    normalized["connector"] = {"read_only": True, **connector, "actions": normalized_actions}
     return normalized
 
 
@@ -191,7 +232,7 @@ def _load_manifest(manifest: Path, expected_id: str) -> dict[str, Any]:
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
         raise PackValidationError(f"invalid JSON in pack manifest '{expected_id}': {exc}") from exc
-    return validate_pack(data, expected_id=expected_id)
+    return validate_pack(data, expected_id=expected_id, pack_dir=manifest.parent)
 
 
 def list_packs(packs_dir: Path | str | None = None) -> list[dict[str, Any]]:

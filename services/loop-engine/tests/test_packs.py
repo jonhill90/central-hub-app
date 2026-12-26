@@ -147,6 +147,50 @@ def test_inline_credential_without_env_placeholder_rejected():
     assert packs.validate_pack(ok)["id"] == "cred-ok"
 
 
+def test_codex_review_regressions(tmp_path):
+    # 1. Unknown top-level property rejected
+    unknown = _valid_manifest("unknown-prop", extra_field="nope")
+    with pytest.raises(packs.PackValidationError, match="unknown top-level"):
+        packs.validate_pack(unknown)
+
+    # 2. Empty or invalid action object rejected
+    bad_action = _valid_manifest("bad-action")
+    bad_action["connector"]["actions"] = [{}]
+    with pytest.raises(packs.PackValidationError, match="connector.actions\\[0\\].id"):
+        packs.validate_pack(bad_action)
+
+    # 3. Absolute or escaping skill_path rejected
+    for bad_path in ("/etc/passwd", "\\windows\\system32", "docs/../../SKILL.md"):
+        with pytest.raises(packs.PackValidationError, match="safe relative path"):
+            packs.validate_pack(_valid_manifest("abs-skill", skill_path=bad_path))
+
+    # 3b. Symlink escaping pack directory rejected
+    pack_dir = tmp_path / "sym-pack"
+    pack_dir.mkdir()
+    outside = tmp_path / "outside.md"
+    outside.write_text("outside", encoding="utf-8")
+    (pack_dir / "SKILL.md").symlink_to(outside)
+    with pytest.raises(packs.PackValidationError, match="escapes pack directory"):
+        packs.validate_pack(_valid_manifest("sym-pack", skill_path="SKILL.md"), pack_dir=pack_dir)
+
+    # 4a. Literal Bearer / Basic authorization headers rejected
+    for header in ("Bearer not-a-placeholder", "Basic dXNlcjpwYXNz"):
+        bad_hdr = _valid_manifest("bad-hdr", description=f"Authorization: {header}")
+        with pytest.raises(packs.PackValidationError, match="secret literal detected"):
+            packs.validate_pack(bad_hdr)
+
+    # 4b. Array-wrapped credentials under sensitive keys rejected
+    bad_arr = _valid_manifest("bad-arr")
+    bad_arr["connector"]["auth"] = {"passwords": ["plain-secret-value"]}
+    with pytest.raises(packs.PackValidationError, match="env-var placeholder"):
+        packs.validate_pack(bad_arr)
+
+    # Env-var placeholder inside Bearer header and sensitive list stays allowed
+    ok_hdr = _valid_manifest("ok-hdr")
+    ok_hdr["connector"]["auth"] = {"Authorization": "Bearer ${API_TOKEN}", "passwords": ["${DB_PASS}"]}
+    assert packs.validate_pack(ok_hdr)["id"] == "ok-hdr"
+
+
 def test_http_routes_list_get_and_404(tmp_path, monkeypatch):
     _write_pack(tmp_path, "demo-pack", _valid_manifest("demo-pack"))
     monkeypatch.setenv(packs.PACKS_DIR_ENV, str(tmp_path))

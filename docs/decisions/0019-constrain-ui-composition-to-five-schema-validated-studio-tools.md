@@ -2,7 +2,7 @@
 id: D-0019
 kind: adr
 title: Constrain UI composition to five schema-validated studio tools
-status: proposed
+status: accepted
 date: 2026-12-26
 created: 2026-12-26
 updated: 2026-12-26
@@ -12,6 +12,14 @@ consulted: []
 waits-on: []
 supersedes: []
 superseded-by:
+accepted-evidence:
+  approved-by: owner
+  approved-at: 2026-12-26T09:13:49Z
+  approved-commit: 1327bc8173f6462e8384215fd27a6fcb2adc67b2
+  approval-ref: "owner overnight approval directive (2026-12-26)"
+  approval-names: "D-0019 approved by owner overnight directive and authored in commit 1327bc8173f6462e8384215fd27a6fcb2adc67b2"
+  check: "merged on main in commit 1327bc8 with CI passing; accepted on 2026-12-26"
+  merged: "merged on main as 1327bc8"
 revisit-when: a new widget primitive or collaborative layout engine replaces the SQLite 12-column store
 ---
 

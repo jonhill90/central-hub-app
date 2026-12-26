@@ -87,6 +87,26 @@ def _check_safe_string(value: Any, field: str, max_len: int | None = None) -> st
     return value
 
 
+_EVENT_HANDLER_KEY_RE = re.compile(r"^on[a-z]+$", re.IGNORECASE)
+_DANGEROUS_PROP_KEYS = frozenset({
+    "innerhtml",
+    "outerhtml",
+    "dangerouslysetinnerhtml",
+    "srcdoc",
+    "__proto__",
+    "constructor",
+    "prototype",
+})
+
+
+def _check_prop_key(key: Any) -> str:
+    clean = _check_safe_string(key, "props key", max_len=64)
+    lowered = clean.strip().lower()
+    if _EVENT_HANDLER_KEY_RE.match(lowered) or lowered in _DANGEROUS_PROP_KEYS:
+        raise StudioLayoutInvalid(f"props key is not allowed: {clean}")
+    return clean
+
+
 def _validate_props_value(value: Any, depth: int) -> None:
     if depth > MAX_PROPS_DEPTH:
         raise StudioLayoutInvalid(f"props depth must not exceed {MAX_PROPS_DEPTH}")
@@ -101,7 +121,7 @@ def _validate_props_value(value: Any, depth: int) -> None:
         return
     if isinstance(value, dict):
         for k, v in value.items():
-            _check_safe_string(k, "props key", max_len=64)
+            _check_prop_key(k)
             _validate_props_value(v, depth + 1)
         return
     raise StudioLayoutInvalid("props must contain only plain JSON values")

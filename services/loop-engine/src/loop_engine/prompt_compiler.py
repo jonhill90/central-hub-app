@@ -33,7 +33,10 @@ def _validate_endpoint_url(raw_url: str) -> str | None:
     url = raw_url.strip()
     if not url:
         return None
-    parsed = urllib.parse.urlparse(url)
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except ValueError:
+        return None
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         return None
     if parsed.username or parsed.password:

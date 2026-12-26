@@ -185,3 +185,21 @@ def test_prompt_compiler_mocked_local_gpu(monkeypatch):
 def test_prompt_compiler_rejects_empty_text():
     with pytest.raises(PromptCompilerInvalid):
         compile_prompt({"text": "   "})
+
+
+@pytest.mark.parametrize(
+    "bad_key",
+    ["onclick", "onError", "onload", "innerHTML", "outerHTML", "dangerouslySetInnerHTML", "srcdoc", "__proto__", "constructor", "prototype"],
+)
+def test_studio_rejects_dangerous_prop_keys(bad_key: str):
+    from loop_engine.studio_api import validate_props
+
+    with pytest.raises(StudioLayoutInvalid):
+        validate_props({bad_key: "alert(1)"})
+
+
+def test_prompt_compiler_malformed_url_fails_open(monkeypatch):
+    monkeypatch.setenv(COMPILER_URL_ENV, "http://[::1")
+    res = compile_prompt({"text": "fix typo in readme"})
+    assert res["compiler_backend"] == "deterministic_local"
+    assert res["clean_prompt"]

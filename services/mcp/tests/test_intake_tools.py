@@ -31,8 +31,11 @@ def test_intake_tools_registered_when_enabled(monkeypatch: pytest.MonkeyPatch) -
         importlib.reload(server)
 
 
-def test_intake_submit_validation_and_secret_rejection(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_intake_submit_validation_and_secret_rejection(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    token_file = tmp_path / "token"
+    token_file.write_text("stub-loop-token-0123456789abcdef")
     monkeypatch.setenv(loop_control.URL_ENV, "http://127.0.0.1:9")
+    monkeypatch.setenv(loop_control.TOKEN_FILE_ENV, str(token_file))
     monkeypatch.delenv(loop_control.ADMIN_GROUPS_ENV, raising=False)
     calls: list[tuple] = []
     monkeypatch.setattr(loop_control, "_call", lambda *a, **k: calls.append(a) or {"ok": True, "result": {"item": {"intake_id": "intk-1"}}})
@@ -60,8 +63,11 @@ def test_intake_submit_validation_and_secret_rejection(monkeypatch: pytest.Monke
     assert calls[0][1]["priority"] == "p1"
 
 
-def test_intake_list_forwarding(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_intake_list_forwarding(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    token_file = tmp_path / "token"
+    token_file.write_text("stub-loop-token-0123456789abcdef")
     monkeypatch.setenv(loop_control.URL_ENV, "http://127.0.0.1:9")
+    monkeypatch.setenv(loop_control.TOKEN_FILE_ENV, str(token_file))
     calls: list[tuple] = []
     monkeypatch.setattr(
         loop_control,

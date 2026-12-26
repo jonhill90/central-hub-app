@@ -307,7 +307,7 @@ describe('Global bottom-center FloatingStudioDock (SPEC-0102)', () => {
 
   it('verifies Shell suspends HubSelfEditor during Pick/Draw and dock uses exact compile/intake fields', () => {
     const shell = src('src/components/Shell.tsx')
-    expect(shell).toContain('{studioOpen && liveData && !studioSuspended && <HubSelfEditor liveData={liveData} />}')
+    expect(shell).toContain('{studioOpen && studioEditorOpen && liveData && !studioSuspended && <HubSelfEditor liveData={liveData} />}')
 
     const dock = src('src/components/studio/FloatingStudioDock.tsx')
     expect(dock).toContain('text: payload.prompt')

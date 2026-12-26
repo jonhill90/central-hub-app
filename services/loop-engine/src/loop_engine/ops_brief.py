@@ -1,4 +1,4 @@
-"""Blunt jarvis-core MVP: portable SQLite FTS5 + edge store, ops brief, quarantine digest, and dispatch gate.
+"""Blunt ops-brief MVP: portable SQLite FTS5 + edge store, ops brief, quarantine digest, and dispatch gate.
 
 Spec: SPEC-0100
 ADR: D-0024 (proposed)
@@ -38,33 +38,33 @@ _FLATTERY_PATTERNS = (
 )
 
 
-class JarvisError(Exception):
-    """Base error for jarvis-core."""
+class OpsBriefError(Exception):
+    """Base error for ops-brief."""
 
 
-class JarvisInvalidError(JarvisError):
+class OpsBriefInvalidError(OpsBriefError):
     """Caller sent invalid input (maps to HTTP 400)."""
 
 
-class JarvisForbiddenError(JarvisError):
+class OpsBriefForbiddenError(OpsBriefError):
     """Caller is not allowed to perform this action (maps to HTTP 403)."""
 
 
-class JarvisNotFoundError(JarvisError):
+class OpsBriefNotFoundError(OpsBriefError):
     """Target record does not exist (maps to HTTP 404)."""
 
 
-class JarvisConflictError(JarvisError):
+class OpsBriefConflictError(OpsBriefError):
     """Operation conflicts with existing state (maps to HTTP 409)."""
 
 
 def default_db_path() -> str:
-    env_path = os.environ.get("JARVIS_DB_PATH", "").strip()
+    env_path = os.environ.get("OPS_BRIEF_DB_PATH", "").strip()
     if env_path:
         return env_path
     state_home = os.environ.get("XDG_STATE_HOME", "").strip()
     base = Path(state_home) if state_home else Path.home() / ".local" / "state"
-    return str(base / "central-hub" / "jarvis.db")
+    return str(base / "central-hub" / "ops_brief.db")
 
 
 def _now_iso() -> str:
@@ -75,7 +75,7 @@ def _check_utf8(value: str, field: str) -> str:
     try:
         value.encode("utf-8")
     except UnicodeEncodeError as exc:
-        raise JarvisInvalidError(f"{field} contains invalid UTF-8 / lone surrogate") from exc
+        raise OpsBriefInvalidError(f"{field} contains invalid UTF-8 / lone surrogate") from exc
     return value
 
 
@@ -96,8 +96,8 @@ def _escape_fts5_query(query: str) -> str:
 
 def enrichment_hook_status() -> dict[str, Any]:
     """Optional Mem0/Qdrant enrichment hook status; degrades cleanly when unset."""
-    mem0 = os.environ.get("JARVIS_MEM0_ENDPOINT", "").strip()
-    qdrant = os.environ.get("JARVIS_QDRANT_URL", "").strip()
+    mem0 = os.environ.get("OPS_BRIEF_MEM0_ENDPOINT", "").strip()
+    qdrant = os.environ.get("OPS_BRIEF_QDRANT_URL", "").strip()
     if mem0:
         return {"configured": True, "provider": "mem0", "status": "hook_available"}
     if qdrant:
@@ -132,8 +132,8 @@ def format_contract(
     return payload
 
 
-class JarvisStore:
-    """Portable SQLite FTS5 + edge graph store for jarvis-core."""
+class OpsBriefStore:
+    """Portable SQLite FTS5 + edge graph store for ops-brief."""
 
     def __init__(self, db_path: str | None = None) -> None:
         self.db_path = db_path or default_db_path()
@@ -161,7 +161,7 @@ class JarvisStore:
         cur.execute("PRAGMA journal_mode=WAL")
         cur.execute(
             """
-            CREATE TABLE IF NOT EXISTS jarvis_nodes (
+            CREATE TABLE IF NOT EXISTS ops_brief_nodes (
                 node_id TEXT PRIMARY KEY,
                 node_type TEXT NOT NULL,
                 title TEXT NOT NULL,
@@ -173,7 +173,7 @@ class JarvisStore:
         )
         cur.execute(
             """
-            CREATE VIRTUAL TABLE IF NOT EXISTS jarvis_memory_fts USING fts5(
+            CREATE VIRTUAL TABLE IF NOT EXISTS ops_brief_memory_fts USING fts5(
                 node_id UNINDEXED,
                 title,
                 body,
@@ -183,7 +183,7 @@ class JarvisStore:
         )
         cur.execute(
             """
-            CREATE TABLE IF NOT EXISTS jarvis_edges (
+            CREATE TABLE IF NOT EXISTS ops_brief_edges (
                 edge_id TEXT PRIMARY KEY,
                 src_id TEXT NOT NULL,
                 dst_id TEXT NOT NULL,
@@ -195,7 +195,7 @@ class JarvisStore:
         )
         cur.execute(
             """
-            CREATE TABLE IF NOT EXISTS jarvis_candidates (
+            CREATE TABLE IF NOT EXISTS ops_brief_candidates (
                 candidate_id TEXT PRIMARY KEY,
                 summary TEXT NOT NULL,
                 source TEXT NOT NULL DEFAULT 'quarantine',
@@ -210,9 +210,9 @@ class JarvisStore:
             """
         )
         # Clean migration for existing DBs created before proposed_by existed.
-        cols = {r["name"] for r in cur.execute("PRAGMA table_info(jarvis_candidates)").fetchall()}
+        cols = {r["name"] for r in cur.execute("PRAGMA table_info(ops_brief_candidates)").fetchall()}
         if "proposed_by" not in cols:
-            cur.execute("ALTER TABLE jarvis_candidates ADD COLUMN proposed_by TEXT NOT NULL DEFAULT 'api'")
+            cur.execute("ALTER TABLE ops_brief_candidates ADD COLUMN proposed_by TEXT NOT NULL DEFAULT 'api'")
 
     # --- Memory FTS5 & edge graph -----------------------------------------------------------------------------
 
@@ -228,21 +228,21 @@ class JarvisStore:
         clean_title = _check_utf8(title.strip(), "title")
         clean_body = _check_utf8(body.strip(), "body")
         if not node_id or not clean_title:
-            raise JarvisInvalidError("node_id and title are required")
+            raise OpsBriefInvalidError("node_id and title are required")
         created_at = _now_iso()
         meta_json = json.dumps(metadata or {}, sort_keys=True)
         self._conn.execute("BEGIN IMMEDIATE")
         try:
             self._conn.execute(
                 """
-                INSERT OR REPLACE INTO jarvis_nodes (node_id, node_type, title, body, metadata_json, created_at)
+                INSERT OR REPLACE INTO ops_brief_nodes (node_id, node_type, title, body, metadata_json, created_at)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 (node_id, node_type.strip() or "note", clean_title, clean_body, meta_json, created_at),
             )
-            self._conn.execute("DELETE FROM jarvis_memory_fts WHERE node_id = ?", (node_id,))
+            self._conn.execute("DELETE FROM ops_brief_memory_fts WHERE node_id = ?", (node_id,))
             self._conn.execute(
-                "INSERT INTO jarvis_memory_fts (node_id, title, body) VALUES (?, ?, ?)",
+                "INSERT INTO ops_brief_memory_fts (node_id, title, body) VALUES (?, ?, ?)",
                 (node_id, clean_title, clean_body),
             )
             self._conn.execute("COMMIT")
@@ -262,10 +262,10 @@ class JarvisStore:
         cur = self._conn.execute(
             """
             SELECT n.node_id, n.node_type, n.title, n.body, n.metadata_json, n.created_at,
-                   bm25(jarvis_memory_fts) AS rank
-            FROM jarvis_memory_fts f
-            JOIN jarvis_nodes n ON n.node_id = f.node_id
-            WHERE jarvis_memory_fts MATCH ?
+                   bm25(ops_brief_memory_fts) AS rank
+            FROM ops_brief_memory_fts f
+            JOIN ops_brief_nodes n ON n.node_id = f.node_id
+            WHERE ops_brief_memory_fts MATCH ?
             ORDER BY rank
             LIMIT ?
             """,
@@ -286,12 +286,12 @@ class JarvisStore:
 
     def add_edge(self, src_id: str, dst_id: str, relation: str, weight: float = 1.0) -> dict[str, Any]:
         if not src_id.strip() or not dst_id.strip() or not relation.strip():
-            raise JarvisInvalidError("src_id, dst_id, and relation are required")
+            raise OpsBriefInvalidError("src_id, dst_id, and relation are required")
         edge_id = f"edge-{uuid.uuid4().hex[:12]}"
         created_at = _now_iso()
         self._conn.execute(
             """
-            INSERT INTO jarvis_edges (edge_id, src_id, dst_id, relation, weight, created_at)
+            INSERT INTO ops_brief_edges (edge_id, src_id, dst_id, relation, weight, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
             """,
             (edge_id, src_id.strip(), dst_id.strip(), relation.strip(), float(weight), created_at),
@@ -302,7 +302,7 @@ class JarvisStore:
         cur = self._conn.execute(
             """
             SELECT edge_id, src_id, dst_id, relation, weight, created_at
-            FROM jarvis_edges
+            FROM ops_brief_edges
             WHERE src_id = ? OR dst_id = ?
             ORDER BY created_at ASC
             """,
@@ -316,10 +316,10 @@ class JarvisStore:
         """Ingest an unverified_candidate into pending_owner_confirm. Never auto-promotes or overwrites."""
         raw_summary = payload.get("summary")
         if not isinstance(raw_summary, str):
-            raise JarvisInvalidError("summary must be a non-empty string")
+            raise OpsBriefInvalidError("summary must be a non-empty string")
         summary = _check_utf8(raw_summary.strip(), "summary")
         if not summary:
-            raise JarvisInvalidError("summary is required")
+            raise OpsBriefInvalidError("summary is required")
 
         raw_cid = payload.get("candidate_id")
         if raw_cid is None or (isinstance(raw_cid, str) and not raw_cid.strip()):
@@ -327,14 +327,14 @@ class JarvisStore:
         elif isinstance(raw_cid, str):
             candidate_id = raw_cid.strip()
             if not _CANDIDATE_ID_RE.fullmatch(candidate_id):
-                raise JarvisInvalidError("candidate_id must match [A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+                raise OpsBriefInvalidError("candidate_id must match [A-Za-z0-9][A-Za-z0-9._-]{0,127}")
         else:
-            raise JarvisInvalidError("candidate_id must be a string")
+            raise OpsBriefInvalidError("candidate_id must be a string")
 
         source = _check_utf8(str(payload.get("source") or "quarantine").strip(), "source")
         raw_evidence = payload.get("evidence", [])
         if not isinstance(raw_evidence, list):
-            raise JarvisInvalidError("evidence must be a list")
+            raise OpsBriefInvalidError("evidence must be a list")
         evidence = [_check_utf8(str(e), "evidence") for e in raw_evidence]
 
         created_at = _now_iso()
@@ -343,7 +343,7 @@ class JarvisStore:
         try:
             self._conn.execute(
                 """
-                INSERT INTO jarvis_candidates
+                INSERT INTO ops_brief_candidates
                     (candidate_id, summary, source, evidence_json, status, proposed_by, created_at,
                      decided_at, decided_by, decision_note)
                 VALUES (?, ?, ?, ?, 'pending_owner_confirm', ?, ?, NULL, NULL, NULL)
@@ -351,7 +351,7 @@ class JarvisStore:
                 (candidate_id, summary, source, json.dumps(evidence), proposed_by, created_at),
             )
         except sqlite3.IntegrityError:
-            raise JarvisConflictError(f"candidate already exists: {candidate_id}") from None
+            raise OpsBriefConflictError(f"candidate already exists: {candidate_id}") from None
 
         candidate = {
             "candidate_id": candidate_id,
@@ -372,12 +372,12 @@ class JarvisStore:
     def list_candidates(self, limit: int = MAX_DIGEST_CANDIDATES) -> dict[str, Any]:
         """Return strictly < 5 (max 4) pending_owner_confirm candidates for the owner digest."""
         if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
-            raise JarvisInvalidError("limit must be an integer >= 1")
+            raise OpsBriefInvalidError("limit must be an integer >= 1")
         capped = min(limit, MAX_DIGEST_CANDIDATES)
         cur = self._conn.execute(
             """
             SELECT candidate_id, summary, source, evidence_json, status, proposed_by, created_at
-            FROM jarvis_candidates
+            FROM ops_brief_candidates
             WHERE status = 'pending_owner_confirm'
             ORDER BY created_at ASC
             LIMIT ?
@@ -417,39 +417,39 @@ class JarvisStore:
     ) -> dict[str, Any]:
         cid = candidate_id.strip()
         if not cid or not _CANDIDATE_ID_RE.fullmatch(cid):
-            raise JarvisInvalidError("candidate_id must match [A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+            raise OpsBriefInvalidError("candidate_id must match [A-Za-z0-9][A-Za-z0-9._-]{0,127}")
         dec = str(decision).strip().lower()
         if dec not in ("approve", "drop"):
-            raise JarvisInvalidError("decision must be 'approve' or 'drop'")
+            raise OpsBriefInvalidError("decision must be 'approve' or 'drop'")
         clean_note: str | None = None
         if note is not None:
             if not isinstance(note, str):
-                raise JarvisInvalidError("note must be a string")
+                raise OpsBriefInvalidError("note must be a string")
             clean_note = _check_utf8(note.strip(), "note") or None
 
         existing = self._conn.execute(
-            "SELECT candidate_id, status, proposed_by FROM jarvis_candidates WHERE candidate_id = ?",
+            "SELECT candidate_id, status, proposed_by FROM ops_brief_candidates WHERE candidate_id = ?",
             (cid,),
         ).fetchone()
         if existing is None:
-            raise JarvisNotFoundError(f"candidate not found: {cid}")
+            raise OpsBriefNotFoundError(f"candidate not found: {cid}")
         if existing["status"] != "pending_owner_confirm":
-            raise JarvisConflictError(f"candidate already decided: {cid} ({existing['status']})")
+            raise OpsBriefConflictError(f"candidate already decided: {cid} ({existing['status']})")
         if dec == "approve" and _normalize_actor(actor) == _normalize_actor(str(existing["proposed_by"])):
-            raise JarvisForbiddenError("self_approval_forbidden")
+            raise OpsBriefForbiddenError("self_approval_forbidden")
 
         new_status = "approved" if dec == "approve" else "dropped"
         decided_at = _now_iso()
         cur = self._conn.execute(
             """
-            UPDATE jarvis_candidates
+            UPDATE ops_brief_candidates
             SET status = ?, decided_at = ?, decided_by = ?, decision_note = ?
             WHERE candidate_id = ? AND status = 'pending_owner_confirm'
             """,
             (new_status, decided_at, actor, clean_note, cid),
         )
         if cur.rowcount == 0:
-            raise JarvisConflictError(f"candidate already decided: {cid}")
+            raise OpsBriefConflictError(f"candidate already decided: {cid}")
 
         return format_contract(
             result=f"Candidate {cid} marked {new_status}.",
@@ -466,7 +466,7 @@ class JarvisStore:
 
     def _count_pending(self) -> int:
         row = self._conn.execute(
-            "SELECT COUNT(*) AS c FROM jarvis_candidates WHERE status = 'pending_owner_confirm'"
+            "SELECT COUNT(*) AS c FROM ops_brief_candidates WHERE status = 'pending_owner_confirm'"
         ).fetchone()
         return int(row["c"]) if row else 0
 
@@ -475,8 +475,8 @@ class JarvisStore:
     def build_brief(self) -> dict[str, Any]:
         """Return blunt ops triage brief strictly under [Result | Proof | Decision Needed]."""
         quarantine_count = self._count_pending()
-        node_row = self._conn.execute("SELECT COUNT(*) AS c FROM jarvis_nodes").fetchone()
-        edge_row = self._conn.execute("SELECT COUNT(*) AS c FROM jarvis_edges").fetchone()
+        node_row = self._conn.execute("SELECT COUNT(*) AS c FROM ops_brief_nodes").fetchone()
+        edge_row = self._conn.execute("SELECT COUNT(*) AS c FROM ops_brief_edges").fetchone()
         nodes_count = int(node_row["c"]) if node_row else 0
         edges_count = int(edge_row["c"]) if edge_row else 0
         hook = enrichment_hook_status()
@@ -489,7 +489,7 @@ class JarvisStore:
             "quarantine_count": quarantine_count,
         }
         decision = (
-            f"Review {quarantine_count} pending quarantine candidate(s) via /api/v1/jarvis/candidates."
+            f"Review {quarantine_count} pending quarantine candidate(s) via /api/v1/ops/candidates."
             if quarantine_count > 0
             else None
         )
@@ -516,7 +516,7 @@ class JarvisStore:
         """Execute measurable internal ops triage; mark unwired metrics honestly; block sensitive actions."""
         act = str(action).strip().lower()
         if not act:
-            raise JarvisInvalidError("action is required")
+            raise OpsBriefInvalidError("action is required")
         if act in APPROVAL_REQUIRED_ACTIONS:
             return format_contract(
                 result=f"Blocked action '{act}': owner approval required.",
@@ -537,7 +537,7 @@ class JarvisStore:
                 data={act: "unknown (not wired)"},
             )
         if act not in MEASURABLE_DISPATCH_ACTIONS:
-            raise JarvisInvalidError(f"unsupported action: {act}")
+            raise OpsBriefInvalidError(f"unsupported action: {act}")
         brief = self.build_brief()["brief"]
         value = brief.get(act)
         return format_contract(

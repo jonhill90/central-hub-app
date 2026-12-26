@@ -30,7 +30,10 @@ interface HubWorkspaceContextValue {
   studioPageId: string
   studioSuspended: boolean
   setStudioSuspended: (v: boolean) => void
+  studioEditorOpen: boolean
+  setStudioEditorOpen: (v: boolean) => void
   openStudio: (pageId?: string) => void
+  openStudioDock: (pageId?: string) => void
   closeStudio: () => void
   setStudioPageId: (id: string) => void
   filters: HubFilters
@@ -50,6 +53,7 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
   const [studioOpen, setStudioOpen] = useState(false)
   const [studioPageId, setStudioPageId] = useState('home')
   const [studioSuspended, setStudioSuspended] = useState(false)
+  const [studioEditorOpen, setStudioEditorOpen] = useState(false)
   const [filters, setFilters] = useState<HubFilters>({})
   const [savedTick, setSavedTick] = useState(0)
 
@@ -211,11 +215,20 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
   const openStudio = useCallback((pageId?: string) => {
     if (pageId) setStudioPageId(pageId)
     setStudioSuspended(false)
+    setStudioEditorOpen(true)
+    setStudioOpen(true)
+  }, [])
+
+  const openStudioDock = useCallback((pageId?: string) => {
+    if (pageId) setStudioPageId(pageId)
+    setStudioSuspended(false)
+    setStudioEditorOpen(false)
     setStudioOpen(true)
   }, [])
 
   const closeStudio = useCallback(() => {
     setStudioSuspended(false)
+    setStudioEditorOpen(false)
     setStudioOpen(false)
   }, [])
 
@@ -268,7 +281,10 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
         studioPageId,
         studioSuspended,
         setStudioSuspended,
+        studioEditorOpen,
+        setStudioEditorOpen,
         openStudio,
+        openStudioDock,
         closeStudio,
         setStudioPageId,
         filters,
@@ -296,7 +312,10 @@ const FALLBACK_CONTEXT: HubWorkspaceContextValue = {
   studioPageId: 'home',
   studioSuspended: false,
   setStudioSuspended: () => {},
+  studioEditorOpen: false,
+  setStudioEditorOpen: () => {},
   openStudio: () => {},
+  openStudioDock: () => {},
   closeStudio: () => {},
   setStudioPageId: () => {},
   filters: {},

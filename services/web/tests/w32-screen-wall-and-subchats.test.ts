@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
@@ -91,31 +94,45 @@ describe('scrubSecrets', () => {
 })
 
 describe('probeScreenWall', () => {
-  it('degrades gracefully to offline/unmeasured when LOOP_ENGINE_API_URL is unset', async () => {
+  it('degrades gracefully to empty offline state when LOOP_ENGINE_API_URL is unset', async () => {
     const wall = await probeScreenWall({ env: {} })
     expect(wall.status).toBe('offline')
     expect(wall.provenance_summary.measured_live).toBe(0)
-    expect(wall.total).toBeGreaterThan(0)
+    expect(wall.total).toBe(0)
+    expect(wall.tiles).toEqual([])
     expect(wall.reason).toBe('loop_control_not_configured')
   })
 
-  it('marks upstream measured status as measured_live and scrubs summary output', async () => {
-    const mockFetch: typeof fetch = async () =>
-      new Response(
-        JSON.stringify({
-          status: 'connected',
-          measured: true,
-          usage: { summary: 'token leak sk-proj1234567890abcdef' },
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      )
-    const wall = await probeScreenWall({
-      env: { LOOP_ENGINE_API_URL: 'https://loop.example.test' },
-      fetcher: mockFetch,
-    })
-    expect(wall.provenance_summary.measured_live).toBe(1)
-    expect(wall.tiles[0].previewLines.join(' ')).not.toContain('sk-proj1234567890abcdef')
-    expect(wall.tiles[0].previewLines.join(' ')).toContain('[REDACTED_API_KEY]')
+  it('forwards server-side bearer token to loop-engine and marks measured_live', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'w32-tok-'))
+    const tokFile = join(dir, 'token')
+    writeFileSync(tokFile, 'unit-test-token\n', 'utf8')
+    try {
+      const seenHeaders: Array<string | null> = []
+      const mockFetch: typeof fetch = async (_url, init) => {
+        const h = new Headers(init?.headers)
+        seenHeaders.push(h.get('authorization'))
+        return new Response(
+          JSON.stringify({
+            status: 'connected',
+            measured: true,
+            usage: { summary: 'token leak sk-proj1234567890abcdef' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      const wall = await probeScreenWall({
+        env: { LOOP_ENGINE_API_URL: 'https://loop.example.test', LOOP_ENGINE_API_TOKEN_FILE: tokFile },
+        fetcher: mockFetch,
+      })
+      expect(wall.provenance_summary.measured_live).toBe(1)
+      expect(wall.tiles[0].host).toBe('loop-engine')
+      expect(wall.tiles[0].previewLines.join(' ')).not.toContain('sk-proj1234567890abcdef')
+      expect(wall.tiles[0].previewLines.join(' ')).toContain('[REDACTED_API_KEY]')
+      expect(seenHeaders[0]).toBe('Bearer unit-test-token')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 

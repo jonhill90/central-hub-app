@@ -1,6 +1,8 @@
 // W32-S1 (SPEC-0095, D-0021): Multi-Screen Agent Wall & Inspectable Subagent / acpx Chat Feed.
 // Read-only peek layer with strict secret scrubbing, bounded timeouts, and honest provenance.
 
+import { readBearerToken } from './loop-control'
+
 export type ScreenSourceKind = 'terminal_pty' | 'browser' | 'desktop_vnc' | 'rex_pane' | 'acpx_stream'
 export type ScreenStatus = 'live' | 'idle' | 'offline' | 'unmeasured'
 export type ScreenProvenance = 'measured_live' | 'offline' | 'unmeasured'
@@ -31,7 +33,7 @@ export interface ProvenanceSummary {
 }
 
 export interface ScreenWallResponse {
-  status: 'ok' | 'degraded' | 'offline'
+  status: 'ok' | 'degraded' | 'idle' | 'offline'
   measured_at: string
   provenance_summary: ProvenanceSummary
   total: number
@@ -79,9 +81,17 @@ const TIMEOUT_MS = 2500
 
 // Strict secret scrubber for terminal previews and subagent/acpx transcripts.
 // Never lets bearer tokens, API keys, JWTs, private keys, or secret env values leak into UI responses.
-export function scrubSecrets(input: string): string {
+export function scrubSecrets(input: string, extraSecrets?: readonly string[]): string {
   if (!input) return input
   let out = input
+
+  if (extraSecrets) {
+    for (const secret of extraSecrets) {
+      if (secret) {
+        out = out.split(secret).join('[REDACTED_TOKEN]')
+      }
+    }
+  }
 
   // PEM private key blocks (single-line or multi-line)
   out = out.replace(
@@ -117,13 +127,24 @@ export function scrubSecrets(input: string): string {
   return out
 }
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
+const CLUSTER_SUFFIXES = ['.svc', '.svc.cluster.local']
+
 function resolveLoopEngineUrl(env: Record<string, string | undefined> = process.env): string | null {
   const raw = env.LOOP_ENGINE_API_URL?.trim()
   if (!raw) return null
   try {
     const parsed = new URL(raw)
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
-    if (parsed.username || parsed.password) return null
+    if (parsed.username || parsed.password || parsed.search || parsed.hash) return null
+    const host = parsed.hostname.toLowerCase()
+    if (!host) return null
+    const allowed =
+      parsed.protocol === 'https:' ||
+      (parsed.protocol === 'http:' &&
+        (LOOPBACK_HOSTS.has(host) ||
+          host === 'loop-engine' ||
+          CLUSTER_SUFFIXES.some((suffix) => host.endsWith(suffix))))
+    if (!allowed) return null
     return parsed.origin
   } catch {
     return null
@@ -138,147 +159,97 @@ function summarizeProvenance(items: { provenance: ScreenProvenance }[]): Provena
   return summary
 }
 
-function sanitizePreviewLines(lines: unknown): string[] {
+function sanitizePreviewLines(lines: unknown, extraSecrets?: readonly string[]): string[] {
   if (!Array.isArray(lines)) return []
   return lines
     .filter((line): line is string => typeof line === 'string')
     .slice(-12)
-    .map((line) => scrubSecrets(line).slice(0, 240))
+    .map((line) => scrubSecrets(line, extraSecrets).slice(0, 240))
 }
 
 function normalizeControlMode(raw: unknown): ScreenControlMode {
   return raw === 'takeover_ready' ? 'takeover_ready' : 'view_only'
 }
 
-export interface ScreenSourceAdapter {
-  id: string
-  probe: (baseUrl: string | null, fetcher: typeof fetch) => Promise<ScreenTile[]>
+function loopEngineHeaders(env: Record<string, string | undefined> = process.env): Record<string, string> {
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  const token = readBearerToken(env)
+  if (token) headers.Authorization = `Bearer ${token}`
+  return headers
 }
 
-const DEFAULT_OFFLINE_TILES: readonly Omit<ScreenTile, 'lastUpdated'>[] = [
-  {
-    id: 'tile-agy-terminal',
-    agentId: 'orchestrator',
-    agentName: 'Orchestrator',
-    role: 'Coordinator',
-    laneLabel: 'agy-main',
-    sourceKind: 'terminal_pty',
-    status: 'offline',
-    provenance: 'offline',
-    controlMode: 'view_only',
-    host: 'local-runner.example.test',
-    target: 'pty/agy-orchestrator',
-    contextFillPct: null,
-    previewLines: ['No live loop-engine endpoint configured.'],
-    reason: 'loop_control_not_configured',
-  },
-  {
-    id: 'tile-acpx-stream',
-    agentId: 'builder',
-    agentName: 'Builder Lane',
-    role: 'Implementation',
-    laneLabel: 'acpx-worker',
-    sourceKind: 'acpx_stream',
-    status: 'unmeasured',
-    provenance: 'unmeasured',
-    controlMode: 'view_only',
-    host: 'local-runner.example.test',
-    target: 'acpx/stream',
-    contextFillPct: null,
-    previewLines: ['Awaiting live acpx stream connection.'],
-    reason: 'adapter_unmeasured',
-  },
-  {
-    id: 'tile-browser-peek',
-    agentId: 'verifier',
-    agentName: 'Browser Verifier',
-    role: 'QA',
-    laneLabel: 'browser-check',
-    sourceKind: 'browser',
-    status: 'unmeasured',
-    provenance: 'unmeasured',
-    controlMode: 'view_only',
-    host: 'local-runner.example.test',
-    target: 'browser/readonly-peek',
-    contextFillPct: null,
-    previewLines: ['Browser preview feed not attached.'],
-    reason: 'adapter_unmeasured',
-  },
-  {
-    id: 'tile-rex-pane',
-    agentId: 'reviewer',
-    agentName: 'Rex Console',
-    role: 'Multiplexer',
-    laneLabel: 'rex-pane-1',
-    sourceKind: 'rex_pane',
-    status: 'unmeasured',
-    provenance: 'unmeasured',
-    controlMode: 'view_only',
-    host: 'local-runner.example.test',
-    target: 'rex/pane-1',
-    contextFillPct: null,
-    previewLines: ['Rex pane bridge not attached.'],
-    reason: 'adapter_unmeasured',
-  },
-]
+export interface ScreenSourceAdapter {
+  id: string
+  probe: (
+    baseUrl: string | null,
+    fetcher: typeof fetch,
+    env: Record<string, string | undefined>,
+  ) => Promise<ScreenTile[]>
+}
 
 const defaultAgyStatusAdapter: ScreenSourceAdapter = {
   id: 'agy-status',
-  async probe(baseUrl, fetcher) {
+  async probe(baseUrl, fetcher, env) {
     if (!baseUrl) {
-      return DEFAULT_OFFLINE_TILES.map((t) => ({ ...t, lastUpdated: null }))
+      return []
     }
     const res = await fetcher(`${baseUrl}/api/v1/harnesses/agy/status`, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers: loopEngineHeaders(env),
       cache: 'no-store',
       redirect: 'error',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     })
     if (!res.ok) {
-      return DEFAULT_OFFLINE_TILES.map((t) => ({
-        ...t,
-        status: 'offline',
-        provenance: 'offline',
-        lastUpdated: null,
-        reason: `upstream_${res.status}`,
-      }))
+      throw new Error(`upstream_${res.status}`)
     }
     const data = (await res.json()) as Record<string, unknown>
     const connected = data.status === 'connected' || data.status === 'cli_available'
     const isMeasured = data.measured === true
+    if (!connected && !isMeasured) {
+      return []
+    }
+    const configuredToken = readBearerToken(env)
+    const extraSecrets = configuredToken ? [configuredToken] : undefined
     const now = new Date().toISOString()
     const summary =
       data.usage && typeof data.usage === 'object' && typeof (data.usage as Record<string, unknown>).summary === 'string'
-        ? scrubSecrets(String((data.usage as Record<string, unknown>).summary))
+        ? scrubSecrets(String((data.usage as Record<string, unknown>).summary), extraSecrets)
         : 'Harness status reported.'
     const tileStatus: ScreenStatus =
       connected && isMeasured ? 'live' : connected ? 'unmeasured' : 'offline'
     const tileProvenance: ScreenProvenance =
       connected && isMeasured ? 'measured_live' : connected ? 'unmeasured' : 'offline'
     const reason =
-      typeof data.reason === 'string' ? scrubSecrets(data.reason) : connected && isMeasured ? undefined : 'not_connected'
+      typeof data.reason === 'string'
+        ? scrubSecrets(data.reason, extraSecrets)
+        : connected && isMeasured
+          ? undefined
+          : 'not_connected'
     const agyTile: ScreenTile = {
       id: 'tile-agy-terminal',
       agentId: 'orchestrator',
       agentName: 'Antigravity Runner',
       role: 'Coordinator',
-      laneLabel: 'agy-main',
+      laneLabel: typeof data.worker_id === 'string' ? scrubSecrets(data.worker_id, extraSecrets) : 'agy-main',
       sourceKind: 'terminal_pty',
       status: tileStatus,
       provenance: tileProvenance,
       controlMode: normalizeControlMode(data.control_mode),
-      host: 'loop-engine.example.test',
+      host: 'loop-engine',
       target: 'pty/agy-orchestrator',
       contextFillPct: null,
-      previewLines: sanitizePreviewLines([
-        `status: ${typeof data.status === 'string' ? scrubSecrets(data.status) : 'unknown'}`,
-        summary,
-      ]),
+      previewLines: sanitizePreviewLines(
+        [
+          `status: ${typeof data.status === 'string' ? scrubSecrets(data.status, extraSecrets) : 'unknown'}`,
+          summary,
+        ],
+        extraSecrets,
+      ),
       lastUpdated: now,
       ...(reason ? { reason } : {}),
     }
-    return [agyTile, ...DEFAULT_OFFLINE_TILES.slice(1).map((t) => ({ ...t, lastUpdated: now }))]
+    return [agyTile]
   },
 }
 
@@ -289,12 +260,24 @@ export async function probeScreenWall(options?: {
   source?: string | null
   agent?: string | null
 }): Promise<ScreenWallResponse> {
-  const baseUrl = resolveLoopEngineUrl(options?.env)
+  const env = options?.env ?? process.env
+  const baseUrl = resolveLoopEngineUrl(env)
   const fetcher = options?.fetcher ?? fetch
   const adapters = options?.adapters ?? [defaultAgyStatusAdapter]
   const measured_at = new Date().toISOString()
 
-  const settled = await Promise.allSettled(adapters.map((a) => a.probe(baseUrl, fetcher)))
+  if (!baseUrl && !options?.adapters) {
+    return {
+      status: 'offline',
+      measured_at,
+      provenance_summary: { measured_live: 0, offline: 0, unmeasured: 0 },
+      total: 0,
+      tiles: [],
+      reason: 'loop_control_not_configured',
+    }
+  }
+
+  const settled = await Promise.allSettled(adapters.map((a) => a.probe(baseUrl, fetcher, env)))
   let tiles: ScreenTile[] = []
   let hadFailure = false
 
@@ -304,16 +287,6 @@ export async function probeScreenWall(options?: {
     } else {
       hadFailure = true
     }
-  }
-
-  if (tiles.length === 0) {
-    tiles = DEFAULT_OFFLINE_TILES.map((t) => ({
-      ...t,
-      status: 'offline',
-      provenance: 'offline',
-      lastUpdated: null,
-      reason: 'loop_api_unreachable',
-    }))
   }
 
   if (options?.source && options.source !== 'all') {
@@ -330,9 +303,11 @@ export async function probeScreenWall(options?: {
       ? hadFailure || provenance_summary.offline > 0
         ? 'degraded'
         : 'ok'
-      : baseUrl
-        ? 'offline'
-        : 'offline'
+      : tiles.length > 0
+        ? 'degraded'
+        : hadFailure
+          ? 'offline'
+          : 'idle'
 
   return {
     status,
@@ -340,11 +315,21 @@ export async function probeScreenWall(options?: {
     provenance_summary,
     total: tiles.length,
     tiles,
-    ...(baseUrl ? (hadFailure ? { reason: 'loop_api_unreachable' } : {}) : { reason: 'loop_control_not_configured' }),
+    ...(baseUrl
+      ? hadFailure
+        ? { reason: 'loop_api_unreachable' }
+        : tiles.length === 0
+          ? { reason: 'no_workers' }
+          : {}
+      : { reason: 'loop_control_not_configured' }),
   }
 }
 
-export function sanitizeSubagentMessage(raw: unknown, index: number): SubagentMessage {
+export function sanitizeSubagentMessage(
+  raw: unknown,
+  index: number,
+  extraSecrets?: readonly string[],
+): SubagentMessage {
   const m = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const role =
     m.role === 'user' || m.role === 'assistant' || m.role === 'tool' || m.role === 'system'
@@ -352,12 +337,12 @@ export function sanitizeSubagentMessage(raw: unknown, index: number): SubagentMe
       : 'assistant'
   const rawText = typeof m.text === 'string' ? m.text : typeof m.content === 'string' ? m.content : ''
   return {
-    id: typeof m.id === 'string' ? scrubSecrets(m.id) : `msg-${index}`,
+    id: typeof m.id === 'string' ? scrubSecrets(m.id, extraSecrets) : `msg-${index}`,
     role,
-    author: typeof m.author === 'string' ? scrubSecrets(m.author) : role,
-    timestamp: typeof m.timestamp === 'string' ? scrubSecrets(m.timestamp) : null,
-    text: scrubSecrets(rawText),
-    ...(typeof m.toolName === 'string' ? { toolName: scrubSecrets(m.toolName) } : {}),
+    author: typeof m.author === 'string' ? scrubSecrets(m.author, extraSecrets) : role,
+    timestamp: typeof m.timestamp === 'string' ? scrubSecrets(m.timestamp, extraSecrets) : null,
+    text: scrubSecrets(rawText, extraSecrets),
+    ...(typeof m.toolName === 'string' ? { toolName: scrubSecrets(m.toolName, extraSecrets) } : {}),
   }
 }
 
@@ -366,7 +351,8 @@ export async function probeSubagentChatFeed(options?: {
   fetcher?: typeof fetch
   agent?: string | null
 }): Promise<SubagentChatFeedResponse> {
-  const baseUrl = resolveLoopEngineUrl(options?.env)
+  const env = options?.env ?? process.env
+  const baseUrl = resolveLoopEngineUrl(env)
   const fetcher = options?.fetcher ?? fetch
   const measured_at = new Date().toISOString()
 
@@ -384,7 +370,7 @@ export async function probeSubagentChatFeed(options?: {
   try {
     const res = await fetcher(`${baseUrl}/api/v1/harnesses/agy/conversations`, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers: loopEngineHeaders(env),
       cache: 'no-store',
       redirect: 'error',
       signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -402,11 +388,13 @@ export async function probeSubagentChatFeed(options?: {
     const data = (await res.json()) as Record<string, unknown>
     const rawConversations = Array.isArray(data.conversations) ? data.conversations : []
     const measured = data.measured === true
+    const configuredToken = readBearerToken(env)
+    const extraSecrets = configuredToken ? [configuredToken] : undefined
     let streams: SubagentStream[] = rawConversations
       .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && typeof (item as Record<string, unknown>).id === 'string'))
       .map((item) => {
         const rawMessages = Array.isArray(item.messages) ? item.messages : []
-        const messages = rawMessages.map((msg, idx) => sanitizeSubagentMessage(msg, idx))
+        const messages = rawMessages.map((msg, idx) => sanitizeSubagentMessage(msg, idx, extraSecrets))
         const rawStatus = typeof item.status === 'string' ? item.status : 'idle'
         const status: SubagentStatus = !measured
           ? 'unmeasured'
@@ -416,15 +404,15 @@ export async function probeSubagentChatFeed(options?: {
               ? 'offline'
               : 'idle'
         return {
-          id: scrubSecrets(String(item.id)),
-          parentAgentId: typeof item.parent_agent_id === 'string' ? scrubSecrets(item.parent_agent_id) : 'orchestrator',
-          parentAgentName: typeof item.parent_agent_name === 'string' ? scrubSecrets(item.parent_agent_name) : 'Orchestrator',
-          subagentName: typeof item.title === 'string' ? scrubSecrets(item.title) : scrubSecrets(String(item.id)),
+          id: scrubSecrets(String(item.id), extraSecrets),
+          parentAgentId: typeof item.parent_agent_id === 'string' ? scrubSecrets(item.parent_agent_id, extraSecrets) : 'orchestrator',
+          parentAgentName: typeof item.parent_agent_name === 'string' ? scrubSecrets(item.parent_agent_name, extraSecrets) : 'Orchestrator',
+          subagentName: typeof item.title === 'string' ? scrubSecrets(item.title, extraSecrets) : scrubSecrets(String(item.id), extraSecrets),
           source: item.source === 'acpx' || item.source === 'rex' || item.source === 'loop_engine' ? item.source : 'agy',
           status,
           provenance: !measured ? 'unmeasured' : status === 'offline' ? 'offline' : 'measured_live',
-          model: typeof item.model === 'string' ? scrubSecrets(item.model) : 'unspecified',
-          updatedAt: typeof item.updated_at === 'string' ? scrubSecrets(item.updated_at) : null,
+          model: typeof item.model === 'string' ? scrubSecrets(item.model, extraSecrets) : 'unspecified',
+          updatedAt: typeof item.updated_at === 'string' ? scrubSecrets(item.updated_at, extraSecrets) : null,
           messageCount: typeof item.message_count === 'number' && Number.isFinite(item.message_count)
             ? item.message_count
             : messages.length,

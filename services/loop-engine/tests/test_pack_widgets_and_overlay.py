@@ -114,3 +114,15 @@ def test_hub_chrome_overlay_files_and_manifest() -> None:
     bridge = (OVERLAY_DIR / "bridge-server.mjs").read_text(encoding="utf-8")
     assert '"127.0.0.1"' in bridge
     assert '"3789"' in bridge
+
+
+def test_overlay_files_contain_no_private_hostnames_or_paths() -> None:
+    import re
+
+    leak_re = re.compile(
+        r"(\.ts\.net|/Users/[a-zA-Z0-9._-]+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|\b10\.\d+\.\d+\.\d+)"
+    )
+    for path in OVERLAY_DIR.iterdir():
+        if path.is_file():
+            text = path.read_text(encoding="utf-8")
+            assert not leak_re.search(text), f"unexpected private identifier in {path.name}"

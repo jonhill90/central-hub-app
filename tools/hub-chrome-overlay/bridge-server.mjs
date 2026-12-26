@@ -58,6 +58,13 @@ function save(bytes) {
 }
 
 let busy = false;
+let activeKillGroup = null;
+for (const sig of ["SIGINT", "SIGTERM"]) {
+  process.on(sig, () => {
+    if (activeKillGroup) activeKillGroup("SIGTERM");
+    process.exit(0);
+  });
+}
 http.createServer(async (req, res) => {
   const send = (code, body) => {
     res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -129,11 +136,13 @@ http.createServer(async (req, res) => {
           try { child.kill(signal); } catch {}
         }
       };
+      activeKillGroup = killGroup;
       const finish = fn => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
         clearTimeout(killTimer);
+        activeKillGroup = null;
         busy = false;
         fn();
       };

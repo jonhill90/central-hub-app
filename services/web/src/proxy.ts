@@ -18,6 +18,7 @@ function hostsWithoutPorts(raw: string | null | undefined): string[] {
         const end = entry.indexOf(']')
         return end >= 0 ? entry.slice(0, end + 1) : entry
       }
+      if (entry.indexOf(':') !== entry.lastIndexOf(':')) return entry
       return entry.split(':')[0]
     })
 }
@@ -38,7 +39,7 @@ export function proxy(req: NextRequest) {
       ...hostsWithoutPorts(req.headers.get('x-forwarded-host')),
     ]
     const badHost = candidateHosts.find((h) => !isLoopbackHost(h))
-    if (badHost) {
+    if (badHost !== undefined) {
       return NextResponse.json(
         { error: `HUB_AUTH_MODE=loopback-none is refused on non-loopback host "${badHost}"` },
         { status: 503 },

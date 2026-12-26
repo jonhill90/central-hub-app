@@ -139,7 +139,7 @@ def test_the_grants_give_facts_loader_thread_changes_and_append_only_messages_an
                     con.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
                         sql.Identifier(role), sql.Literal(password)))
                 else:
-                    con.execute(sql.SQL("ALTER ROLE {} PASSWORD {}").format(sql.Identifier(role), sql.Literal(password)))
+                    con.execute(sql.SQL("ALTER ROLE {} LOGIN PASSWORD {}").format(sql.Identifier(role), sql.Literal(password)))
         schema = (SERVICE / "sql" / "loop_schema.sql").read_text(encoding="utf-8")
         pg(dsn, schema)
         pg(dsn, schema)  # again: the same grants, nothing doubled

@@ -27,6 +27,7 @@ import {
   applyRoomOpLocal,
   buildPackWidget,
   buildPresetOps,
+  canUndoLive,
   filterPackWidgetGroups,
   resolveQuickThemeMode,
   trimLiveUndoGroups,
@@ -82,6 +83,7 @@ export function StudioPresetsAndWidgets({
   )
   const [history, setHistory] = useState<StudioRoomWidget[][]>([])
   const [liveUndoGroups, setLiveUndoGroups] = useState<number[]>([])
+  const [liveUndoEvicted, setLiveUndoEvicted] = useState(false)
   const [revision, setRevision] = useState(0)
   const [historyDepth, setHistoryDepth] = useState(0)
   const [syncMode, setSyncMode] = useState<SyncMode>(initialWidgets ? 'local' : 'loading')
@@ -139,6 +141,7 @@ export function StudioPresetsAndWidgets({
     setSyncMode('loading')
     setHistory([])
     setLiveUndoGroups([])
+    setLiveUndoEvicted(false)
     setHistoryDepth(0)
     setRevision(0)
     showNotice(null)
@@ -163,6 +166,7 @@ export function StudioPresetsAndWidgets({
         setWidgets(local ?? [...(STUDIO_PRESETS.find((p) => p.roomId === roomId)?.widgets ?? STUDIO_PRESETS[0].widgets)])
         setHistory([])
         setLiveUndoGroups([])
+        setLiveUndoEvicted(false)
         setHistoryDepth(0)
         setRevision(0)
         setSyncMode('local')
@@ -192,12 +196,28 @@ export function StudioPresetsAndWidgets({
     }
   }, [initialPacks])
 
+  const pushLiveUndoGroup = useCallback((steps: number) => {
+    if (steps <= 0) return
+    setLiveUndoGroups((prev) => {
+      const candidate = [...prev, steps]
+      const trimmed = trimLiveUndoGroups(candidate, MAX_STUDIO_HISTORY)
+      if (trimmed.length < candidate.length) {
+        setLiveUndoEvicted(true)
+      }
+      return trimmed
+    })
+  }, [])
+
   const dispatchOp = useCallback(
     async (op: StudioLayoutOp, label?: string): Promise<boolean> => {
       showNotice(null)
       if (syncMode === 'live') {
         if (op.op === 'undo_layout') {
           if (busy) return false
+          if (!canUndoLive(liveUndoGroups, historyDepth, liveUndoEvicted)) {
+            showNotice('Remaining history belongs to a partially evicted preset; undo stopped to preserve layout integrity.')
+            return false
+          }
           setBusy(true)
           const hasGroup = liveUndoGroups.length > 0
           const steps = hasGroup ? liveUndoGroups[liveUndoGroups.length - 1] : 1
@@ -248,8 +268,9 @@ export function StudioPresetsAndWidgets({
               const data = await res.json().catch(() => ({}))
               if (!res.ok) {
                 decrementTopGroup(undoneCount)
+                const baseMsg = typeof data.error === 'string' ? data.error : `Undo failed (HTTP ${res.status})`
                 showNotice(
-                  typeof data.error === 'string' ? data.error : `Undo failed (HTTP ${res.status})`,
+                  undoneCount > 0 ? `Reverted ${undoneCount} step(s) before error: ${baseMsg}` : baseMsg,
                   true,
                 )
                 await resyncRoom(roomId)
@@ -308,7 +329,7 @@ export function StudioPresetsAndWidgets({
               setWidgets(data.widgets as StudioRoomWidget[])
               setRevision(typeof data.revision === 'number' ? data.revision : revision + 1)
               setHistoryDepth(typeof data.history_depth === 'number' ? data.history_depth : historyDepth)
-              setLiveUndoGroups((prev) => trimLiveUndoGroups([...prev, 1], MAX_STUDIO_HISTORY))
+              pushLiveUndoGroup(1)
               if (label) showNotice(label)
               return true
             }
@@ -334,7 +355,7 @@ export function StudioPresetsAndWidgets({
       if (label) showNotice(label)
       return true
     },
-    [syncMode, busy, roomId, revision, historyDepth, widgets, history, liveUndoGroups, resyncRoom, showNotice],
+    [syncMode, busy, roomId, revision, historyDepth, widgets, history, liveUndoGroups, liveUndoEvicted, pushLiveUndoGroup, resyncRoom, showNotice],
   )
 
   const applyPreset = async (preset: StudioPreset) => {
@@ -360,18 +381,14 @@ export function StudioPresetsAndWidgets({
             body: JSON.stringify(op),
           })
         } catch {
-          if (appliedSteps > 0) {
-            setLiveUndoGroups((prev) => trimLiveUndoGroups([...prev, appliedSteps], MAX_STUDIO_HISTORY))
-          }
+          if (appliedSteps > 0) pushLiveUndoGroup(appliedSteps)
           setSyncMode('local')
           showNotice('Backend unreachable while applying preset; resync before retrying.', true)
           setBusy(false)
           return
         }
         if (res.status === 503) {
-          if (appliedSteps > 0) {
-            setLiveUndoGroups((prev) => trimLiveUndoGroups([...prev, appliedSteps], MAX_STUDIO_HISTORY))
-          }
+          if (appliedSteps > 0) pushLiveUndoGroup(appliedSteps)
           setSyncMode('local')
           showNotice('Backend unavailable while applying preset; switched to local preview mode.', true)
           setBusy(false)
@@ -379,9 +396,7 @@ export function StudioPresetsAndWidgets({
         }
         const data = await res.json().catch(() => ({}))
         if (!res.ok) {
-          if (appliedSteps > 0) {
-            setLiveUndoGroups((prev) => trimLiveUndoGroups([...prev, appliedSteps], MAX_STUDIO_HISTORY))
-          }
+          if (appliedSteps > 0) pushLiveUndoGroup(appliedSteps)
           showNotice(typeof data.error === 'string' ? data.error : `Preset failed (HTTP ${res.status})`, true)
           await resyncRoom(roomId)
           setBusy(false)
@@ -394,9 +409,7 @@ export function StudioPresetsAndWidgets({
         }
         appliedSteps += 1
       }
-      if (appliedSteps > 0) {
-        setLiveUndoGroups((prev) => trimLiveUndoGroups([...prev, appliedSteps], MAX_STUDIO_HISTORY))
-      }
+      if (appliedSteps > 0) pushLiveUndoGroup(appliedSteps)
       showNotice(`Applied preset: ${preset.label}`)
       setBusy(false)
       return
@@ -476,7 +489,7 @@ export function StudioPresetsAndWidgets({
             type="button"
             className="spw-btn"
             onClick={() => void dispatchOp({ op: 'undo_layout' }, 'Undid last layout change')}
-            disabled={historyDepth === 0 || busy}
+            disabled={busy || (syncMode === 'live' ? !canUndoLive(liveUndoGroups, historyDepth, liveUndoEvicted) : historyDepth === 0)}
             aria-label={`Undo layout change (${historyDepth} available)`}
             data-testid="studio-undo-btn"
           >

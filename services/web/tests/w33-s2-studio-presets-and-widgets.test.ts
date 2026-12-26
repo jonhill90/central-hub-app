@@ -14,6 +14,7 @@ import {
   applyRoomOpLocal,
   buildPackWidget,
   buildPresetOps,
+  canUndoLive,
   filterPackWidgetGroups,
   resolveQuickThemeMode,
   trimLiveUndoGroups,
@@ -159,11 +160,21 @@ describe('Studio presets and 5-tool client layout store (SPEC-0097)', () => {
     }
   })
 
-  it('trims live grouped undo stack so total steps never exceed MAX_STUDIO_HISTORY', () => {
+  it('trims live grouped undo stack and blocks undo past evicted groups', () => {
     expect(trimLiveUndoGroups([5, 9, 9])).toEqual([9, 9])
     expect(trimLiveUndoGroups([4, 6, 10])).toEqual([4, 6, 10])
     expect(trimLiveUndoGroups([1, 21])).toEqual([])
     expect(trimLiveUndoGroups([0, -2, 3, 5])).toEqual([3, 5])
+
+    // Simulate 3 x 9-step presets: first 9-step group evicted, remaining two complete groups kept.
+    const afterThree = trimLiveUndoGroups([9, 9, 9])
+    expect(afterThree).toEqual([9, 9])
+    expect(canUndoLive(afterThree, 20, true)).toBe(true)
+    // After undoing both tracked groups, 2 evicted steps remain on server: Undo must stay disabled.
+    expect(canUndoLive([], 2, true)).toBe(false)
+    // Without eviction, falling back to 1-step Undo is still allowed.
+    expect(canUndoLive([], 2, false)).toBe(true)
+    expect(canUndoLive([1], 0, false)).toBe(false)
   })
 
   it('builds valid preset transition op sequences', () => {

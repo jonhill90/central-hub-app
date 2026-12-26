@@ -393,6 +393,21 @@ export function trimLiveUndoGroups(
   return kept
 }
 
+/**
+ * Whether live Undo should be enabled. Once a grouped preset has been evicted by
+ * the server's 20-entry history cap and no complete groups remain tracked, refuse
+ * falling back to 1-step Undo so partially-evicted presets are never half-reverted.
+ */
+export function canUndoLive(
+  liveUndoGroups: readonly number[],
+  historyDepth: number,
+  liveUndoEvicted: boolean,
+): boolean {
+  if (historyDepth <= 0) return false
+  if (liveUndoEvicted && liveUndoGroups.length === 0) return false
+  return true
+}
+
 /** Build a StudioRoomWidget from a pack widget manifest entry with guaranteed unique ID <= 64 chars. */
 export function buildPackWidget(
   pack: Pick<PackWidgetGroup, 'pack_id' | 'name' | 'read_only' | 'status' | 'measured'>,

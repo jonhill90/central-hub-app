@@ -21,7 +21,7 @@ from starlette.responses import JSONResponse
 
 from hub_mcp import (auth, box_score, c1, capability_manifest, capability_registry, chat, code_graph, connector_bridge,
                      gateway_policy, gateway_proxy, graph, intake, knowledge, loop_control, loops, memory_bridge,
-                     notebook, orient, paperclip, remote, signals, studio, synergy, work)
+                     notebook, orient, paperclip, remote, signals, studio, synergy, toolbelt, work)
 
 mcp = MCPServer("hub-mcp")
 
@@ -927,6 +927,31 @@ if studio.enabled():
     mcp.tool()(studio_remove_widget)
     mcp.tool()(studio_set_widget_props)
     mcp.tool()(studio_undo_layout)
+
+
+# SPEC-0099 / D-0023: opt-in 2-tool FOSS agent toolbelt (fetch_page, watch_video), registered only when
+# HUB_MCP_ENABLE_TOOLBELT is truthy (toolbelt.py), preserving the default 39-tool inventory contract.
+def fetch_page(url: str, timeout_s: float | None = None, max_bytes: int | None = None) -> dict:
+    """Fetch a public HTTP/HTTPS web page with SSRF guards and return clean markdown wrapped in untrusted framing.
+
+    Registered only when HUB_MCP_ENABLE_TOOLBELT=1. Read-only: blocks loopback, RFC1918, link-local, CGNAT,
+    multicast/reserved IPs, non-http/https schemes, and redirects to private IPs.
+    """
+    return toolbelt.fetch_page(url, timeout_s=timeout_s, max_bytes=max_bytes)
+
+
+def watch_video(url: str, max_duration_s: int | None = None, timeout_s: float | None = None) -> dict:
+    """Deterministic video ingest adapter (yt-dlp + ffmpeg + whisper, shell=False) with SSRF guard.
+
+    Registered only when HUB_MCP_ENABLE_TOOLBELT=1. Gracefully returns status="unavailable_binary" and
+    missing_binaries when optional host binaries are not installed.
+    """
+    return toolbelt.watch_video(url, max_duration_s=max_duration_s, timeout_s=timeout_s)
+
+
+if toolbelt.enabled():
+    mcp.tool()(fetch_page)
+    mcp.tool()(watch_video)
 
 
 @mcp.custom_route(HEALTH_PATH, methods=["GET"])

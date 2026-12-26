@@ -377,7 +377,7 @@ def test_the_grants_give_facts_reader_reads_and_facts_loader_no_delete(pg_server
                     con.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
                         sql.Identifier(role), sql.Literal(password)))
                 else:
-                    con.execute(sql.SQL("ALTER ROLE {} PASSWORD {}").format(sql.Identifier(role), sql.Literal(password)))
+                    con.execute(sql.SQL("ALTER ROLE {} LOGIN PASSWORD {}").format(sql.Identifier(role), sql.Literal(password)))
         pg(dsn, (SERVICE / "sql" / "loop_schema.sql").read_text(encoding="utf-8"))
         pg(dsn, (SERVICE / "sql" / "loop_schema.sql").read_text(encoding="utf-8"))  # again: the same grants
         pg(dsn, "GRANT USAGE ON SCHEMA loop TO facts_reader, facts_loader")  # the platform's part

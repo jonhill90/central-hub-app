@@ -238,7 +238,7 @@ def test_the_grants_give_facts_reader_select_and_facts_loader_append_only(pg_ser
                     con.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
                         sql.Identifier(role), sql.Literal(password)))
                 else:
-                    con.execute(sql.SQL("ALTER ROLE {} PASSWORD {}").format(sql.Identifier(role), sql.Literal(password)))
+                    con.execute(sql.SQL("ALTER ROLE {} LOGIN PASSWORD {}").format(sql.Identifier(role), sql.Literal(password)))
         pg(dsn, (SERVICE / "sql" / "loop_schema.sql").read_text(encoding="utf-8"))
         pg(dsn, "GRANT USAGE ON SCHEMA loop TO facts_reader, facts_loader")
 

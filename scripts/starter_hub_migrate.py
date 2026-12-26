@@ -159,10 +159,12 @@ def export_bundle(db_path: Path, packs_dir: Path | None, out_dir: Path) -> dict[
         raise MigrationError(f"source database not found: {db_path}")
     _sqlite_integrity_check(db_path)
 
+    collected_pack_files: list[tuple[PurePosixPath, Path]] = []
     if packs_dir is not None:
         _check_no_symlink_components(packs_dir, "packs_dir")
         if packs_dir.is_symlink():
             raise MigrationError(f"symlink not allowed in packs_dir: {packs_dir.name!r}")
+        collected_pack_files = _collect_pack_files(packs_dir)
 
     _check_no_symlink_components(out_dir, "output bundle directory")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -174,15 +176,14 @@ def export_bundle(db_path: Path, packs_dir: Path | None, out_dir: Path) -> dict[
     files_meta[BUNDLE_DB_RELPATH] = {"sha256": db_hash, "size": db_size}
 
     pack_files: list[str] = []
-    if packs_dir is not None:
-        for rel, src_file in _collect_pack_files(packs_dir):
-            bundle_rel = PurePosixPath(BUNDLE_PACKS_DIRNAME) / rel
-            dst_file = _resolve_inside(out_dir, bundle_rel)
-            dst_file.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src_file, dst_file)
-            digest, size = _sha256_file(dst_file)
-            files_meta[bundle_rel.as_posix()] = {"sha256": digest, "size": size}
-            pack_files.append(rel.as_posix())
+    for rel, src_file in collected_pack_files:
+        bundle_rel = PurePosixPath(BUNDLE_PACKS_DIRNAME) / rel
+        dst_file = _resolve_inside(out_dir, bundle_rel)
+        dst_file.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_file, dst_file)
+        digest, size = _sha256_file(dst_file)
+        files_meta[bundle_rel.as_posix()] = {"sha256": digest, "size": size}
+        pack_files.append(rel.as_posix())
 
     table_counts = _sqlite_table_counts(bundle_db)
     manifest: dict[str, Any] = {

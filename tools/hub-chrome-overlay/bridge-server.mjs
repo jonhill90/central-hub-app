@@ -1,20 +1,24 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { spawn } from "node:child_process";
 import { parseArgs } from "node:util";
 
 const { values } = parseArgs({ options: {
   port: { type: "string", default: "3789" },
   harness: { type: "string", default: "codex" },
-  target: { type: "string", default: "/tmp/wt-ui-design/services/web" },
+  target: { type: "string", default: process.cwd() },
+  token: { type: "string", default: "" },
+  "extension-id": { type: "string", default: "" },
   "dry-run": { type: "boolean", default: false }
 }});
 const dryRun = values["dry-run"];
 const harness = values.harness;
 const targetDir = path.resolve(values.target);
 const port = Number(values.port);
+const authToken = values.token || process.env.HUB_OVERLAY_TOKEN || "";
+const extensionId = values["extension-id"];
 const agents = new Map([
   ["codex", ["exec", "--sandbox", "workspace-write"]],
   ["claude", ["-p", "--permission-mode", "acceptEdits"]],
@@ -24,9 +28,23 @@ if (!agents.has(harness) || !Number.isInteger(port) || port < 1 || port > 65535 
     !values.target || !fs.statSync(targetDir).isDirectory()) {
   throw new Error("Invalid harness, port or target");
 }
+if (extensionId && !/^[a-z]{32}$/.test(extensionId)) {
+  throw new Error("Invalid extension-id (expected 32 lowercase letters)");
+}
+if (!dryRun && authToken.length < 16) {
+  throw new Error("Live mode requires --token or HUB_OVERLAY_TOKEN (>= 16 chars); use --dry-run for unauthenticated smoke checks");
+}
 
 const origins = new Set(["http://127.0.0.1:3000", "http://localhost:3000"]);
+if (extensionId) origins.add(`chrome-extension://${extensionId}`);
 const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+function tokenMatches(provided) {
+  if (!authToken) return dryRun;
+  if (typeof provided !== "string") return false;
+  const a = Buffer.from(provided, "utf8");
+  const b = Buffer.from(authToken, "utf8");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 const limit = 15 * 1024 * 1024;
 const folder = "/tmp/hub-overlay-captures";
 function save(bytes) {
@@ -49,17 +67,17 @@ http.createServer(async (req, res) => {
   if (!allowedHosts.has(req.headers.host || "")) return fail(403, "Forbidden host");
   const origin = req.headers.origin;
   const health = req.method === "GET" && req.url === "/health";
-  if (!(health && origin === undefined) && !origins.has(origin) &&
-      !/^chrome-extension:\/\/[a-z]{32}$/.test(origin)) return fail(403, "Forbidden origin");
+  if (!(health && origin === undefined) && !origins.has(origin)) return fail(403, "Forbidden origin");
   if (origin) res.setHeader("Access-Control-Allow-Origin", origin);
   res.setHeader("Vary", "Origin");
   if (req.method === "OPTIONS") {
     res.setHeader("Access-Control-Allow-Methods", "GET, POST");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Hub-Overlay-Token");
     return send(204);
   }
   if (health) return send(200, { ok: true, mode: dryRun ? "dry-run" : "live", harness, targetDir });
   if (req.method !== "POST" || req.url !== "/api/overlay/edit") return fail(404, "Unknown route");
+  if (!tokenMatches(req.headers["x-hub-overlay-token"])) return fail(401, "Unauthorized");
   if (!/^application\/json(?:;|$)/i.test(req.headers["content-type"] || "")) return fail(415, "Expected JSON");
   try {
     let size = 0;

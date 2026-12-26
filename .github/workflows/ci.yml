@@ -1,9 +1,61 @@
 name: ci
 on:
   pull_request:
+  push:
+    branches: [main]
 permissions:
   contents: read
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      web: ${{ steps.filter.outputs.web }}
+      agent_box: ${{ steps.filter.outputs.agent_box }}
+      hub_mcp: ${{ steps.filter.outputs.hub_mcp }}
+      loop_engine: ${{ steps.filter.outputs.loop_engine }}
+      e2e: ${{ steps.filter.outputs.e2e }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          emit_all() {
+            {
+              echo "web=true"
+              echo "agent_box=true"
+              echo "hub_mcp=true"
+              echo "loop_engine=true"
+              echo "e2e=true"
+            } >> "$GITHUB_OUTPUT"
+          }
+          if [ "$EVENT_NAME" = "push" ] || [ -z "$BASE_SHA" ]; then
+            emit_all
+            exit 0
+          fi
+          changed="$(git diff --name-only "$BASE_SHA" HEAD)"
+          echo "Changed files:"
+          echo "$changed"
+          if echo "$changed" | grep -qE '^\.github/workflows/ci\.yml$'; then
+            emit_all
+            exit 0
+          fi
+          has() {
+            if echo "$changed" | grep -qE "$1"; then echo "true"; else echo "false"; fi
+          }
+          {
+            echo "web=$(has '^(services/web/|packs/|docs/reference/|services/loop-engine/schemas/|services/loop-engine/graphs/)')"
+            echo "agent_box=$(has '^services/agent-box/')"
+            echo "hub_mcp=$(has '^(services/mcp/|services/loop-engine/schemas/|services/loop-engine/sql/)')"
+            echo "loop_engine=$(has '^services/loop-engine/')"
+            echo "e2e=$(has '^(services/mcp/|services/loop-engine/|scripts/e2e_)')"
+          } >> "$GITHUB_OUTPUT"
   docs:
     runs-on: ubuntu-latest
     steps:
@@ -114,6 +166,8 @@ jobs:
         run: |
           if grep -RIEn --exclude-dir=.git --exclude-dir=node_modules --exclude=ci.yml --exclude=package-lock.json --exclude=uv.lock '(BEGIN [A-Z ]*PRIVATE KEY|ts\.net|100\.[0-9]+\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+)' . ; then echo "private-looking text found"; exit 1; fi
   app:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     # Spec 0015: a throwaway PostgreSQL 16 server for the reader's server tests, the platform's image pinned by digest.
     # Its password is a fixed test value for this job's loopback server, not a secret.
@@ -345,6 +399,8 @@ jobs:
           # Agents); Work and Studio moved into the collapsed Build drawer, so <nav id="side">...</nav> holds four links.
           test "$n" -eq 4
   image:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -371,6 +427,8 @@ jobs:
           mkdir -p /tmp/imgfiles && docker cp hub:/app /tmp/imgfiles/
           if grep -RIEn --exclude-dir=node_modules '(BEGIN [A-Z ]*PRIVATE KEY|ts\.net|100\.[0-9]+\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+)' /tmp/imgfiles ; then echo "private-looking text found"; exit 1; fi
   agent-box:
+    needs: changes
+    if: needs.changes.outputs.agent_box == 'true'
     # Spec 0058: the agent-box image and its watch sidecar (services/agent-box), built here and never pushed. The box
     # image's self-check names every tool and runs as UID 1000 on a read-only root; the tools do real work; SIGTERM
     # stops it at once; the sidecar listens on 127.0.0.1:7681 only (read from /proc/net/tcp), answers inside the pod's
@@ -450,6 +508,8 @@ jobs:
           grep -q 'loopback only' refused.txt
           docker rm -f watch
   hub-mcp:
+    needs: changes
+    if: needs.changes.outputs.hub_mcp == 'true'
     runs-on: ubuntu-24.04
     # A throwaway PostgreSQL 16 for tests/test_graph_pg.py, the same image and digest as the app job, loopback only.
     # Its superuser password is a fixed test value for this job's server, not a secret.
@@ -475,7 +535,7 @@ jobs:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: 0.10.10
-          enable-cache: false
+          enable-cache: true
       - name: uv.lock matches pyproject.toml, and requirements.txt matches the lock
         run: |
           uv lock --check
@@ -495,8 +555,10 @@ jobs:
           # HUB_MCP_REQUIRE_PG makes the PostgreSQL tests fail, not skip, when the server is missing.
           TEST_PG_DSN: host=127.0.0.1 port=5432 dbname=postgres user=postgres password=hub-mcp-ci-throwaway sslmode=disable
           HUB_MCP_REQUIRE_PG: "1"
-        run: PYTHONPATH=src "$RUNNER_TEMP/venv/bin/python" -B -m pytest -q -p no:cacheprovider -rs
+        run: PYTHONPATH=src "$RUNNER_TEMP/venv/bin/python" -B -m pytest -n auto -q -p no:cacheprovider -rs
   loop-engine:
+    needs: changes
+    if: needs.changes.outputs.loop_engine == 'true'
     # Spec 0016: the graph format and its static validator; spec 0019: the runner and its checkpoints; spec 0020: the
     # PostgreSQL store and the CLI builder. Standard library only but for the `pg` extra (psycopg), which
     # requirements.txt exports; it and the dev group (pytest, jsonschema) are installed by hash.
@@ -526,7 +588,7 @@ jobs:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: 0.10.10
-          enable-cache: false
+          enable-cache: true
       - name: uv.lock matches pyproject.toml, and requirements.txt matches the lock
         run: |
           uv lock --check
@@ -549,7 +611,7 @@ jobs:
           # the password into a libpq password file; the store itself refuses a DSN that holds one.
           TEST_PG_DSN: host=127.0.0.1 port=5432 user=postgres password=loop-engine-ci-throwaway sslmode=disable
           LOOP_ENGINE_REQUIRE_PG: "1"
-        run: PYTHONPATH=src "$RUNNER_TEMP/venv/bin/python" -B -m pytest -q -p no:cacheprovider -rs
+        run: PYTHONPATH=src "$RUNNER_TEMP/venv/bin/python" -B -m pytest -n auto -q -p no:cacheprovider -rs
       - name: Validate and dry-run the starter graphs with no network and no package (only loopback, a bare venv)
         run: |
           python3 -m venv "$RUNNER_TEMP/bare"
@@ -567,6 +629,8 @@ jobs:
             done
           ' "$RUNNER_TEMP/bare/bin/python"
   e2e:
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
     # Spec 0027: hub-mcp, loop-engine serve, PostgreSQL 16 and the fact graph together, with no mock between them. Each
     # service's locked packages go in a venv of their own; the script imports only hub_mcp and runs loop-engine as
     # processes. The same image and digest as the other jobs, loopback only; its superuser password is a fixed test
@@ -591,7 +655,7 @@ jobs:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: 0.10.10
-          enable-cache: false
+          enable-cache: true
       - name: Install each service's locked packages by hash, in its own venv
         run: |
           for s in mcp loop-engine; do

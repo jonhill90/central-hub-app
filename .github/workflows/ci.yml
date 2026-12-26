@@ -618,6 +618,7 @@ jobs:
           # the password into a libpq password file; the store itself refuses a DSN that holds one.
           TEST_PG_DSN: host=127.0.0.1 port=5432 user=postgres password=loop-engine-ci-throwaway sslmode=disable
           LOOP_ENGINE_REQUIRE_PG: "1"
+          PYTHONUNBUFFERED: "1"
         run: PYTHONPATH=src "$RUNNER_TEMP/venv/bin/python" -B -m pytest -n auto -q -p no:cacheprovider -rs
       - name: Validate and dry-run the starter graphs with no network and no package (only loopback, a bare venv)
         run: |

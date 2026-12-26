@@ -1,0 +1,155 @@
+"""Tests for W28-S2 end-to-end step timing telemetry and bottleneck detection."""
+
+from __future__ import annotations
+
+import json
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from loop_engine import api
+from loop_engine.step_timing import (
+    ALLOWED_CATEGORIES,
+    BOTTLENECK_THRESHOLD_PCT,
+    StepTimingInvalid,
+    StepTimingStore,
+    validate_span_payload,
+)
+
+
+def test_validate_span_rejects_unknown_category() -> None:
+    with pytest.raises(StepTimingInvalid, match="category"):
+        validate_span_payload({"step_name": "compile", "category": "magic"})
+
+
+def test_validate_span_rejects_negative_duration_or_inverted_timestamps() -> None:
+    with pytest.raises(StepTimingInvalid, match="duration_ms"):
+        validate_span_payload({"step_name": "compile", "category": "build", "duration_ms": -5})
+    with pytest.raises(StepTimingInvalid, match="earlier"):
+        validate_span_payload(
+            {
+                "step_name": "compile",
+                "category": "build",
+                "started_at": "2026-12-26T01:00:10Z",
+                "ended_at": "2026-12-26T01:00:05Z",
+            }
+        )
+
+
+def test_validate_span_honesty_open_and_unmeasured_never_coerce_to_zero() -> None:
+    open_span = validate_span_payload(
+        {
+            "step_name": "ci_wait",
+            "category": "ci",
+            "started_at": "2026-12-26T01:00:00Z",
+        }
+    )
+    assert open_span["duration_ms"] is None
+    assert open_span["status"] == "in_progress"
+
+    unmeasured = validate_span_payload({"step_name": "unknown", "category": "wait"})
+    assert unmeasured["duration_ms"] is None
+    assert unmeasured["status"] == "unmeasured"
+
+
+def test_validate_span_computes_duration_from_timestamps() -> None:
+    span = validate_span_payload(
+        {
+            "step_name": "build_pkg",
+            "category": "build",
+            "started_at": "2026-12-26T01:00:00Z",
+            "ended_at": "2026-12-26T01:00:12.500Z",
+        }
+    )
+    assert span["duration_ms"] == 12500
+    assert span["status"] == "completed"
+
+
+def test_store_summary_flags_bottleneck_at_40_pct_and_excludes_open_spans(tmp_path: Path) -> None:
+    store = StepTimingStore(tmp_path / "timing.sqlite")
+    try:
+        # 5000ms build (50%), 3000ms ci (30%), 2000ms review (20%) => total 10000ms
+        store.upsert_span(
+            {"span_id": "s1", "run_id": "r1", "wave_id": "w28", "slice_id": "s2", "step_name": "b", "category": "build", "duration_ms": 5000}
+        )
+        store.upsert_span(
+            {"span_id": "s2", "run_id": "r1", "wave_id": "w28", "slice_id": "s2", "step_name": "c", "category": "ci", "duration_ms": 3000}
+        )
+        store.upsert_span(
+            {"span_id": "s3", "run_id": "r1", "wave_id": "w28", "slice_id": "s2", "step_name": "r", "category": "review", "duration_ms": 2000}
+        )
+        # Open span must not corrupt percentages
+        store.upsert_span(
+            {"span_id": "s4", "run_id": "r1", "wave_id": "w28", "slice_id": "s2", "step_name": "d", "category": "deploy", "started_at": "2026-12-26T01:00:00Z"}
+        )
+
+        summary = store.get_summary(run_id="r1", wave_id="w28", slice_id="s2")
+        assert summary["total_measured_ms"] == 10000
+        assert summary["measured_spans"] == 3
+        assert summary["open_spans"] == 1
+        assert summary["unmeasured_spans"] == 0
+        assert summary["bottleneck_threshold_pct"] == BOTTLENECK_THRESHOLD_PCT
+        assert summary["bottlenecks"] == ["build"]
+        assert summary["by_category"]["build"]["share_pct"] == 50.0
+        assert summary["by_category"]["build"]["bottleneck"] is True
+        assert summary["by_category"]["ci"]["share_pct"] == 30.0
+        assert summary["by_category"]["ci"]["bottleneck"] is False
+        assert summary["by_category"]["deploy"]["open_span_count"] == 1
+        assert set(summary["by_category"].keys()) == set(ALLOWED_CATEGORIES)
+    finally:
+        store.close()
+
+
+def test_http_timing_routes(tmp_path: Path) -> None:
+    db_path = tmp_path / "http_timing.sqlite"
+
+    def make_store() -> StepTimingStore:
+        return StepTimingStore(db_path)
+
+    server = api.make_server(
+        store_factory=lambda: None,  # type: ignore[arg-type,return-value]
+        host="127.0.0.1",
+        port=0,
+        step_timing_factory=make_store,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        # POST valid span
+        req = urllib.request.Request(
+            f"{base}/api/v1/timings/span",
+            data=json.dumps({"span_id": "sp1", "run_id": "r9", "step_name": "lint", "category": "ci", "duration_ms": 4000}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req) as resp:
+            assert resp.status == 201
+            body = json.loads(resp.read().decode())
+            assert body["span_id"] == "sp1"
+            assert body["duration_ms"] == 4000
+
+        # POST invalid category -> 400
+        bad = urllib.request.Request(
+            f"{base}/api/v1/timings/span",
+            data=json.dumps({"step_name": "oops", "category": "bogus"}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(bad)
+        assert exc.value.code == 400
+
+        # GET summary
+        with urllib.request.urlopen(f"{base}/api/v1/timings/summary?run_id=r9") as resp:
+            assert resp.status == 200
+            summary = json.loads(resp.read().decode())
+            assert summary["total_measured_ms"] == 4000
+            assert summary["bottlenecks"] == ["ci"]
+            assert summary["by_category"]["ci"]["bottleneck"] is True
+    finally:
+        server.shutdown()
+        server.server_close()

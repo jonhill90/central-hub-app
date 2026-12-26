@@ -698,6 +698,28 @@ if box_score.enabled():
     mcp.tool()(agent_box_score)
 
 
+# Opt-in Step Timing Summary tool (W28-S2), registered only with HUB_MCP_STEP_TIMING_ENABLED=1 (step_timing.py),
+# preserving the default 39-tool contract.
+def timing_summary(
+    run_id: str | None = None,
+    wave_id: str | None = None,
+    slice_id: str | None = None,
+) -> dict:
+    """Query per-category step timing shares and automatic bottlenecks (GET /api/v1/timings/summary).
+    Flags bottleneck=true when any category consumes >= 40% of measured wall-clock time; open/unmeasured
+    spans remain null and are counted separately. Read-only: any signed-in caller.
+    """
+    from hub_mcp import step_timing as _step_timing
+
+    return _step_timing.timing_summary(run_id, wave_id, slice_id)
+
+
+from hub_mcp import step_timing as _step_timing_mod  # noqa: E402
+
+if _step_timing_mod.enabled():
+    mcp.tool()(timing_summary)
+
+
 # Spec 0082: opt-in zero-collision synergy tools, registered only with HUB_MCP_SYNERGY_ENABLED=1 (synergy.py),
 # preserving the default 39-tool contract.
 def lease_list(repo: str | None = None) -> dict:

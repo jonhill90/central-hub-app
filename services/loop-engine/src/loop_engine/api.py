@@ -411,6 +411,7 @@ from .handoffs import LIST_DEFAULT as HANDOFFS_DEFAULT
 from .handoffs import LIST_MAX as HANDOFFS_MAX
 from .handoffs import resume_payload
 from .box_score import BoxScoreStore
+from .step_timing import StepTimingStore
 from .intake import IntakeInvalid, IntakeStore
 from .tool_mastery import ToolMasteryInvalid, ToolMasteryStore
 from .effort_router import EffortRouterInvalid, route_effort
@@ -618,6 +619,10 @@ def _mcp_route_allowed(method: str, parts: list[str]) -> tuple[bool, bool]:
         return True, False
     if parts == ["api", "v1", "receipts", "run"] and method == "POST":
         return True, True
+    if parts == ["api", "v1", "timings", "summary"] and method == "GET":
+        return True, False
+    if parts == ["api", "v1", "timings", "span"] and method == "POST":
+        return True, True
     return False, False
 
 
@@ -761,6 +766,7 @@ def make_handler(
     mastery_factory: Callable[[], ToolMasteryStore] | None = None,
     trigger_bus: TriggerBus | None = None,
     box_score_factory: Callable[[], BoxScoreStore] | None = None,
+    step_timing_factory: Callable[[], StepTimingStore] | None = None,
 ) -> type:
     boxes = box_controller if box_controller is not None else BoxController()
     ttys = tty_sessions if tty_sessions is not None else TtySessions(boxes, store_factory=workbench_factory)  # off
@@ -972,6 +978,10 @@ def make_handler(
                 return self._receipt_run(method)
             if parts == ["api", "v1", "agents", "box-score"]:
                 return self._agent_box_score(method, url.query)
+            if parts == ["api", "v1", "timings", "span"]:
+                return self._timing_span(method)
+            if parts == ["api", "v1", "timings", "summary"]:
+                return self._timing_summary(method, url.query)
             if parts[:1] == ["workbench"] and len(parts) >= 2 and parts[1] in SYNERGY_COLLECTIONS:  # spec 0082
                 return self._synergy(method, parts[1], parts[2:], url.query)
             if parts[:2] == ["workbench", "box-templates"]:
@@ -2014,6 +2024,41 @@ def make_handler(
                     agent_id=agent_id,
                     task_class=task_class,
                     include_stale=include_stale,
+                )
+            return self._send(200, result)
+
+        # --- end-to-end step timing & bottleneck detection (W28-S2) ---------------------------------------------------
+
+        def _timing_span(self, method: str) -> None:
+            if method != "POST":
+                raise _Refused(405, "method not allowed")
+            if step_timing_factory is None:
+                raise _Refused(503, "step timing store is off: serve was started without a step timing store")
+            actor = self._verified_actor()
+            body = self._body(limit=MAX_BODY)
+            try:
+                with contextlib.closing(step_timing_factory()) as store:
+                    result = store.upsert_span(body, actor=actor)
+            except ValueError as exc:
+                raise _Refused(400, str(exc)) from None
+            return self._send(201, result)
+
+        def _timing_summary(self, method: str, query: str) -> None:
+            if method != "GET":
+                raise _Refused(405, "method not allowed")
+            if self.headers.get("Content-Length", "0") not in ("", "0"):
+                self.close_connection = True
+            if step_timing_factory is None:
+                raise _Refused(503, "step timing store is off: serve was started without a step timing store")
+            params = urllib.parse.parse_qs(query, keep_blank_values=True)
+            unknown = set(params) - {"run_id", "wave_id", "slice_id"}
+            if unknown or any(len(v) != 1 for v in params.values()):
+                raise _Refused(400, "the query takes run_id, wave_id and slice_id, once each")
+            with contextlib.closing(step_timing_factory()) as store:
+                result = store.get_summary(
+                    run_id=params.get("run_id", [None])[0],
+                    wave_id=params.get("wave_id", [None])[0],
+                    slice_id=params.get("slice_id", [None])[0],
                 )
             return self._send(200, result)
 
@@ -3126,6 +3171,7 @@ def make_server(
     mastery_factory: Callable[[], ToolMasteryStore] | None = None,
     trigger_bus: TriggerBus | None = None,
     box_score_factory: Callable[[], BoxScoreStore] | None = None,
+    step_timing_factory: Callable[[], StepTimingStore] | None = None,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
@@ -3157,7 +3203,7 @@ def make_server(
                      connector_executor, scheduler, tty_sessions, watch_relay, marketplace_import,
                      signals_factory, signal_transport, signal_system1, synergy_factory, mcp_token, intake_factory,
                      mastery_factory, trigger_bus,
-                     box_score_factory),
+                     box_score_factory, step_timing_factory),
     )
     server.daemon_threads = True
     return server

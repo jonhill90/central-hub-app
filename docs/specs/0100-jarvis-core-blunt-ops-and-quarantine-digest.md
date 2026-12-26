@@ -19,7 +19,7 @@ Operators need a zero-flattery, stdlib-only ops assistant surface inside `servic
 
 - **Portable SQLite FTS5 + edge store** (`services/loop-engine/src/loop_engine/jarvis.py`):
   - Uses Python stdlib `sqlite3` with FTS5 (`jarvis_memory_fts`), `jarvis_nodes`, `jarvis_edges`, and `jarvis_candidates`.
-  - DB path configured via `JARVIS_DB_PATH` (default inside system temp dir).
+  - DB path configured via `JARVIS_DB_PATH` (default: `$XDG_STATE_HOME/central-hub/jarvis.db` or `~/.local/state/central-hub/jarvis.db`, directory `0o700`, file `0o600`).
   - Optional Mem0/Qdrant enrichment hook via `JARVIS_MEM0_ENDPOINT` / `JARVIS_QDRANT_URL` degrades cleanly when unset.
 - **4 MVP HTTP endpoints** in `services/loop-engine/src/loop_engine/api.py`:
   - `GET /api/v1/jarvis/brief`: returns blunt ops triage (`health`, `open_prs`, `ci_latency`, `pending_asks`, `quarantine_count`) under `[Result | Proof | Decision Needed]`.

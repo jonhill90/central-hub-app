@@ -127,13 +127,24 @@ export function scrubSecrets(input: string, extraSecrets?: readonly string[]): s
   return out
 }
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
+const CLUSTER_SUFFIXES = ['.svc', '.svc.cluster.local']
+
 function resolveLoopEngineUrl(env: Record<string, string | undefined> = process.env): string | null {
   const raw = env.LOOP_ENGINE_API_URL?.trim()
   if (!raw) return null
   try {
     const parsed = new URL(raw)
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
-    if (parsed.username || parsed.password) return null
+    if (parsed.username || parsed.password || parsed.search || parsed.hash) return null
+    const host = parsed.hostname.toLowerCase()
+    if (!host) return null
+    const allowed =
+      parsed.protocol === 'https:' ||
+      (parsed.protocol === 'http:' &&
+        (LOOPBACK_HOSTS.has(host) ||
+          host === 'loop-engine' ||
+          CLUSTER_SUFFIXES.some((suffix) => host.endsWith(suffix))))
+    if (!allowed) return null
     return parsed.origin
   } catch {
     return null
@@ -190,7 +201,7 @@ const defaultAgyStatusAdapter: ScreenSourceAdapter = {
       signal: AbortSignal.timeout(TIMEOUT_MS),
     })
     if (!res.ok) {
-      return []
+      throw new Error(`upstream_${res.status}`)
     }
     const data = (await res.json()) as Record<string, unknown>
     const connected = data.status === 'connected' || data.status === 'cli_available'
@@ -198,23 +209,29 @@ const defaultAgyStatusAdapter: ScreenSourceAdapter = {
     if (!connected && !isMeasured) {
       return []
     }
+    const configuredToken = readBearerToken(env)
+    const extraSecrets = configuredToken ? [configuredToken] : undefined
     const now = new Date().toISOString()
     const summary =
       data.usage && typeof data.usage === 'object' && typeof (data.usage as Record<string, unknown>).summary === 'string'
-        ? scrubSecrets(String((data.usage as Record<string, unknown>).summary))
+        ? scrubSecrets(String((data.usage as Record<string, unknown>).summary), extraSecrets)
         : 'Harness status reported.'
     const tileStatus: ScreenStatus =
       connected && isMeasured ? 'live' : connected ? 'unmeasured' : 'offline'
     const tileProvenance: ScreenProvenance =
       connected && isMeasured ? 'measured_live' : connected ? 'unmeasured' : 'offline'
     const reason =
-      typeof data.reason === 'string' ? scrubSecrets(data.reason) : connected && isMeasured ? undefined : 'not_connected'
+      typeof data.reason === 'string'
+        ? scrubSecrets(data.reason, extraSecrets)
+        : connected && isMeasured
+          ? undefined
+          : 'not_connected'
     const agyTile: ScreenTile = {
       id: 'tile-agy-terminal',
       agentId: 'orchestrator',
       agentName: 'Antigravity Runner',
       role: 'Coordinator',
-      laneLabel: typeof data.worker_id === 'string' ? scrubSecrets(data.worker_id) : 'agy-main',
+      laneLabel: typeof data.worker_id === 'string' ? scrubSecrets(data.worker_id, extraSecrets) : 'agy-main',
       sourceKind: 'terminal_pty',
       status: tileStatus,
       provenance: tileProvenance,
@@ -222,10 +239,13 @@ const defaultAgyStatusAdapter: ScreenSourceAdapter = {
       host: 'loop-engine',
       target: 'pty/agy-orchestrator',
       contextFillPct: null,
-      previewLines: sanitizePreviewLines([
-        `status: ${typeof data.status === 'string' ? scrubSecrets(data.status) : 'unknown'}`,
-        summary,
-      ]),
+      previewLines: sanitizePreviewLines(
+        [
+          `status: ${typeof data.status === 'string' ? scrubSecrets(data.status, extraSecrets) : 'unknown'}`,
+          summary,
+        ],
+        extraSecrets,
+      ),
       lastUpdated: now,
       ...(reason ? { reason } : {}),
     }

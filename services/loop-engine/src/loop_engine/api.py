@@ -928,6 +928,10 @@ def make_handler(
                             "code": "verified_actor_required",
                         })
             if parts == ["workbench", "harness", "packs", "telemetry"]:
+                if not self._worker_only:
+                    self.close_connection = True
+                    return self._send(401, {"error": "worker token required for harness pack telemetry"},
+                                      {"WWW-Authenticate": 'Bearer realm="loop-engine"'})
                 if method != "POST":
                     raise _Refused(405, "method not allowed")
                 if url.query:
@@ -940,6 +944,10 @@ def make_handler(
             if parts[:2] == ["workbench", "harness"]:
                 return self._harness(method, parts[2:], url.query)
             if parts == ["api", "v1", "packs", "telemetry"]:
+                if self._worker_only:
+                    self.close_connection = True
+                    return self._send(401, {"error": "api token required for pack telemetry"},
+                                      {"WWW-Authenticate": 'Bearer realm="loop-engine"'})
                 if method != "POST":
                     raise _Refused(405, "method not allowed")
                 if url.query:
@@ -1052,15 +1060,32 @@ def make_handler(
                         ]
                         if agy_workers:
                             primary = agy_workers[0]
+                            probed_models: list[str] = []
+                            if isinstance(live_tel, dict):
+                                for item in live_tel.get("items") or []:
+                                    if isinstance(item, dict) and isinstance(item.get("model"), str) and item["model"].strip():
+                                        probed_models.append(item["model"].strip())
+                                    elif (
+                                        isinstance(item, dict)
+                                        and item.get("kind") == "model"
+                                        and isinstance(item.get("name"), str)
+                                        and item["name"].strip()
+                                    ):
+                                        probed_models.append(item["name"].strip())
+                            is_measured = bool(
+                                isinstance(live_tel, dict)
+                                and live_tel.get("status") == "live"
+                                and live_tel.get("fresh", True)
+                            )
                             return self._send(200, {
                                 **status,
                                 "status": "connected",
                                 "connected": True,
-                                "measured": True,
+                                "measured": is_measured,
                                 "mode": "remote-worker",
                                 "worker_id": primary["worker_id"],
                                 "workers_online": len(agy_workers),
-                                "models": ["gemini-4-neon", "gemini-4-helium", "gemini-2.5-flash"],
+                                "models": probed_models,
                                 "live_telemetry": live_tel,
                             })
                     is_loopback = status.get("conversations_api", {}).get("status") == "connected"
@@ -1080,8 +1105,8 @@ def make_handler(
                             raise _Refused(503, WORKBENCH_OFF)
                         body = self._body(WORKBENCH_MAX_BODY)
                         prompt = body.get("prompt")
-                        if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 400_000:
-                            raise _Refused(400, "prompt must be a non-empty string (<= 400000 chars)")
+                        if not isinstance(prompt, str) or not prompt.strip() or "\x00" in prompt or len(prompt) > 400_000:
+                            raise _Refused(400, "prompt must be a non-empty string (<= 400000 chars) without NUL bytes")
                         model = body.get("model")
                         if model is not None:
                             if not isinstance(model, str) or not model.strip() or model.startswith("-") or not AGY_MODEL_RE.fullmatch(model.strip()):

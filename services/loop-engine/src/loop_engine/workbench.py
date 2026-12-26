@@ -1891,6 +1891,36 @@ def _allow_new_change_kinds(db: sqlite3.Connection) -> None:
     db.execute("COMMIT")
 
 
+def _allow_new_harnesses(db: sqlite3.Connection) -> None:
+    """W38-S1: a SQLite file made before antigravity/hermes/claude-code/codex has the old 3-harness CHECK on
+    harness_jobs, which SQLite cannot alter; rebuild the table in a transaction preserving rows and its index."""
+    row = db.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'harness_jobs'").fetchone()
+    if row is None or all(
+        word in row["sql"] for word in ("'antigravity'", "'hermes'", "'claude-code'", "'codex'")
+    ):
+        return
+    create = SQLITE_WORKBENCH_SCHEMA.split("CREATE TABLE IF NOT EXISTS harness_jobs (", 1)[1].split(");", 1)[0]
+    db.execute("PRAGMA foreign_keys = OFF")
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            db.execute(f"CREATE TABLE harness_jobs_w38 ({create})")
+            cols = [r["name"] for r in db.execute("PRAGMA table_info(harness_jobs)")]
+            col_list = ", ".join(cols)
+            db.execute(f"INSERT INTO harness_jobs_w38 ({col_list}) SELECT {col_list} FROM harness_jobs ORDER BY rowid")
+            db.execute("DROP TABLE harness_jobs")
+            db.execute("ALTER TABLE harness_jobs_w38 RENAME TO harness_jobs")
+            db.execute("CREATE INDEX IF NOT EXISTS harness_jobs_queue ON harness_jobs (status, harness, created_at)")
+            if db.execute("PRAGMA foreign_key_check").fetchall():
+                raise sqlite3.IntegrityError("foreign key check failed")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+        db.execute("COMMIT")
+    finally:
+        db.execute("PRAGMA foreign_keys = ON")
+
+
 def _iso(value: datetime.datetime) -> str:
     # One fixed-width UTC form, the policy ledger's, so SQLite's text comparison is time order.
     return value.astimezone(datetime.timezone.utc).isoformat(timespec="microseconds")
@@ -1921,6 +1951,7 @@ class SqliteWorkbenchStore(WorkbenchStore):
             _allow_auth_required(self._db)
             _allow_new_change_kinds(self._db)
             _allow_new_connector_kinds(self._db)
+            _allow_new_harnesses(self._db)
         except sqlite3.Error as exc:
             raise WorkbenchError(f"the workbench store cannot be opened ({exc.__class__.__name__})") from None
 

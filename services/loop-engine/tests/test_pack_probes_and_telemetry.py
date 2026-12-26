@@ -179,6 +179,24 @@ def test_http_pack_telemetry_and_widget_enrichment(tmp_path: Path, monkeypatch) 
         assert _http(port, "POST", "/workbench/harness/packs/telemetry", {"worker_id": "w1", "packs": []})[0] == 401
         assert _http(port, "POST", "/api/v1/packs/telemetry", {"worker_id": "w1", "packs": []})[0] == 401
 
+        # Strict credential separation:
+        # - ADMIN_TOKEN rejected (401) on worker route /workbench/harness/packs/telemetry
+        assert _http(
+            port,
+            "POST",
+            "/workbench/harness/packs/telemetry",
+            {"worker_id": "workstation-1", "packs": []},
+            token=ADMIN_TOKEN,
+        )[0] == 401
+        # - WORKER_TOKEN rejected (401) on API route /api/v1/packs/telemetry
+        assert _http(
+            port,
+            "POST",
+            "/api/v1/packs/telemetry",
+            {"worker_id": "workstation-1", "packs": []},
+            token=WORKER_TOKEN,
+        )[0] == 401
+
         # Worker bearer token accepted on primary c1 HTTPRoute path POST /workbench/harness/packs/telemetry
         status, body = _http(
             port,
@@ -201,7 +219,7 @@ def test_http_pack_telemetry_and_widget_enrichment(tmp_path: Path, monkeypatch) 
         assert status == 200
         assert body is not None and body["accepted"] == 1
 
-        # Worker bearer token also accepted on alias POST /api/v1/packs/telemetry
+        # API bearer token accepted on POST /api/v1/packs/telemetry
         alias_status, alias_body = _http(
             port,
             "POST",
@@ -218,7 +236,7 @@ def test_http_pack_telemetry_and_widget_enrichment(tmp_path: Path, monkeypatch) 
                     }
                 ],
             },
-            token=WORKER_TOKEN,
+            token=ADMIN_TOKEN,
         )
         assert alias_status == 200
         assert alias_body is not None and alias_body["accepted"] == 1
@@ -272,12 +290,49 @@ def test_http_remote_agy_status_dispatch_and_job_read(tmp_path: Path, monkeypatc
         )
         assert reg_status == 200
 
-        # Status switches to remote-worker connected
+        # Status switches to remote-worker connected WITHOUT fabricating models or measured=True
         status, data = _http(port, "GET", "/api/v1/harnesses/agy/status", token=ADMIN_TOKEN)
         assert status == 200 and data is not None
         assert data["connected"] is True
+        assert data["measured"] is False
+        assert data["models"] == []
         assert data["mode"] == "remote-worker"
         assert data["worker_id"] == "ws-agy-1"
+
+        # Pushing probed antigravity telemetry populates measured=True and probed models
+        tel_status, _ = _http(
+            port,
+            "POST",
+            "/workbench/harness/packs/telemetry",
+            {
+                "worker_id": "ws-agy-1",
+                "packs": [
+                    {
+                        "pack_id": "antigravity",
+                        "status": "live",
+                        "latency_ms": 18,
+                        "summary": "agy ready",
+                        "items": [{"kind": "model", "name": "probed-model-1"}],
+                    }
+                ],
+            },
+            token=WORKER_TOKEN,
+        )
+        assert tel_status == 200
+        status, data = _http(port, "GET", "/api/v1/harnesses/agy/status", token=ADMIN_TOKEN)
+        assert status == 200 and data is not None
+        assert data["measured"] is True
+        assert data["models"] == ["probed-model-1"]
+
+        # Prompt containing NUL byte rejected with HTTP 400
+        nul_status, _ = _http(
+            port,
+            "POST",
+            "/api/v1/harnesses/agy/conversations",
+            {"prompt": "hello\x00world"},
+            token=ADMIN_TOKEN,
+        )
+        assert nul_status == 400
 
         # Enqueue prompt
         status, queued = _http(
@@ -321,3 +376,141 @@ def test_http_remote_agy_status_dispatch_and_job_read(tmp_path: Path, monkeypatc
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_sqlite_migrates_old_3_harness_jobs_check(tmp_path: Path) -> None:
+    import sqlite3
+
+    db = tmp_path / "legacy.db"
+    conn = sqlite3.connect(str(db))
+    conn.execute(
+        """
+        CREATE TABLE harness_jobs (
+          job_id           TEXT PRIMARY KEY CHECK (length(job_id) BETWEEN 11 AND 67),
+          job_kind         TEXT NOT NULL CHECK (job_kind IN ('chat', 'loop_step')),
+          harness          TEXT NOT NULL CHECK (harness IN ('claude-acpx', 'codex-acpx', 'gemini-acpx')),
+          agent_id         TEXT NOT NULL CHECK (length(agent_id) BETWEEN 1 AND 64),
+          thread_id        TEXT,
+          run_id           TEXT,
+          step_id          TEXT CHECK (step_id IS NULL OR length(step_id) BETWEEN 1 AND 128),
+          status           TEXT NOT NULL DEFAULT 'queued'
+                           CHECK (status IN ('queued', 'claimed', 'running', 'completed', 'failed', 'cancelled', 'expired')),
+          prompt_text      TEXT NOT NULL CHECK (length(prompt_text) BETWEEN 1 AND 400000),
+          context_json     TEXT NOT NULL DEFAULT '{}' CHECK (json_type(context_json) = 'object'),
+          result_text      TEXT CHECK (result_text IS NULL OR length(result_text) <= 64000),
+          error_text       TEXT CHECK (error_text IS NULL OR length(error_text) <= 1000),
+          tokens_in        INTEGER NOT NULL DEFAULT 0 CHECK (tokens_in >= 0),
+          tokens_out       INTEGER NOT NULL DEFAULT 0 CHECK (tokens_out >= 0),
+          duration_ms      INTEGER NOT NULL DEFAULT 0 CHECK (duration_ms >= 0),
+          claimed_by       TEXT,
+          lease_expires_at TEXT,
+          heartbeat_at     TEXT,
+          created_at       TEXT NOT NULL,
+          updated_at       TEXT NOT NULL,
+          completed_at     TEXT,
+          CHECK ((status IN ('queued', 'expired', 'cancelled')) OR claimed_by IS NOT NULL),
+          CHECK ((status IN ('completed', 'failed', 'cancelled', 'expired')) = (completed_at IS NOT NULL))
+        )
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO harness_jobs (
+          job_id, job_kind, harness, agent_id, status, prompt_text, created_at, updated_at
+        ) VALUES ('hj-00000001', 'chat', 'claude-acpx', 'legacy-agent', 'queued', 'keep me',
+                  '2026-01-01T00:00:00.000000+00:00', '2026-01-01T00:00:00.000000+00:00')
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    store = SqliteWorkbenchStore(db)
+    try:
+        # Existing row preserved (including prompt_text in DB, which get_job omits)
+        preserved = harness_dispatch.get_job(store, "hj-00000001")
+        assert preserved["harness"] == "claude-acpx"
+        assert preserved["agent_id"] == "legacy-agent"
+        raw_row = store._db.execute(
+            "SELECT prompt_text FROM harness_jobs WHERE job_id = 'hj-00000001'"
+        ).fetchone()
+        assert raw_row is not None and raw_row["prompt_text"] == "keep me"
+        idx_row = store._db.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'harness_jobs_queue'"
+        ).fetchone()
+        assert idx_row is not None
+        # New harness antigravity succeeds
+        created = harness_dispatch.enqueue_job(
+            store,
+            job_kind="chat",
+            harness="antigravity",
+            agent_id="agy-remote",
+            prompt_text="migrated ok",
+            context={},
+        )
+        assert created["harness"] == "antigravity"
+    finally:
+        store.close()
+
+
+def test_harness_worker_execute_rejects_nul_byte(tmp_path: Path) -> None:
+    worker = harness_worker.HarnessWorker(
+        client=None,  # type: ignore[arg-type]
+        worker_id="w-test",
+        harnesses=["antigravity"],
+        template=harness_worker.DEFAULT_TEMPLATE,
+        workdir=str(tmp_path),
+    )
+    status, result, error = worker._execute(
+        {"job_id": "hj-00000002", "harness": "antigravity", "prompt_text": "bad\x00prompt"},
+        threading.Event(),
+    )
+    assert status == "failed"
+    assert result is None
+    assert error is not None and "NUL" in error
+
+
+def test_openbao_and_local_gpu_status_honesty(monkeypatch) -> None:
+    monkeypatch.setenv("OPENBAO_ADDR", "http://127.0.0.1:8200")
+    for code in (503, 429, 472, 473):
+        with patch.object(pack_probes, "_http_get_json", return_value=(code, None, f"http_{code}", 5)):
+            assert pack_probes._probe_openbao(1.0)["status"] == "degraded"
+    with patch.object(pack_probes, "_http_get_json", return_value=(200, {"sealed": False}, "", 5)):
+        assert pack_probes._probe_openbao(1.0)["status"] == "live"
+
+    monkeypatch.setenv("LOCAL_GPU_URL", "http://127.0.0.1:8080")
+    for bad_body in ("<html>login</html>", {"error": "not models"}, {"data": "not-a-list"}, []):
+        with patch.object(pack_probes, "_http_get_json", return_value=(200, bad_body, "", 7)):
+            assert pack_probes._probe_local_gpu(1.0)["status"] == "degraded"
+    with patch.object(pack_probes, "_http_get_json", return_value=(200, {"data": [{"id": "m1"}]}, "", 7)):
+        ok = pack_probes._probe_local_gpu(1.0)
+        assert ok["status"] == "live"
+        assert "1 model" in ok["summary"]
+
+
+def test_pack_probes_scrubs_paths_and_private_hostnames(monkeypatch) -> None:
+    monkeypatch.setattr(pack_probes.shutil, "which", lambda name: "/usr/bin/claude" if name == "claude" else None)
+    raw = (
+        "err /Users/alice/secret /home/bob/key C:\\Users\\carol\\cfg "
+        "host=node1.internal app.local box.lan gpu.ts.net router.home.arpa"
+    )
+    fake = subprocess.CompletedProcess(args=["/usr/bin/claude", "--version"], returncode=1, stdout="", stderr=raw)
+    with patch.object(pack_probes.subprocess, "run", return_value=fake):
+        res = pack_probes._probe_claude_code(1.0)
+    summary = res["summary"]
+    for leaked in ("/Users/alice", "/home/bob", "C:\\Users\\carol", "node1.internal", "app.local", "box.lan", "gpu.ts.net", "router.home.arpa"):
+        assert leaked not in summary
+    assert "[PATH_REDACTED]" in summary or "[HOST_REDACTED]" in summary
+
+
+def test_obsidian_notebook_enforces_timeout(tmp_path: Path, monkeypatch) -> None:
+    (tmp_path / "a.md").write_text("# a\n", encoding="utf-8")
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "b.md").write_text("# b\n", encoding="utf-8")
+    monkeypatch.setenv("OBSIDIAN_NOTEBOOK_DIR", str(tmp_path))
+
+    ticks = iter([0.0, 0.0, 0.5, 1.0, 2.0])
+    with patch.object(pack_probes.time, "monotonic", side_effect=lambda: next(ticks, 5.0)):
+        res = pack_probes._probe_obsidian_notebook(0.1)
+    assert res["status"] == "degraded"
+    assert "truncated" in res["summary"].lower()

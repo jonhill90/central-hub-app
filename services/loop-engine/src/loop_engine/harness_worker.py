@@ -297,6 +297,8 @@ class HarnessWorker:
         prompt = job.get("prompt_text") or ""
         context = job.get("context") if isinstance(job.get("context"), dict) else {}
         model_hint = context.get("model_hint") if isinstance(context.get("model_hint"), str) else None
+        if "\x00" in prompt:
+            return "failed", None, "the harness prompt contained a NUL byte"
         try:
             argv, stdin_text = build_harness_invocation(self.template, job["harness"], prompt, model_hint=model_hint)
         except WorkerError as exc:
@@ -305,7 +307,7 @@ class HarnessWorker:
             child = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      cwd=self.workdir, shell=False, text=True, encoding="utf-8", errors="replace",
                                      start_new_session=True)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             return "failed", None, f"the harness command could not start ({exc.__class__.__name__})"
         with self._child_lock:
             self._child = child

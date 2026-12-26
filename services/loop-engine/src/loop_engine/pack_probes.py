@@ -73,8 +73,23 @@ def _iso_now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+_PERSONAL_PATH_RE = re.compile(
+    r"(?:/Users/[^/\s'\"]+|/home/[^/\s'\"]+|[A-Za-z]:\\Users\\[^\\\s'\"]+)"
+)
+_PRIVATE_HOST_RE = re.compile(
+    r"\b(?:[A-Za-z0-9-]+\.)+(?:internal|local|lan|ts\.net|home\.arpa)\b",
+    re.I,
+)
+
+
+def _scrub_private_refs(text: str) -> str:
+    cleaned = _PERSONAL_PATH_RE.sub("[PATH_REDACTED]", text)
+    cleaned = _PRIVATE_HOST_RE.sub("[HOST_REDACTED]", cleaned)
+    return cleaned
+
+
 def _clean(text: str, limit: int = MAX_SUMMARY_CHARS) -> str:
-    return scrub_text(" ".join((text or "").split()))[:limit]
+    return _scrub_private_refs(scrub_text(" ".join((text or "").split())))[:limit]
 
 
 def _first_line(text: str, limit: int = 80) -> str:
@@ -469,9 +484,18 @@ def _probe_local_gpu(timeout: float) -> dict[str, Any]:
         )
     code, body, err, ms = _http_get_json(f"{base}/v1/models", timeout)
     if code == 200:
-        count = 0
-        if isinstance(body, dict) and isinstance(body.get("data"), list):
-            count = len(body["data"])
+        if not isinstance(body, dict) or not isinstance(body.get("data"), list):
+            return _result(
+                "local-gpu",
+                "degraded",
+                latency_ms=ms,
+                summary="Local GPU responded HTTP 200 with invalid /v1/models JSON shape",
+                metrics=[
+                    {"label": "HTTP", "value": "200", "tone": "warn"},
+                    {"label": "Models", "value": "invalid", "tone": "warn"},
+                ],
+            )
+        count = len(body["data"])
         return _result(
             "local-gpu",
             "live",
@@ -544,7 +568,7 @@ def _probe_tailscale_dns(timeout: float) -> dict[str, Any]:
 
 
 def _probe_openbao(timeout: float) -> dict[str, Any]:
-    return _probe_env_http("openbao", "OPENBAO_ADDR", "/v1/sys/health", timeout, display_name="OpenBao", ok_statuses=(200, 429, 472, 473, 501, 503))
+    return _probe_env_http("openbao", "OPENBAO_ADDR", "/v1/sys/health", timeout, display_name="OpenBao", ok_statuses=(200,))
 
 
 def _probe_keycloak(timeout: float) -> dict[str, Any]:
@@ -552,8 +576,8 @@ def _probe_keycloak(timeout: float) -> dict[str, Any]:
 
 
 def _probe_obsidian_notebook(timeout: float) -> dict[str, Any]:
-    del timeout
     started = time.monotonic()
+    deadline = started + max(0.0, float(timeout))
     raw_dir = (os.environ.get("OBSIDIAN_NOTEBOOK_DIR") or "").strip()
     if not raw_dir:
         return _result(
@@ -573,12 +597,27 @@ def _probe_obsidian_notebook(timeout: float) -> dict[str, Any]:
             metrics=[{"label": "Vault", "value": "missing", "tone": "error"}],
         )
     note_count = 0
+    timed_out = False
     for _root, dirs, files in os.walk(vault):
+        if time.monotonic() >= deadline:
+            timed_out = True
+            break
         dirs[:] = [d for d in dirs if not d.startswith(".")]
         note_count += sum(1 for name in files if name.endswith(".md"))
         if note_count >= 5000:
             break
     ms = int((time.monotonic() - started) * 1000)
+    if timed_out:
+        return _result(
+            "obsidian-notebook",
+            "degraded",
+            latency_ms=ms,
+            summary=f"Notebook vault scan truncated at timeout ({note_count}+ markdown note(s))",
+            metrics=[
+                {"label": "Notes", "value": f"{note_count}+", "tone": "warn"},
+                {"label": "Status", "value": "truncated", "tone": "warn"},
+            ],
+        )
     return _result(
         "obsidian-notebook",
         "live",

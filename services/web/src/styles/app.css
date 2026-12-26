@@ -814,7 +814,6 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 .wb-empty h2 { margin: 4px 0 0; }
 .wb-empty p { max-width: 54ch; margin: 0 0 6px; }
 .wb-scrim { position: fixed; inset: 0; z-index: 40; background: var(--bg); opacity: .72; }
-.wb-slide { position: fixed; top: 0; right: 0; bottom: 0; z-index: 41; width: min(460px, 100vw); display: flex; flex-direction: column; overflow-y: auto; background: var(--surface); border-left: 1px solid var(--border); box-shadow: var(--shadow-sm); }
 .wb-sh { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--border-subtle); }
 .wb-sh > div { flex: 1; min-width: 0; }
 .wb-sh h2 { margin: 0; font-size: 17px; }

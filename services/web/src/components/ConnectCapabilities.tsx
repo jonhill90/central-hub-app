@@ -322,10 +322,7 @@ export function ConnectorDrawer({ form, taken, vault, onVault, onClose, onSaved,
   const first = useRef<HTMLSelectElement>(null)
   useEffect(() => {
     first.current?.focus()
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [])
   const set = <K extends keyof ConnectorForm>(k: K, v: ConnectorForm[K]) => { setF((x) => ({ ...x, [k]: v })); setErr(null) }
   async function save(andTest: boolean) {
     const typed = writable ? key : ''

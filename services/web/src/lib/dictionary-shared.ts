@@ -16,6 +16,8 @@ export interface DictCard {
   /** Spec 0060: the draw key of the owner's own routine that draws this card ('' for a concept picture), and for a
    *  paper term drawn by a word's routine, that word's number. */
   visual: string; visualFrom: number | null
+  /** Spec 0098: true when this card's normalized label appears in more than one domain context across the full catalog. */
+  multiContext?: boolean
 }
 export interface VocabHit { word: string; pages: number[]; exact: boolean }
 export interface DictResult {

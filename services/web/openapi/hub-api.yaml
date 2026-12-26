@@ -3056,6 +3056,7 @@ components:
         seed: {type: integer, minimum: 0}
         visual: {type: string, description: "spec 0060: the draw key of the notebook routine that draws this card (a word's own, or for a paper term the word it matches), empty for a concept picture"}
         visualFrom: {type: [integer, 'null'], minimum: 1, maximum: 1453, description: "spec 0060: for a paper term drawn by a word's routine, that word's number"}
+        multiContext: {type: boolean, description: "spec 0098: true when this card's normalized label appears in more than one domain context across the full catalog"}
     DictionaryPage:
       type: object
       additionalProperties: false

@@ -81,6 +81,12 @@ describe('SPEC-0098: context-aware reconciliation', () => {
       expect(matches.length, term).toBeGreaterThanOrEqual(2)
       expect(new Set(matches.map((c) => normalizeDomainContext(c.category))).size, term).toBe(matches.length)
     }
+    const multiFlaggedLabels = new Set(CARDS.filter((c) => c.multiContext).map((c) => normalizeLabel(c.term)))
+    expect(multiFlaggedLabels.size).toBe(POLYSEMOUS_LABELS.size)
+    expect(multiFlaggedLabels.size).toBe(RECONCILIATION.polysemousLabelCount)
+    for (const c of CARDS) {
+      expect(c.multiContext, c.key).toBe(POLYSEMOUS_LABELS.has(normalizeLabel(c.term)))
+    }
   })
 })
 
@@ -187,5 +193,24 @@ describe('SPEC-0098: dictionary UI controls, FlowPacketBadge, and CSS tokens', (
     expect(css).toMatch(/\.dv-pager \{[^}]*position: sticky; bottom: 0;/)
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{ \.fpb-packet/)
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{ \.ui-modal-panel/)
+    expect(css).not.toMatch(/^\.wb-slide\b/m)
+
+    const modalSrc = readFileSync(path.join('src', 'components', 'ui', 'Modal.tsx'), 'utf8')
+    expect(modalSrc).toContain('panelRef')
+    expect(modalSrc).toContain("e.key === 'Tab'")
+    expect(modalSrc).toContain('e.shiftKey')
+    expect(modalSrc).toContain('last.focus()')
+    expect(modalSrc).toContain('first.focus()')
+
+    const explorerSrc = readFileSync(path.join('src', 'components', 'dictionary', 'DictionaryExplorer.tsx'), 'utf8')
+    expect(explorerSrc).toContain('const skipDebounce = useRef(false)')
+    expect(explorerSrc).toContain('if (skipDebounce.current) { skipDebounce.current = false; return }')
+    expect(explorerSrc).toContain("if (q !== '') skipDebounce.current = true")
+    expect(explorerSrc).toContain('c.multiContext')
+    expect(explorerSrc).not.toContain('polyOnPage')
+
+    for (const f of ['ConnectCapabilities.tsx', 'ConnectorRunAction.tsx']) {
+      expect(readFileSync(path.join('src', 'components', f), 'utf8'), f).not.toContain("e.key === 'Escape'")
+    }
   })
 })

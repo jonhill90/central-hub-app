@@ -5,10 +5,10 @@
 // index: every page of arXiv:2608.21156v2 each word is on.
 // Spec 0098: opens entries in the shared centered <Modal>, adds a Tile <-> Animated Table View toggle with inline
 // animated visuals, renders specific source citations, and keeps bottom pagination sticky and discoverable.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, FileText, LayoutGrid, Pause, Play, RotateCcw, Search, Table2 } from 'lucide-react'
 import { FAMILY_LABELS, type VisualSpec } from '@/lib/dictionary-visual-engine'
-import { formatSourceCitation, normalizeLabel, pageList, polysemousLabels, type DictCard, type DictResult, type DictSource } from '@/lib/dictionary-shared'
+import { formatSourceCitation, pageList, type DictCard, type DictResult, type DictSource } from '@/lib/dictionary-shared'
 import { Modal } from '@/components/ui/Modal'
 import { AnimatedTermVisual } from './AnimatedTermVisual'
 import { FlowPacketBadge } from './FlowPacketBadge'
@@ -60,7 +60,7 @@ export function DictionaryCardView({ c, onOpen }: { c: DictCard; onOpen?: (c: Di
   )
 }
 
-function DictionaryTableView({ cards, onOpen, polyOnPage }: { cards: readonly DictCard[]; onOpen: (c: DictCard) => void; polyOnPage: ReadonlySet<string> }) {
+function DictionaryTableView({ cards, onOpen }: { cards: readonly DictCard[]; onOpen: (c: DictCard) => void }) {
   return (
     <div className="dv-table-wrap card" role="region" aria-label="Dictionary table view">
       <table className="dv-table">
@@ -75,9 +75,7 @@ function DictionaryTableView({ cards, onOpen, polyOnPage }: { cards: readonly Di
           </tr>
         </thead>
         <tbody>
-          {cards.map((c) => {
-            const isPoly = polyOnPage.has(normalizeLabel(c.term))
-            return (
+          {cards.map((c) => (
               <tr key={c.key} className={`dv-row dv-src-${c.source}`}>
                 <td className="dv-td-vis">
                   <div className="dv-inline-vis">
@@ -88,7 +86,7 @@ function DictionaryTableView({ cards, onOpen, polyOnPage }: { cards: readonly Di
                 <td className="dv-td-term">
                   <div className="dv-row-title">
                     <button type="button" className="dv-row-link" onClick={() => onOpen(c)}>{c.term}</button>
-                    {isPoly && <span className="chip dv-poly" title="Multiple meanings across domain contexts">multi-context</span>}
+                    {c.multiContext && <span className="chip dv-poly" title="Multiple meanings across domain contexts">multi-context</span>}
                   </div>
                   {c.aka && <div className="small muted">{c.aka}</div>}
                 </td>
@@ -107,8 +105,7 @@ function DictionaryTableView({ cards, onOpen, polyOnPage }: { cards: readonly Di
                   <button type="button" className="btn sm" onClick={() => onOpen(c)}>Open</button>
                 </td>
               </tr>
-            )
-          })}
+          ))}
         </tbody>
       </table>
     </div>
@@ -169,8 +166,7 @@ export function DictionaryExplorer({ initial, facets, counts }: { initial: DictR
   const [view, setView] = useState<ViewMode>('grid')
   const seq = useRef(0)
   const first = useRef(true)
-
-  const polyOnPage = useMemo(() => polysemousLabels(res.cards), [res.cards])
+  const skipDebounce = useRef(false)
 
   const load = useCallback(async (next: { q: string; source: DictSource; category: string; page: number }) => {
     const n = ++seq.current
@@ -194,6 +190,7 @@ export function DictionaryExplorer({ initial, facets, counts }: { initial: DictR
   // The search box, debounced: 180 ms after the last key.
   useEffect(() => {
     if (first.current) { first.current = false; return }
+    if (skipDebounce.current) { skipDebounce.current = false; return }
     const t = setTimeout(() => { void load({ q: q.trim(), source: res.source, category: res.category, page: 1 }) }, 180)
     return () => clearTimeout(t)
   }, [q]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -203,6 +200,7 @@ export function DictionaryExplorer({ initial, facets, counts }: { initial: DictR
 
   const hasFilters = Boolean(q.trim() || res.source !== 'all' || res.category)
   const resetFilters = () => {
+    if (q !== '') skipDebounce.current = true
     setQ('')
     void load({ q: '', source: 'all', category: '', page: 1 })
   }
@@ -274,7 +272,7 @@ export function DictionaryExplorer({ initial, facets, counts }: { initial: DictR
       {res.cards.length > 0 ? (
         view === 'grid'
           ? <div className="dv-grid">{res.cards.map((c) => <DictionaryCardView key={c.key} c={c} onOpen={setOpen} />)}</div>
-          : <DictionaryTableView cards={res.cards} onOpen={setOpen} polyOnPage={polyOnPage} />
+          : <DictionaryTableView cards={res.cards} onOpen={setOpen} />
       ) : (
         <div className="card dv-empty"><p>No card matches “{res.q}”{res.category ? ` in ${res.category}` : ''}. Try another word, or All.</p></div>
       )}

@@ -10,7 +10,7 @@ import metaRaw from './dictionary-data/manifest-meta.json'
 import visualsRaw from './dictionary-visuals/visuals-meta.json'
 import { familyOf, seedOf } from './dictionary-visual-engine'
 import {
-  DICT_SOURCES, PAGE_SIZE, polysemousLabels, reconcileDictionaryCards,
+  DICT_SOURCES, PAGE_SIZE, normalizeLabel, polysemousLabels, reconcileDictionaryCards,
   type DictCard, type DictResult, type DictSource, type ReconciliationResult, type VocabHit,
 } from './dictionary-shared'
 
@@ -61,8 +61,8 @@ const pdfCard = (t: PdfTerm): DictCard => ({
 /** All 2,449 cards reconciled by (normalized_label, domain_context): exact same-context duplicates merge while all
  *  polysemous terms across distinct categories survive intact. */
 export const RECONCILIATION: ReconciliationResult = reconcileDictionaryCards([...WORDS.map(wordCard), ...PDF_TERMS.map(pdfCard)])
-export const CARDS: readonly DictCard[] = RECONCILIATION.cards
-export const POLYSEMOUS_LABELS: ReadonlySet<string> = polysemousLabels(CARDS)
+export const POLYSEMOUS_LABELS: ReadonlySet<string> = polysemousLabels(RECONCILIATION.cards)
+export const CARDS: readonly DictCard[] = RECONCILIATION.cards.map((c) => ({ ...c, multiContext: POLYSEMOUS_LABELS.has(normalizeLabel(c.term)) }))
 const HAY = new Map(CARDS.map((c) => [c.key, [c.term, c.aka, c.category, c.definition, c.when, c.context, c.num !== null ? `#${c.num}` : '', c.key].join(' \u0001 ').toLowerCase()]))
 
 const inSource = (c: DictCard, s: DictSource) => s === 'all' || (s === 'xr' ? c.family === 'x_research_motion' : c.source === s)

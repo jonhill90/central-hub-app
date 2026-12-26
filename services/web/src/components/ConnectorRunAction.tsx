@@ -115,10 +115,7 @@ export function ConnectorRunDrawer({ connector, onClose }: { connector: WbConnec
   const first = useRef<HTMLSelectElement>(null)
   useEffect(() => {
     first.current?.focus()
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [])
   async function run() {
     setBusy(true); setErr(null)
     const r = await send<RunResult>('POST', `${connectorPath(connector.id)}/execute`, { action: action.id, params: runParams(action.fields, values) })

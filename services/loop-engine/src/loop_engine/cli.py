@@ -819,7 +819,6 @@ def _serve(args: argparse.Namespace) -> int:
         auth += f"; POST /runs on, {mode}, at most {dispatcher.max_concurrent} at once"
         if dispatcher.pressure is not None:
             auth += ", pressure gate on"
-    print(f"loop-engine serve: listening on http://{host}:{port} ({auth})", flush=True)
     box_mode = (f"live on {boxes.target}, namespace {boxes.namespace}, at most {boxes.max_active} at once" if boxes.live
                 else "dry runs only (live boxes off)")
     box_mode += (f"; box tokens on ({boxes.tokens.ttl} s)" if boxes.tokens is not None else "; box tokens off")
@@ -828,6 +827,7 @@ def _serve(args: argparse.Namespace) -> int:
                      else "off (Run Now still starts a schedule's run)")
     print(f"{synced}\nloop-engine serve: secret vault {vault.name}\nloop-engine serve: agent boxes {box_mode}"
           f"\nloop-engine serve: scheduler {schedule_mode}", file=sys.stderr, flush=True)
+    print(f"loop-engine serve: listening on http://{host}:{port} ({auth})", flush=True)
     scheduler.start()
     try:
         server.serve_forever()

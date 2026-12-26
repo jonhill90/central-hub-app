@@ -8,8 +8,12 @@ import { createLocalSession, verifyLocalPassword } from '@/lib/auth/local'
 export const dynamic = 'force-dynamic'
 
 export async function GET(req: NextRequest) {
-  const cfg = loadConfig()
-  if (cfg.mode !== 'oidc') return NextResponse.json({ error: cfg.mode === 'off' ? 'sign-in is off' : cfg.reason }, { status: cfg.mode === 'off' ? 404 : 503 })
+  const cfg = process.env.HUB_AUTH_MODE ? loadPluggableAuthConfig() : loadConfig()
+  if (cfg.mode !== 'oidc') {
+    const off = cfg.mode === 'off' || cfg.mode === 'loopback-none'
+    const message = off ? 'sign-in is off' : cfg.mode === 'local' ? 'use POST /auth/login for local sign-in' : cfg.reason
+    return NextResponse.json({ error: message }, { status: off || cfg.mode === 'local' ? 404 : 503 })
+  }
   const origin = pickOrigin(cfg.origins, req.headers.get('x-forwarded-host') ?? req.headers.get('host'))
   // Spec 0079: the provider's own endpoints and scopes, from its discovery document.
   const { url, cookie } = startLogin(cfg, origin, safeNext(req.nextUrl.searchParams.get('next')), Date.now(), await discover(cfg))
@@ -34,7 +38,9 @@ export async function POST(req: NextRequest) {
   }
   const username = typeof body.username === 'string' ? body.username : ''
   const password = typeof body.password === 'string' ? body.password : ''
-  if (!safeEqualText(username, cfg.username) || !verifyLocalPassword(password, cfg.passwordHash)) {
+  const userOk = safeEqualText(username, cfg.username)
+  const passOk = verifyLocalPassword(password, cfg.passwordHash)
+  if (!userOk || !passOk) {
     return NextResponse.json({ error: 'invalid credentials' }, { status: 401 })
   }
   const token = createLocalSession(cfg, cfg.username)

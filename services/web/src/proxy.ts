@@ -7,13 +7,19 @@ import { SESSION_COOKIE, decide, pickOrigin } from '@/lib/auth/guard'
 import { configured, isControlPost, isGraphGet, isGraphsGet } from '@/lib/loop-control'
 import { isWorkbenchPath } from '@/lib/workbench-control'
 
-function hostWithoutPort(raw: string | null | undefined): string {
-  const first = (raw || '').split(',')[0].trim()
-  if (first.startsWith('[')) {
-    const end = first.indexOf(']')
-    return end >= 0 ? first.slice(0, end + 1) : first
-  }
-  return first.split(':')[0]
+function hostsWithoutPorts(raw: string | null | undefined): string[] {
+  if (!raw) return []
+  return raw
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((entry) => {
+      if (entry.startsWith('[')) {
+        const end = entry.indexOf(']')
+        return end >= 0 ? entry.slice(0, end + 1) : entry
+      }
+      return entry.split(':')[0]
+    })
 }
 
 // Runs before every page and API route (Next 16 proxy, Node runtime). With HUB_AUTH off it lets everything
@@ -27,10 +33,14 @@ export function proxy(req: NextRequest) {
   if ((isControlPost(req.method, path) || isGraphsGet(req.method, path) || isGraphGet(req.method, path) || isWorkbenchPath(path)) && !configured()) return NextResponse.next()
   const cfg = process.env.HUB_AUTH_MODE ? loadPluggableAuthConfig() : loadConfig()
   if (cfg.mode === 'loopback-none' && process.env.HUB_ALLOW_INSECURE_NON_LOOPBACK !== '1') {
-    const reqHost = hostWithoutPort(req.headers.get('x-forwarded-host') ?? req.headers.get('host'))
-    if (reqHost && !isLoopbackHost(reqHost)) {
+    const candidateHosts = [
+      ...hostsWithoutPorts(req.headers.get('host')),
+      ...hostsWithoutPorts(req.headers.get('x-forwarded-host')),
+    ]
+    const badHost = candidateHosts.find((h) => !isLoopbackHost(h))
+    if (badHost) {
       return NextResponse.json(
-        { error: `HUB_AUTH_MODE=loopback-none is refused on non-loopback host "${reqHost}"` },
+        { error: `HUB_AUTH_MODE=loopback-none is refused on non-loopback host "${badHost}"` },
         { status: 503 },
       )
     }

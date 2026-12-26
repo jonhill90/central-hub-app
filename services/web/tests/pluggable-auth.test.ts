@@ -197,6 +197,9 @@ describe('runtime integration: proxy.ts, POST /auth/login, and viewerFrom', () =
 
     process.env.HUB_BIND_HOST = '127.0.0.1'
     expect(proxy(new NextRequest('http://hub.example.test/runs', { headers: { host: 'hub.example.test' } })).status).toBe(503)
+    expect(proxy(new NextRequest('http://127.0.0.1:3000/runs', { headers: { host: 'hub.example.test', 'x-forwarded-host': '127.0.0.1:3000' } })).status).toBe(503)
+    expect(proxy(new NextRequest('http://127.0.0.1:3000/runs', { headers: { host: '127.0.0.1:3000', 'x-forwarded-host': 'hub.example.test' } })).status).toBe(503)
+    expect(proxy(new NextRequest('http://127.0.0.1:3000/runs', { headers: { host: '127.0.0.1:3000', 'x-forwarded-host': '127.0.0.1:3000, hub.example.test' } })).status).toBe(503)
     expect(proxy(new NextRequest('http://127.0.0.1:3000/runs', { headers: { host: '127.0.0.1:3000' } })).headers.get('x-middleware-next')).toBe('1')
   })
 

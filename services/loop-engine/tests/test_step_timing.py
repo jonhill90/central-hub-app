@@ -153,3 +153,56 @@ def test_http_timing_routes(tmp_path: Path) -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_speedrun_includes_timing_summary(tmp_path: Path) -> None:
+    db_path = tmp_path / "speedrun_timing.sqlite"
+
+    class _FakeIntake:
+        def speedrun_summary(self) -> dict:
+            return {"intake_count": 0}
+
+        def close(self) -> None:
+            pass
+
+    def make_store() -> StepTimingStore:
+        return StepTimingStore(db_path)
+
+    server = api.make_server(
+        store_factory=lambda: None,  # type: ignore[arg-type,return-value]
+        host="127.0.0.1",
+        port=0,
+        intake_factory=lambda: _FakeIntake(),  # type: ignore[arg-type,return-value]
+        step_timing_factory=make_store,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        for span in (
+            {"span_id": "s1", "step_name": "compile", "category": "build", "duration_ms": 6000},
+            {"span_id": "s2", "step_name": "test", "category": "ci", "duration_ms": 4000},
+        ):
+            req = urllib.request.Request(
+                f"{base}/api/v1/timings/span",
+                data=json.dumps(span).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req) as resp:
+                assert resp.status == 201
+
+        with urllib.request.urlopen(f"{base}/api/v1/speedrun") as resp:
+            assert resp.status == 200
+            data = json.loads(resp.read().decode())
+            assert data["intake_count"] == 0
+            ts = data["timing_summary"]
+            assert ts["total_measured_ms"] == 10000
+            assert ts["bottlenecks"] == ["build", "ci"]
+            assert ts["by_category"]["build"]["share_pct"] == 60.0
+            assert ts["by_category"]["build"]["bottleneck"] is True
+            assert ts["by_category"]["ci"]["share_pct"] == 40.0
+            assert ts["by_category"]["ci"]["bottleneck"] is True
+    finally:
+        server.shutdown()
+        server.server_close()

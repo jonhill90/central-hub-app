@@ -484,7 +484,7 @@ def test_speedrun_api_sections_cap_and_owner_gated_filter(tmp_path: Path) -> Non
             headers={"Authorization": f"Bearer {token}"},
         )
         assert get_status == 200
-        assert set(summary.keys()) == {"active_splits", "needs_you", "dedupe_stats"}
+        assert set(summary.keys()) == {"active_splits", "needs_you", "dedupe_stats", "timing_summary"}
         assert len(summary["active_splits"]) == 5
         assert len(summary["needs_you"]) == 1
         assert summary["needs_you"][0]["title"] == "Rotate Keycloak signing keys"

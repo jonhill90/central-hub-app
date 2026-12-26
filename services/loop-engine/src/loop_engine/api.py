@@ -1928,6 +1928,11 @@ def make_handler(
                 raise _Refused(503, "feature intake is off: serve was started without an intake store")
             with contextlib.closing(intake_factory()) as store:
                 result = store.speedrun_summary()
+            if step_timing_factory is not None:
+                with contextlib.closing(step_timing_factory()) as ts:
+                    result["timing_summary"] = ts.get_summary()
+            else:
+                result["timing_summary"] = None
             return self._send(200, result)
 
         # --- high-APM speed engine (W27-S2) ---------------------------------------------------------------------------

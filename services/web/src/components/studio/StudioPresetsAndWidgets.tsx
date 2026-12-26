@@ -29,6 +29,7 @@ import {
   buildPresetOps,
   filterPackWidgetGroups,
   resolveQuickThemeMode,
+  trimLiveUndoGroups,
   type PackWidgetGroup,
   type PackWidgetSpec,
   type PackWidgetsResponse,
@@ -196,26 +197,61 @@ export function StudioPresetsAndWidgets({
       showNotice(null)
       if (syncMode === 'live') {
         if (op.op === 'undo_layout') {
-          const steps = liveUndoGroups.length > 0 ? liveUndoGroups[liveUndoGroups.length - 1] : 1
+          if (busy) return false
+          setBusy(true)
+          const hasGroup = liveUndoGroups.length > 0
+          const steps = hasGroup ? liveUndoGroups[liveUndoGroups.length - 1] : 1
           let undoneCount = 0
-          for (let i = 0; i < steps; i += 1) {
-            try {
-              const res = await fetch(`/api/v1/studio/rooms/${encodeURIComponent(roomId)}/layout`, {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  'X-Central-Hub-Action': '1',
-                },
-                body: JSON.stringify({ op: 'undo_layout' }),
-              })
-              if (res.status === 503) {
+          const decrementTopGroup = (count: number) => {
+            if (!hasGroup || count <= 0) return
+            setLiveUndoGroups((prev) => {
+              if (prev.length === 0) return prev
+              const remaining = prev[prev.length - 1] - count
+              if (remaining <= 0) return prev.slice(0, -1)
+              return [...prev.slice(0, -1), remaining]
+            })
+          }
+          try {
+            for (let i = 0; i < steps; i += 1) {
+              let res: Response
+              try {
+                res = await fetch(`/api/v1/studio/rooms/${encodeURIComponent(roomId)}/layout`, {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'X-Central-Hub-Action': '1',
+                  },
+                  body: JSON.stringify({ op: 'undo_layout' }),
+                })
+              } catch {
+                decrementTopGroup(undoneCount)
                 setSyncMode('local')
-                showNotice('Backend unavailable; switched to local preview mode.', true)
+                showNotice(
+                  undoneCount > 0
+                    ? `Undid ${undoneCount} step(s); backend unreachable, switched to local preview mode.`
+                    : 'Backend unreachable; switched to local preview mode.',
+                  true,
+                )
+                return false
+              }
+              if (res.status === 503) {
+                decrementTopGroup(undoneCount)
+                setSyncMode('local')
+                showNotice(
+                  undoneCount > 0
+                    ? `Undid ${undoneCount} step(s); backend unavailable, switched to local preview mode.`
+                    : 'Backend unavailable; switched to local preview mode.',
+                  true,
+                )
                 return false
               }
               const data = await res.json().catch(() => ({}))
               if (!res.ok) {
-                showNotice(typeof data.error === 'string' ? data.error : `Undo failed (HTTP ${res.status})`, true)
+                decrementTopGroup(undoneCount)
+                showNotice(
+                  typeof data.error === 'string' ? data.error : `Undo failed (HTTP ${res.status})`,
+                  true,
+                )
                 await resyncRoom(roomId)
                 return false
               }
@@ -224,18 +260,28 @@ export function StudioPresetsAndWidgets({
                 setRevision(typeof data.revision === 'number' ? data.revision : revision + 1)
                 setHistoryDepth(typeof data.history_depth === 'number' ? data.history_depth : 0)
               }
+              if (data.undone === false) {
+                break
+              }
               undoneCount += 1
-            } catch {
-              setSyncMode('local')
-              showNotice('Backend unreachable; switched to local preview mode.', true)
-              return false
+              if (data.history_depth === 0) {
+                break
+              }
             }
+            if (hasGroup) {
+              setLiveUndoGroups((prev) => prev.slice(0, -1))
+            }
+            if (undoneCount === 0) {
+              showNotice('Nothing left to undo on server.')
+            } else {
+              showNotice(
+                undoneCount > 1 ? `Undid preset (${undoneCount} steps)` : (label ?? 'Undid last layout change'),
+              )
+            }
+            return undoneCount > 0
+          } finally {
+            setBusy(false)
           }
-          if (liveUndoGroups.length > 0) {
-            setLiveUndoGroups((prev) => prev.slice(0, -1))
-          }
-          showNotice(undoneCount > 1 ? `Undid preset (${undoneCount} steps)` : (label ?? 'Undid last layout change'))
-          return true
         }
 
         try {
@@ -262,7 +308,7 @@ export function StudioPresetsAndWidgets({
               setWidgets(data.widgets as StudioRoomWidget[])
               setRevision(typeof data.revision === 'number' ? data.revision : revision + 1)
               setHistoryDepth(typeof data.history_depth === 'number' ? data.history_depth : historyDepth)
-              setLiveUndoGroups((prev) => [...prev.slice(-(MAX_STUDIO_HISTORY - 1)), 1])
+              setLiveUndoGroups((prev) => trimLiveUndoGroups([...prev, 1], MAX_STUDIO_HISTORY))
               if (label) showNotice(label)
               return true
             }
@@ -288,7 +334,7 @@ export function StudioPresetsAndWidgets({
       if (label) showNotice(label)
       return true
     },
-    [syncMode, roomId, revision, historyDepth, widgets, history, liveUndoGroups, resyncRoom, showNotice],
+    [syncMode, busy, roomId, revision, historyDepth, widgets, history, liveUndoGroups, resyncRoom, showNotice],
   )
 
   const applyPreset = async (preset: StudioPreset) => {
@@ -314,12 +360,18 @@ export function StudioPresetsAndWidgets({
             body: JSON.stringify(op),
           })
         } catch {
+          if (appliedSteps > 0) {
+            setLiveUndoGroups((prev) => trimLiveUndoGroups([...prev, appliedSteps], MAX_STUDIO_HISTORY))
+          }
           setSyncMode('local')
           showNotice('Backend unreachable while applying preset; resync before retrying.', true)
           setBusy(false)
           return
         }
         if (res.status === 503) {
+          if (appliedSteps > 0) {
+            setLiveUndoGroups((prev) => trimLiveUndoGroups([...prev, appliedSteps], MAX_STUDIO_HISTORY))
+          }
           setSyncMode('local')
           showNotice('Backend unavailable while applying preset; switched to local preview mode.', true)
           setBusy(false)
@@ -327,6 +379,9 @@ export function StudioPresetsAndWidgets({
         }
         const data = await res.json().catch(() => ({}))
         if (!res.ok) {
+          if (appliedSteps > 0) {
+            setLiveUndoGroups((prev) => trimLiveUndoGroups([...prev, appliedSteps], MAX_STUDIO_HISTORY))
+          }
           showNotice(typeof data.error === 'string' ? data.error : `Preset failed (HTTP ${res.status})`, true)
           await resyncRoom(roomId)
           setBusy(false)
@@ -340,7 +395,7 @@ export function StudioPresetsAndWidgets({
         appliedSteps += 1
       }
       if (appliedSteps > 0) {
-        setLiveUndoGroups((prev) => [...prev.slice(-(MAX_STUDIO_HISTORY - 1)), appliedSteps])
+        setLiveUndoGroups((prev) => trimLiveUndoGroups([...prev, appliedSteps], MAX_STUDIO_HISTORY))
       }
       showNotice(`Applied preset: ${preset.label}`)
       setBusy(false)

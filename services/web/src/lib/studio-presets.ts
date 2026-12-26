@@ -371,6 +371,28 @@ export function nextOpenY(widgets: readonly StudioRoomWidget[]): number {
   )
 }
 
+/**
+ * Trim live grouped undo stack so the sum of steps never exceeds the server's
+ * bounded history cap (`MAX_STUDIO_HISTORY = 20`). Drops oldest groups first
+ * (and skips any single group larger than `maxSteps`).
+ */
+export function trimLiveUndoGroups(
+  groups: readonly number[],
+  maxSteps: number = MAX_STUDIO_HISTORY,
+): number[] {
+  const kept: number[] = []
+  let total = 0
+  for (let i = groups.length - 1; i >= 0; i -= 1) {
+    const n = groups[i]
+    if (!Number.isInteger(n) || n <= 0) continue
+    if (total + n > maxSteps) break
+    kept.push(n)
+    total += n
+  }
+  kept.reverse()
+  return kept
+}
+
 /** Build a StudioRoomWidget from a pack widget manifest entry with guaranteed unique ID <= 64 chars. */
 export function buildPackWidget(
   pack: Pick<PackWidgetGroup, 'pack_id' | 'name' | 'read_only' | 'status' | 'measured'>,

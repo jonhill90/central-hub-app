@@ -16,6 +16,7 @@ import {
   buildPresetOps,
   filterPackWidgetGroups,
   resolveQuickThemeMode,
+  trimLiveUndoGroups,
   validateRoomBounds,
   type PackWidgetGroup,
   type StudioRoomWidget,
@@ -156,6 +157,13 @@ describe('Studio presets and 5-tool client layout store (SPEC-0097)', () => {
       expect(existing.some((x) => x.id === w.id)).toBe(false)
       existing.push(w)
     }
+  })
+
+  it('trims live grouped undo stack so total steps never exceed MAX_STUDIO_HISTORY', () => {
+    expect(trimLiveUndoGroups([5, 9, 9])).toEqual([9, 9])
+    expect(trimLiveUndoGroups([4, 6, 10])).toEqual([4, 6, 10])
+    expect(trimLiveUndoGroups([1, 21])).toEqual([])
+    expect(trimLiveUndoGroups([0, -2, 3, 5])).toEqual([3, 5])
   })
 
   it('builds valid preset transition op sequences', () => {

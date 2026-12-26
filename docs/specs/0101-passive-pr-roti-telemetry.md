@@ -19,14 +19,18 @@ Synthetic benchmarks drift quickly from real engineering work. Operators need pa
 
 - **SQLite WAL store** (`services/loop-engine/src/loop_engine/pr_roti.py`):
   - Pure stdlib `sqlite3` with `BEGIN IMMEDIATE` atomic upserts keyed by `pr_id` (or `repo#pr_number`).
-  - Parameterized SQL queries only.
+  - Durable path configured via `LOOP_ENGINE_PR_ROTI_DB` (matching `box_score` / `step_timing` conventions).
+  - Re-posting an existing `pr_id` merges non-null fields (`COALESCE`), preserving previously measured values.
+  - Parameterized SQL queries only; `skills` rejects NUL bytes, caps each entry at 128 chars, and caps count at 32.
   - Strict honesty invariant: missing telemetry fields (`wall_seconds`, `input_tokens`, `output_tokens`, `pass_at_1`, `human_intervention_min`, `accepted_human_min_saved`, `roti_score`) remain `null` and are never coerced to `0`.
   - Formula: `roti_score = accepted_human_min_saved / max(1, (input_tokens + output_tokens) / 1000)`, returning `null` if any input term is missing.
 - **HTTP endpoints** (`services/loop-engine/src/loop_engine/api.py`):
   - `POST /api/v1/telemetry/roti`: validates and upserts a passive PR ROTI record (returns `201`, or `400` on invalid payload, `503` if store is unconfigured).
   - `GET /api/v1/telemetry/roti`: accepts optional `harness`, `model`, `effort` filters and returns `{ records, summary }` aggregated by `(harness, model, effort)`.
 - **Web proxy & UI** (`services/web`):
-  - `services/web/src/app/api/v1/telemetry/roti/route.ts` forwards `GET`/`POST` to `LOOP_ENGINE_URL` with safe empty fallback (`{ records: [], summary: [] }`) when unset or unreachable.
+  - `services/web/src/app/api/v1/telemetry/roti/route.ts` uses the shared `lib/loop-control.ts` client (`LOOP_ENGINE_API_URL` + `LOOP_ENGINE_API_TOKEN_FILE`).
+  - `GET` returns `{ records: [], summary: [] }` only when `LOOP_ENGINE_API_URL` is unset or unreachable; upstream non-OK HTTP responses are propagated so `AgentExperienceTab.tsx` surfaces errors honestly.
+  - `POST` enforces `sameOrigin`, valid `hub_session` (`401`), and `isAdmin` (`403`) before forwarding to loop-engine.
   - `AgentExperienceTab.tsx` renders a lightweight passive real-PR ROTI summary table with `"—"` for `null` values and zero new npm dependencies.
 
 ## D-0005 6+2 Pillars

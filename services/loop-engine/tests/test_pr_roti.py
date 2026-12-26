@@ -104,6 +104,68 @@ def test_store_validation_rejects_bad_payloads(tmp_path: Path) -> None:
                     "pass_at_1": "yes",
                 }
             )
+        with pytest.raises(PrRotiInvalid):
+            store.record(
+                {
+                    "pr_id": "r#3",
+                    "harness": "agy",
+                    "model": "m",
+                    "effort": "low",
+                    "skills": "good,bad\x00skill",
+                }
+            )
+        with pytest.raises(PrRotiInvalid):
+            store.record(
+                {
+                    "pr_id": "r#4",
+                    "harness": "agy",
+                    "model": "m",
+                    "effort": "low",
+                    "skills": ["x" * 129],
+                }
+            )
+        with pytest.raises(PrRotiInvalid):
+            store.record(
+                {
+                    "pr_id": "r#5",
+                    "harness": "agy",
+                    "model": "m",
+                    "effort": "low",
+                    "skills": [f"s{i}" for i in range(33)],
+                }
+            )
+    finally:
+        store.close()
+
+
+def test_store_upsert_merges_non_null_fields(tmp_path: Path) -> None:
+    store = PrRotiStore(tmp_path / "roti.sqlite")
+    try:
+        store.record(
+            {
+                "pr_id": "central-hub-app#190",
+                "harness": "agy",
+                "model": "gemini-helium-low",
+                "effort": "low",
+                "wall_seconds": 95.0,
+                "input_tokens": 1000,
+                "output_tokens": 1000,
+                "accepted_human_min_saved": 20.0,
+            }
+        )
+        merged = store.record(
+            {
+                "pr_id": "central-hub-app#190",
+                "harness": "agy",
+                "model": "gemini-helium-low",
+                "effort": "low",
+                "pass_at_1": True,
+            }
+        )
+        assert merged["wall_seconds"] == 95.0
+        assert merged["input_tokens"] == 1000
+        assert merged["roti_score"] == 10.0
+        assert merged["pass_at_1"] is True
     finally:
         store.close()
 

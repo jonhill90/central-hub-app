@@ -25,6 +25,8 @@ from typing import Any
 MAX_TOKENS = 1_000_000_000_000
 MAX_WALL_SECONDS = 31_536_000.0
 MAX_MINUTES = 1_000_000.0
+MAX_SKILLS = 32
+MAX_SKILL_LEN = 128
 
 
 class PrRotiInvalid(ValueError):
@@ -119,20 +121,29 @@ def _optional_skills(value: Any) -> list[str] | None:
     if value is None:
         return None
     if isinstance(value, str):
+        if "\x00" in value:
+            raise PrRotiInvalid("skills entries must not contain NUL bytes")
         cleaned = value.strip()
         if not cleaned:
             return None
-        return [s.strip() for s in cleaned.split(",") if s.strip()]
-    if isinstance(value, list):
-        items: list[str] = []
+        raw_items = [s.strip() for s in cleaned.split(",") if s.strip()]
+    elif isinstance(value, list):
+        raw_items = []
         for entry in value:
             if not isinstance(entry, str) or "\x00" in entry:
                 raise PrRotiInvalid("skills entries must be strings without NUL bytes")
             stripped = entry.strip()
             if stripped:
-                items.append(stripped)
-        return items or None
-    raise PrRotiInvalid("skills must be a list of strings, a comma-separated string, or null")
+                raw_items.append(stripped)
+    else:
+        raise PrRotiInvalid("skills must be a list of strings, a comma-separated string, or null")
+
+    if len(raw_items) > MAX_SKILLS:
+        raise PrRotiInvalid(f"skills must contain at most {MAX_SKILLS} entries")
+    for item in raw_items:
+        if len(item) > MAX_SKILL_LEN:
+            raise PrRotiInvalid(f"each skill entry must be at most {MAX_SKILL_LEN} characters")
+    return raw_items or None
 
 
 def compute_roti_score(
@@ -281,21 +292,21 @@ class PrRotiStore:
                         actor, recorded_at
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(pr_id) DO UPDATE SET
-                        repo = excluded.repo,
-                        pr_number = excluded.pr_number,
-                        wall_seconds = excluded.wall_seconds,
-                        input_tokens = excluded.input_tokens,
-                        output_tokens = excluded.output_tokens,
-                        pass_at_1 = excluded.pass_at_1,
-                        human_intervention_min = excluded.human_intervention_min,
-                        accepted_human_min_saved = excluded.accepted_human_min_saved,
+                        repo = COALESCE(excluded.repo, pr_roti_records.repo),
+                        pr_number = COALESCE(excluded.pr_number, pr_roti_records.pr_number),
+                        wall_seconds = COALESCE(excluded.wall_seconds, pr_roti_records.wall_seconds),
+                        input_tokens = COALESCE(excluded.input_tokens, pr_roti_records.input_tokens),
+                        output_tokens = COALESCE(excluded.output_tokens, pr_roti_records.output_tokens),
+                        pass_at_1 = COALESCE(excluded.pass_at_1, pr_roti_records.pass_at_1),
+                        human_intervention_min = COALESCE(excluded.human_intervention_min, pr_roti_records.human_intervention_min),
+                        accepted_human_min_saved = COALESCE(excluded.accepted_human_min_saved, pr_roti_records.accepted_human_min_saved),
                         harness = excluded.harness,
                         model = excluded.model,
                         effort = excluded.effort,
-                        memory = excluded.memory,
-                        skills_json = excluded.skills_json,
-                        roti_score = excluded.roti_score,
-                        actor = excluded.actor,
+                        memory = COALESCE(excluded.memory, pr_roti_records.memory),
+                        skills_json = COALESCE(excluded.skills_json, pr_roti_records.skills_json),
+                        roti_score = COALESCE(excluded.roti_score, pr_roti_records.roti_score),
+                        actor = COALESCE(excluded.actor, pr_roti_records.actor),
                         recorded_at = excluded.recorded_at
                     """,
                     (

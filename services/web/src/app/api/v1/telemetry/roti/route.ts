@@ -1,63 +1,93 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { SESSION_COOKIE } from '@/lib/auth/guard'
+import {
+  REASONS,
+  Refused,
+  call,
+  callDeps,
+  configured,
+  cookieValue,
+  isAdmin,
+  sameOrigin,
+  sessionFrom,
+} from '@/lib/loop-control'
 
 export const dynamic = 'force-dynamic'
 
 const EMPTY_ROTI = { records: [], summary: [] }
 
-function loopEngineBase(): string | null {
-  const raw = process.env.LOOP_ENGINE_URL?.trim()
-  return raw ? raw.replace(/\/+$/, '') : null
-}
-
-function authHeaders(): Record<string, string> {
-  const headers: Record<string, string> = { Accept: 'application/json' }
-  const token = process.env.LOOP_ENGINE_TOKEN?.trim()
-  if (token) {
-    headers.Authorization = `Bearer ${token}`
+function refusalResponse(e: unknown): NextResponse {
+  if (e instanceof Refused) {
+    return NextResponse.json(
+      { error: e.detail ?? REASONS[e.reason], reason: e.reason },
+      { status: e.status, headers: { 'cache-control': 'no-store' } },
+    )
   }
-  return headers
+  return NextResponse.json(
+    { error: REASONS.loop_api_error, reason: 'loop_api_error' },
+    { status: 502, headers: { 'cache-control': 'no-store' } },
+  )
 }
 
-export async function GET(req: NextRequest) {
-  const base = loopEngineBase()
-  if (!base) {
-    return NextResponse.json(EMPTY_ROTI, { status: 200 })
+export async function GET(req: NextRequest): Promise<NextResponse> {
+  const env = process.env
+  if (!configured(env)) {
+    return NextResponse.json(EMPTY_ROTI, { status: 200, headers: { 'cache-control': 'no-store' } })
   }
   const qs = req.nextUrl.search || ''
   try {
-    const res = await fetch(`${base}/api/v1/telemetry/roti${qs}`, {
-      headers: authHeaders(),
-      cache: 'no-store',
-    })
-    if (!res.ok) {
-      return NextResponse.json(EMPTY_ROTI, { status: 200 })
+    const a = await call(`/api/v1/telemetry/roti${qs}`, null, callDeps(env, {}), 'GET')
+    if (a.status >= 200 && a.status < 300) {
+      const result = a.body.ok === true && a.body.result && typeof a.body.result === 'object'
+        ? a.body.result
+        : a.body
+      return NextResponse.json(result, { status: 200, headers: { 'cache-control': 'no-store' } })
     }
-    const data = await res.json()
-    return NextResponse.json(data, { status: 200 })
-  } catch {
-    return NextResponse.json(EMPTY_ROTI, { status: 200 })
+    return NextResponse.json(a.body, { status: a.status, headers: { 'cache-control': 'no-store' } })
+  } catch (e) {
+    if (e instanceof Refused && (e.reason === 'loop_api_unreachable' || e.reason === 'loop_api_timeout')) {
+      return NextResponse.json(EMPTY_ROTI, { status: 200, headers: { 'cache-control': 'no-store' } })
+    }
+    return refusalResponse(e)
   }
 }
 
-export async function POST(req: NextRequest) {
-  const base = loopEngineBase()
-  if (!base) {
-    return NextResponse.json({ error: 'loop-engine backend not configured' }, { status: 503 })
-  }
+export async function POST(req: NextRequest): Promise<NextResponse> {
+  const env = process.env
   try {
-    const body = await req.text()
-    const res = await fetch(`${base}/api/v1/telemetry/roti`, {
-      method: 'POST',
-      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-      body,
-      cache: 'no-store',
-    })
-    const text = await res.text()
-    return new NextResponse(text, {
-      status: res.status,
-      headers: { 'Content-Type': 'application/json' },
-    })
-  } catch {
-    return NextResponse.json({ error: 'loop-engine backend unavailable' }, { status: 502 })
+    if (!configured(env)) {
+      throw new Refused(503, 'loop_control_not_configured')
+    }
+    if (!sameOrigin(req.headers, req.url, env)) {
+      throw new Refused(403, 'forbidden_cross_origin')
+    }
+    const session = sessionFrom(cookieValue(req.headers, SESSION_COOKIE), env)
+    if (!session) {
+      throw new Refused(401, 'sign_in_required')
+    }
+    if (!isAdmin(session, env)) {
+      throw new Refused(403, 'forbidden_admin_required')
+    }
+    let parsed: unknown
+    try {
+      parsed = await req.json()
+    } catch {
+      throw new Refused(400, 'bad_request', 'invalid JSON body')
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Refused(400, 'bad_request', 'body must be a JSON object')
+    }
+    const a = await call(
+      '/api/v1/telemetry/roti',
+      parsed as Record<string, unknown>,
+      callDeps(env, {}),
+      'POST',
+    )
+    const body = a.body.ok === true && a.body.result && typeof a.body.result === 'object'
+      ? a.body.result
+      : a.body
+    return NextResponse.json(body, { status: a.status, headers: { 'cache-control': 'no-store' } })
+  } catch (e) {
+    return refusalResponse(e)
   }
 }

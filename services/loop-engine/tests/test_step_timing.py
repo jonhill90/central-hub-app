@@ -135,6 +135,38 @@ def test_cli_step_timing_factory_wiring(tmp_path: Path, monkeypatch: pytest.Monk
         store.close()
 
 
+def test_cli_serve_passes_step_timing_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from loop_engine import cli
+
+    captured: dict = {}
+
+    class _DummyServer:
+        server_address = ("127.0.0.1", 0)
+
+        def serve_forever(self) -> None:
+            raise KeyboardInterrupt
+
+        def server_close(self) -> None:
+            pass
+
+    def _fake_make_server(*args, **kwargs):
+        captured["step_timing_factory"] = kwargs.get("step_timing_factory")
+        return _DummyServer()
+
+    cp_db = tmp_path / "cp.sqlite"
+    cp_db.touch()
+    monkeypatch.setenv("LOOP_ENGINE_STEP_TIMING_DB", str(tmp_path / "serve_timing.sqlite"))
+    monkeypatch.setattr(api, "make_server", _fake_make_server)
+    rc = cli.main(["serve", "--host", "127.0.0.1", "--port", "0", "--db", str(cp_db)])
+    assert rc == 0
+    assert captured.get("step_timing_factory") is not None
+    store = captured["step_timing_factory"]()
+    try:
+        assert store.get_summary()["total_measured_ms"] == 0
+    finally:
+        store.close()
+
+
 def test_http_timing_routes(tmp_path: Path) -> None:
     db_path = tmp_path / "http_timing.sqlite"
 

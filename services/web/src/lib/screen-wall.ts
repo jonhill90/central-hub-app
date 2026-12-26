@@ -81,9 +81,17 @@ const TIMEOUT_MS = 2500
 
 // Strict secret scrubber for terminal previews and subagent/acpx transcripts.
 // Never lets bearer tokens, API keys, JWTs, private keys, or secret env values leak into UI responses.
-export function scrubSecrets(input: string): string {
+export function scrubSecrets(input: string, extraSecrets?: readonly string[]): string {
   if (!input) return input
   let out = input
+
+  if (extraSecrets) {
+    for (const secret of extraSecrets) {
+      if (secret && secret.length >= 6) {
+        out = out.split(secret).join('[REDACTED_TOKEN]')
+      }
+    }
+  }
 
   // PEM private key blocks (single-line or multi-line)
   out = out.replace(
@@ -140,12 +148,12 @@ function summarizeProvenance(items: { provenance: ScreenProvenance }[]): Provena
   return summary
 }
 
-function sanitizePreviewLines(lines: unknown): string[] {
+function sanitizePreviewLines(lines: unknown, extraSecrets?: readonly string[]): string[] {
   if (!Array.isArray(lines)) return []
   return lines
     .filter((line): line is string => typeof line === 'string')
     .slice(-12)
-    .map((line) => scrubSecrets(line).slice(0, 240))
+    .map((line) => scrubSecrets(line, extraSecrets).slice(0, 240))
 }
 
 function normalizeControlMode(raw: unknown): ScreenControlMode {
@@ -297,7 +305,11 @@ export async function probeScreenWall(options?: {
   }
 }
 
-export function sanitizeSubagentMessage(raw: unknown, index: number): SubagentMessage {
+export function sanitizeSubagentMessage(
+  raw: unknown,
+  index: number,
+  extraSecrets?: readonly string[],
+): SubagentMessage {
   const m = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const role =
     m.role === 'user' || m.role === 'assistant' || m.role === 'tool' || m.role === 'system'
@@ -305,12 +317,12 @@ export function sanitizeSubagentMessage(raw: unknown, index: number): SubagentMe
       : 'assistant'
   const rawText = typeof m.text === 'string' ? m.text : typeof m.content === 'string' ? m.content : ''
   return {
-    id: typeof m.id === 'string' ? scrubSecrets(m.id) : `msg-${index}`,
+    id: typeof m.id === 'string' ? scrubSecrets(m.id, extraSecrets) : `msg-${index}`,
     role,
-    author: typeof m.author === 'string' ? scrubSecrets(m.author) : role,
-    timestamp: typeof m.timestamp === 'string' ? scrubSecrets(m.timestamp) : null,
-    text: scrubSecrets(rawText),
-    ...(typeof m.toolName === 'string' ? { toolName: scrubSecrets(m.toolName) } : {}),
+    author: typeof m.author === 'string' ? scrubSecrets(m.author, extraSecrets) : role,
+    timestamp: typeof m.timestamp === 'string' ? scrubSecrets(m.timestamp, extraSecrets) : null,
+    text: scrubSecrets(rawText, extraSecrets),
+    ...(typeof m.toolName === 'string' ? { toolName: scrubSecrets(m.toolName, extraSecrets) } : {}),
   }
 }
 
@@ -356,11 +368,13 @@ export async function probeSubagentChatFeed(options?: {
     const data = (await res.json()) as Record<string, unknown>
     const rawConversations = Array.isArray(data.conversations) ? data.conversations : []
     const measured = data.measured === true
+    const configuredToken = readBearerToken(env)
+    const extraSecrets = configuredToken ? [configuredToken] : undefined
     let streams: SubagentStream[] = rawConversations
       .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && typeof (item as Record<string, unknown>).id === 'string'))
       .map((item) => {
         const rawMessages = Array.isArray(item.messages) ? item.messages : []
-        const messages = rawMessages.map((msg, idx) => sanitizeSubagentMessage(msg, idx))
+        const messages = rawMessages.map((msg, idx) => sanitizeSubagentMessage(msg, idx, extraSecrets))
         const rawStatus = typeof item.status === 'string' ? item.status : 'idle'
         const status: SubagentStatus = !measured
           ? 'unmeasured'
@@ -370,15 +384,15 @@ export async function probeSubagentChatFeed(options?: {
               ? 'offline'
               : 'idle'
         return {
-          id: scrubSecrets(String(item.id)),
-          parentAgentId: typeof item.parent_agent_id === 'string' ? scrubSecrets(item.parent_agent_id) : 'orchestrator',
-          parentAgentName: typeof item.parent_agent_name === 'string' ? scrubSecrets(item.parent_agent_name) : 'Orchestrator',
-          subagentName: typeof item.title === 'string' ? scrubSecrets(item.title) : scrubSecrets(String(item.id)),
+          id: scrubSecrets(String(item.id), extraSecrets),
+          parentAgentId: typeof item.parent_agent_id === 'string' ? scrubSecrets(item.parent_agent_id, extraSecrets) : 'orchestrator',
+          parentAgentName: typeof item.parent_agent_name === 'string' ? scrubSecrets(item.parent_agent_name, extraSecrets) : 'Orchestrator',
+          subagentName: typeof item.title === 'string' ? scrubSecrets(item.title, extraSecrets) : scrubSecrets(String(item.id), extraSecrets),
           source: item.source === 'acpx' || item.source === 'rex' || item.source === 'loop_engine' ? item.source : 'agy',
           status,
           provenance: !measured ? 'unmeasured' : status === 'offline' ? 'offline' : 'measured_live',
-          model: typeof item.model === 'string' ? scrubSecrets(item.model) : 'unspecified',
-          updatedAt: typeof item.updated_at === 'string' ? scrubSecrets(item.updated_at) : null,
+          model: typeof item.model === 'string' ? scrubSecrets(item.model, extraSecrets) : 'unspecified',
+          updatedAt: typeof item.updated_at === 'string' ? scrubSecrets(item.updated_at, extraSecrets) : null,
           messageCount: typeof item.message_count === 'number' && Number.isFinite(item.message_count)
             ? item.message_count
             : messages.length,

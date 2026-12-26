@@ -60,7 +60,20 @@ services:
     <<: *hardening
     build: ./services/web
     environment:
-      HUB_AUTH: "off"
+      # Pluggable auth: loopback-none (default on 127.0.0.1) | local | oidc
+      # - local: set HUB_AUTH_MODE=local, HUB_LOCAL_PASSWORD_HASH, HUB_LOCAL_SESSION_SECRET
+      # - oidc:  set HUB_AUTH_MODE=oidc, HUB_OIDC_ISSUER (Pocket ID, Authelia, Authentik, Keycloak),
+      #          HUB_OIDC_CLIENT_ID, HUB_OIDC_CLIENT_SECRET_FILE, HUB_PUBLIC_URLS
+      HUB_AUTH_MODE: ${HUB_AUTH_MODE:-loopback-none}
+      HUB_BIND_HOST: ${HUB_BIND_HOST:-127.0.0.1}
+      HUB_ALLOW_INSECURE_NON_LOOPBACK: ${HUB_ALLOW_INSECURE_NON_LOOPBACK:-}
+      HUB_LOCAL_USERNAME: ${HUB_LOCAL_USERNAME:-}
+      HUB_LOCAL_PASSWORD_HASH: ${HUB_LOCAL_PASSWORD_HASH:-}
+      HUB_LOCAL_SESSION_SECRET: ${HUB_LOCAL_SESSION_SECRET:-}
+      HUB_OIDC_ISSUER: ${HUB_OIDC_ISSUER:-}
+      HUB_OIDC_CLIENT_ID: ${HUB_OIDC_CLIENT_ID:-}
+      HUB_OIDC_CLIENT_SECRET_FILE: ${HUB_OIDC_CLIENT_SECRET_FILE:-}
+      HUB_PUBLIC_URLS: ${HUB_PUBLIC_URLS:-}
     ports:
       - "127.0.0.1:${HUB_WEB_PORT:-3000}:3000"
     healthcheck:

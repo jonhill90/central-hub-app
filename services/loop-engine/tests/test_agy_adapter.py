@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import subprocess
 import threading
@@ -144,6 +145,77 @@ def test_build_agy_command_allowlist_and_injection_rejection():
 
     with pytest.raises(ValueError, match="invalid --prompt"):
         agy_adapter.build_agy_command(prompt="-h")
+
+
+def test_verifier_regressions_url_userinfo_redirect_and_bad_status():
+    res = agy_adapter.get_conversations(url="http://user:pass@127.0.0.1:42424")
+    assert res["status"] == "invalid_url"
+    assert res["measured"] is False
+    assert "pass" not in str(res)
+
+    class _RedirectHandler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(302)
+            self.send_header("Location", "http://example.com/steal")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _RedirectHandler)
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        r = agy_adapter.get_conversations(url=f"http://127.0.0.1:{port}", timeout=0.5)
+        assert r["status"] == "not_connected"
+        assert r["measured"] is False
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+    with patch.object(agy_adapter, "_fetch_json", side_effect=http.client.BadStatusLine("garbage")):
+        r = agy_adapter.get_conversations(url="http://127.0.0.1:42424")
+        assert r["status"] == "not_connected"
+        assert r["measured"] is False
+
+
+def test_verifier_regressions_json_scrubbing_and_conversation_fields():
+    raw = '{"access_token": "tok_abc123", "refresh_token": "ref_xyz789", "api_key": "key_999"}'
+    scrubbed = agy_adapter.scrub_text(raw)
+    assert "tok_abc123" not in scrubbed
+    assert "ref_xyz789" not in scrubbed
+    assert "key_999" not in scrubbed
+
+    stub = _StubConversationsServer({
+        "conversations": [
+            {
+                "id": "conv-alice@example.com",
+                "title": "Hello",
+                "status": "token=supersecret",
+                "updated_at": "bob@example.com",
+            }
+        ]
+    })
+    try:
+        res = agy_adapter.get_conversations(url=stub.url)
+        item = res["conversations"][0]
+        assert "alice@example.com" not in item["id"]
+        assert "supersecret" not in item["status"]
+        assert "bob@example.com" not in (item["updated_at"] or "")
+    finally:
+        stub.close()
+
+
+def test_verifier_regressions_extra_flags_validation():
+    with pytest.raises(ValueError, match="duplicate agy flag"):
+        agy_adapter.build_agy_command(model="gemini-2.5-flash", extra_flags={"--model": "other"})
+
+    with pytest.raises(ValueError, match="boolean flag --acp does not accept a value"):
+        agy_adapter.build_agy_command(extra_flags={"--acp": "true"})
+
+    with pytest.raises(ValueError, match="invalid --cwd"):
+        agy_adapter.build_agy_command(extra_flags={"--cwd": "/tmp/../etc"})
 
 
 def test_http_routes_status_and_conversations(monkeypatch):

@@ -13,6 +13,7 @@ Design guarantees:
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import json
 import os
@@ -44,13 +45,26 @@ _SECRET_RE = re.compile(
     r"|\bAIza[A-Za-z0-9_-]{12,}"
     r"|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"
     r"|\bya29\.[A-Za-z0-9._-]+"
-    r"|(?:api[_-]?key|token|secret|password|passwd|authorization)\s*[:=]\s*(?:(?:Bearer|Basic)\s+)?\S+)",
+    r'|["\']?(?:access[_-]?token|refresh[_-]?token|api[_-]?key|token|secret|password|passwd|authorization)["\']?\s*[:=]\s*(?:"[^"]*"|\'[^\']*\'|(?:(?:Bearer|Basic)\s+)?\S+))',
     re.I,
 )
 _SHELL_META_RE = re.compile(r"[;&|`$<>()\n\r]")
 _MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
 
 ALLOWED_CLI_FLAGS = frozenset({"--model", "--cwd", "--prompt", "--acp"})
+_BOOLEAN_CLI_FLAGS = frozenset({"--acp"})
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse all HTTP redirects so loopback requests cannot be bounced elsewhere."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ARG002
+        raise urllib.error.HTTPError(req.full_url, code, "redirects disabled", headers, fp)
+
+
+def _loopback_opener() -> urllib.request.OpenerDirector:
+    """Build an opener that bypasses environment proxies and refuses redirects."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirectHandler())
 
 
 def scrub_text(text: str) -> str:
@@ -67,6 +81,8 @@ def _validate_loopback_url(raw_url: str) -> str:
     parsed = urllib.parse.urlparse(raw_url.strip())
     if parsed.scheme not in {"http", "https"}:
         raise ValueError(f"unsupported scheme for Conversations API URL: {parsed.scheme!r}")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("Conversations API URL must not contain userinfo credentials")
     host = (parsed.hostname or "").lower()
     if not host:
         raise ValueError("Conversations API URL is missing hostname")
@@ -90,7 +106,8 @@ def _fetch_json(base_url: str, path: str, *, timeout: float = HTTP_TIMEOUT_SECON
     target = f"{base_url}{path}"
     req = urllib.request.Request(target, headers={"Accept": "application/json"}, method="GET")
     bounded_timeout = min(max(timeout, 0.1), HTTP_TIMEOUT_SECONDS)
-    with urllib.request.urlopen(req, timeout=bounded_timeout) as resp:
+    opener = _loopback_opener()
+    with opener.open(req, timeout=bounded_timeout) as resp:
         raw = resp.read(MAX_RESPONSE_BYTES + 1)
         if len(raw) > MAX_RESPONSE_BYTES:
             raise ValueError("Conversations API response exceeded 1 MiB limit")
@@ -122,7 +139,14 @@ def get_conversations(
 
     try:
         payload = _fetch_json(base_url, "/v1/conversations", timeout=timeout)
-    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError) as exc:
+    except (
+        urllib.error.URLError,
+        http.client.HTTPException,
+        TimeoutError,
+        OSError,
+        json.JSONDecodeError,
+        ValueError,
+    ) as exc:
         return {
             "status": "not_connected",
             "measured": False,
@@ -142,11 +166,12 @@ def get_conversations(
     for item in raw_items:
         if not isinstance(item, dict):
             continue
+        updated_at = item.get("updated_at")
         conversations.append({
-            "id": str(item.get("id", "")),
+            "id": scrub_text(str(item.get("id", ""))),
             "title": scrub_text(str(item.get("title", ""))),
-            "status": str(item.get("status", "unknown")),
-            "updated_at": item.get("updated_at"),
+            "status": scrub_text(str(item.get("status", "unknown"))),
+            "updated_at": scrub_text(str(updated_at)) if updated_at is not None else None,
         })
 
     return {
@@ -251,6 +276,30 @@ def get_status(
     }
 
 
+def _validate_model(model: str) -> str:
+    if not isinstance(model, str) or not model.strip() or model.startswith("-") or not _MODEL_RE.fullmatch(model):
+        raise ValueError(f"invalid --model value: {model!r}")
+    return model
+
+
+def _validate_cwd(cwd: str) -> str:
+    if (
+        not isinstance(cwd, str)
+        or not cwd.strip()
+        or cwd.startswith("-")
+        or _SHELL_META_RE.search(cwd)
+        or ".." in cwd.split("/")
+    ):
+        raise ValueError(f"invalid --cwd value: {cwd!r}")
+    return cwd
+
+
+def _validate_prompt(prompt: str) -> str:
+    if not isinstance(prompt, str) or not prompt.strip() or prompt.startswith("-"):
+        raise ValueError("invalid --prompt value: must be non-empty and not start with '-'")
+    return prompt
+
+
 def build_agy_command(
     *,
     prompt: str | None = None,
@@ -261,12 +310,25 @@ def build_agy_command(
 ) -> list[str]:
     """Build a safe, allowlisted ``argv`` list for official ``agy`` CLI/ACP dispatch.
 
-    Rejects unknown flags, flag injection (values starting with ``-``), and shell metacharacters.
+    Rejects unknown flags, duplicate flags, flag injection (values starting with ``-``),
+    values supplied to boolean flags, and shell metacharacters.
     """
     if extra_flags:
         unknown = sorted(set(extra_flags.keys()) - ALLOWED_CLI_FLAGS)
         if unknown:
             raise ValueError(f"disallowed agy flag(s): {', '.join(unknown)}")
+
+    named_provided = {
+        flag
+        for flag, val in (
+            ("--model", model),
+            ("--cwd", cwd),
+            ("--prompt", prompt),
+        )
+        if val is not None
+    }
+    if acp:
+        named_provided.add("--acp")
 
     argv: list[str] = ["agy"]
 
@@ -274,31 +336,26 @@ def build_agy_command(
         argv.append("--acp")
 
     if model is not None:
-        if not isinstance(model, str) or not model.strip() or model.startswith("-") or not _MODEL_RE.fullmatch(model):
-            raise ValueError(f"invalid --model value: {model!r}")
-        argv.extend(["--model", model])
+        argv.extend(["--model", _validate_model(model)])
 
     if cwd is not None:
-        if (
-            not isinstance(cwd, str)
-            or not cwd.strip()
-            or cwd.startswith("-")
-            or _SHELL_META_RE.search(cwd)
-            or ".." in cwd.split("/")
-        ):
-            raise ValueError(f"invalid --cwd value: {cwd!r}")
-        argv.extend(["--cwd", cwd])
+        argv.extend(["--cwd", _validate_cwd(cwd)])
 
     if prompt is not None:
-        if not isinstance(prompt, str) or not prompt.strip() or prompt.startswith("-"):
-            raise ValueError("invalid --prompt value: must be non-empty and not start with '-'")
-        argv.extend(["--prompt", prompt])
+        argv.extend(["--prompt", _validate_prompt(prompt)])
 
     if extra_flags:
         for flag in sorted(extra_flags.keys()):
+            if flag in named_provided:
+                raise ValueError(f"duplicate agy flag: {flag}")
             val = extra_flags[flag]
-            if not isinstance(val, str) or val.startswith("-") or _SHELL_META_RE.search(val):
-                raise ValueError(f"invalid value for flag {flag}: {val!r}")
-            argv.extend([flag, val])
+            if flag in _BOOLEAN_CLI_FLAGS:
+                raise ValueError(f"boolean flag {flag} does not accept a value")
+            if flag == "--model":
+                argv.extend([flag, _validate_model(val)])
+            elif flag == "--cwd":
+                argv.extend([flag, _validate_cwd(val)])
+            elif flag == "--prompt":
+                argv.extend([flag, _validate_prompt(val)])
 
     return argv

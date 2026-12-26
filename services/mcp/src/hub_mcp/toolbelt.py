@@ -4,39 +4,47 @@ Registered only when HUB_MCP_ENABLE_TOOLBELT is truthy ("1", "true", "yes", "on"
 39-tool contract tested by test_tool_inventory.py and services/web/tests/hub-mcp-tools.test.ts.
 
 Tools:
-- fetch_page(url, timeout_s=10, max_bytes=1048576): SSRF-guarded HTTP/HTTPS fetch with clean markdown extraction
-  (optional trafilatura when installed, stdlib HTML-to-markdown fallback) and untrusted-content framing.
+- fetch_page(url, timeout_s=10, max_bytes=1048576): SSRF-guarded HTTP/HTTPS fetch with DNS-pinning (anti-rebinding),
+  end-to-end monotonic deadline, clean markdown extraction (optional trafilatura when installed, stdlib HTML-to-markdown
+  fallback), and escaped untrusted-content framing.
 - watch_video(url, max_duration_s=None, timeout_s=120): SSRF-guarded deterministic subprocess adapter wrapping
-  optional yt-dlp, ffmpeg, and faster-whisper/whisper binaries with shell=False and graceful degradation.
+  optional yt-dlp, ffmpeg/ffprobe, and faster-whisper/whisper binaries with shell=False, streaming SHA-256,
+  honest exit-code/duration checks, and graceful degradation.
 """
 
 from __future__ import annotations
 
 import hashlib
+import http.client
 import ipaddress
 import os
 import re
 import shutil
 import socket
+import ssl
 import subprocess
 import tempfile
-import urllib.error
+import time
 import urllib.parse
-import urllib.request
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
 ENABLE_ENV = "HUB_MCP_ENABLE_TOOLBELT"
 ALLOWLIST_HOSTS_ENV = "HUB_MCP_TOOLBELT_ALLOW_HOSTS"
+EGRESS_PROXY_ENV = "HUB_MCP_TOOLBELT_EGRESS_PROXY"
+REQUIRE_PROXY_ENV = "HUB_MCP_WATCH_VIDEO_REQUIRE_PROXY"
+MAX_FILESIZE_ENV = "HUB_MCP_WATCH_VIDEO_MAX_FILESIZE"
 
 DEFAULT_TIMEOUT_S = 10.0
 MAX_TIMEOUT_S = 30.0
 DEFAULT_MAX_BYTES = 1024 * 1024  # 1 MiB
 MAX_ALLOWED_BYTES = 4 * 1024 * 1024  # 4 MiB hard cap
+READ_CHUNK_BYTES = 65536  # 64 KiB
 MAX_REDIRECTS = 5
 MAX_VIDEO_TIMEOUT_S = 300.0
 DEFAULT_VIDEO_TIMEOUT_S = 120.0
+DEFAULT_MAX_FILESIZE = "100M"
 
 _BLOCKED_NETWORKS = (
     ipaddress.ip_network("0.0.0.0/8"),
@@ -58,12 +66,18 @@ _BLOCKED_NETWORKS = (
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
 _UNTRUSTED_START = "[UNTRUSTED WEB CONTENT]"
 _UNTRUSTED_END = "[/UNTRUSTED WEB CONTENT]"
+_UNTRUSTED_TAG_RE = re.compile(r"\[/?UNTRUSTED\s+WEB\s+CONTENT\]", re.IGNORECASE)
 _USER_AGENT = "hub-mcp-toolbelt/0.1 (+https://github.com/jonhill90/central-hub-app)"
+_FILESIZE_RE = re.compile(r"^\d+[KMG]?$", re.IGNORECASE)
 
 
 def enabled() -> bool:
     """Return True only when HUB_MCP_ENABLE_TOOLBELT is explicitly set to a truthy value."""
     return os.environ.get(ENABLE_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _is_truthy(val: str) -> bool:
+    return val.strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _now_iso() -> str:
@@ -78,14 +92,22 @@ def _allowlisted_hosts() -> frozenset[str]:
 def _is_blocked_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
         return _is_blocked_ip(ip_obj.ipv4_mapped)
-    if ip_obj.is_loopback or ip_obj.is_private or ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_reserved or ip_obj.is_unspecified:
+    if (
+        ip_obj.is_loopback
+        or ip_obj.is_private
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+    ):
         return True
     return any(ip_obj in net for net in _BLOCKED_NETWORKS)
 
 
-def validate_url(url: str, *, allow_hosts: frozenset[str] | None = None) -> str:
-    """Validate URL scheme and block private/loopback/link-local/CGNAT/reserved destinations.
+def _resolve_and_validate_url(url: str, *, allow_hosts: frozenset[str] | None = None) -> tuple[str, str, int, str, str]:
+    """Validate URL scheme, resolve DNS, block private IPs, and return pinned connection info.
 
+    Returns (cleaned_url, scheme, port, hostname, pinned_ip).
     Raises ValueError on disallowed scheme, missing host, unresolvable host, or blocked IP.
     """
     if not isinstance(url, str) or not url.strip():
@@ -98,10 +120,10 @@ def validate_url(url: str, *, allow_hosts: frozenset[str] | None = None) -> str:
     host = (parsed.hostname or "").strip().lower()
     if not host:
         raise ValueError("url must include a hostname")
+    port = parsed.port or (443 if scheme == "https" else 80)
 
     allowed = _allowlisted_hosts() if allow_hosts is None else allow_hosts
-    if host in allowed:
-        return cleaned
+    is_allowlisted = host in allowed
 
     # Direct IP literal check
     try:
@@ -109,33 +131,45 @@ def validate_url(url: str, *, allow_hosts: frozenset[str] | None = None) -> str:
     except ValueError:
         ip_obj = None
     if ip_obj is not None:
-        if _is_blocked_ip(ip_obj):
+        if not is_allowlisted and _is_blocked_ip(ip_obj):
             raise ValueError(f"blocked target IP address: {host}")
-        return cleaned
+        return cleaned, scheme, port, host, str(ip_obj)
 
-    # Resolve DNS and verify every resolved address is public
+    # Resolve DNS and verify every resolved address is public (unless host is allowlisted)
     try:
-        infos = socket.getaddrinfo(host, parsed.port or (443 if scheme == "https" else 80), type=socket.SOCK_STREAM)
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
         raise ValueError(f"could not resolve host {host}: {exc}") from exc
 
     if not infos:
         raise ValueError(f"host resolved to no addresses: {host}")
 
+    pinned_ip: str | None = None
     for info in infos:
         addr_str = info[4][0]
         try:
             resolved_ip = ipaddress.ip_address(addr_str)
         except ValueError as exc:
             raise ValueError(f"invalid resolved IP for host {host}") from exc
-        if _is_blocked_ip(resolved_ip):
+        if not is_allowlisted and _is_blocked_ip(resolved_ip):
             raise ValueError(f"blocked resolved IP address for host {host}: {addr_str}")
+        if pinned_ip is None:
+            pinned_ip = str(resolved_ip)
 
+    assert pinned_ip is not None
+    return cleaned, scheme, port, host, pinned_ip
+
+
+def validate_url(url: str, *, allow_hosts: frozenset[str] | None = None) -> str:
+    """Validate URL scheme and block private/loopback/link-local/CGNAT/reserved destinations."""
+    cleaned, _scheme, _port, _host, _ip = _resolve_and_validate_url(url, allow_hosts=allow_hosts)
     return cleaned
 
 
 def _frame_untrusted(content: str) -> str:
-    return f"{_UNTRUSTED_START}\n{content.strip()}\n{_UNTRUSTED_END}"
+    """Escape any embedded framing delimiters before wrapping content as untrusted."""
+    sanitized = _UNTRUSTED_TAG_RE.sub(lambda m: "\\" + m.group(0), content.strip())
+    return f"{_UNTRUSTED_START}\n{sanitized}\n{_UNTRUSTED_END}"
 
 
 class _SimpleHTMLToMarkdown(HTMLParser):
@@ -194,8 +228,7 @@ class _SimpleHTMLToMarkdown(HTMLParser):
     def get_markdown(self) -> str:
         raw = "".join(self._parts)
         lines = [re.sub(r"[ \t]+", " ", line).strip() for line in raw.splitlines()]
-        compact = "\n".join(line for line in lines if line)
-        return compact
+        return "\n".join(line for line in lines if line)
 
 
 def _extract_markdown(html_text: str) -> tuple[str, str]:
@@ -221,9 +254,49 @@ def _extract_markdown(html_text: str) -> tuple[str, str]:
     return parser.get_markdown(), "stdlib-html"
 
 
-class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    """HTTPConnection that dials a pre-validated IP literal to prevent DNS rebinding."""
+
+    def __init__(self, pinned_ip: str, port: int, timeout: float):
+        super().__init__(host=pinned_ip, port=port, timeout=timeout)
+        self.pinned_ip = pinned_ip
+
+    def connect(self) -> None:
+        self.sock = socket.create_connection((self.pinned_ip, self.port), self.timeout, self.source_address)
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPSConnection that dials a pre-validated IP while preserving TLS SNI and cert hostname verification."""
+
+    def __init__(self, pinned_ip: str, port: int, server_hostname: str, timeout: float):
+        ctx = ssl.create_default_context()
+        super().__init__(host=pinned_ip, port=port, timeout=timeout, context=ctx)
+        self.pinned_ip = pinned_ip
+        self.server_hostname = server_hostname
+
+    def connect(self) -> None:
+        raw_sock = socket.create_connection((self.pinned_ip, self.port), self.timeout, self.source_address)
+        self.sock = self._context.wrap_socket(raw_sock, server_hostname=self.server_hostname)
+
+
+def _remaining_timeout(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise ValueError("timeout exceeded fetching url")
+    return remaining
+
+
+def _open_pinned_connection(scheme: str, pinned_ip: str, port: int, hostname: str, timeout: float):
+    if scheme == "https":
+        return _PinnedHTTPSConnection(pinned_ip, port, server_hostname=hostname, timeout=timeout)
+    return _PinnedHTTPConnection(pinned_ip, port, timeout=timeout)
+
+
+def _request_target(parsed: urllib.parse.SplitResult | urllib.parse.ParseResult) -> str:
+    path = parsed.path or "/"
+    if parsed.query:
+        return f"{path}?{parsed.query}"
+    return path
 
 
 def fetch_page(
@@ -231,9 +304,7 @@ def fetch_page(
     timeout_s: float | None = None,
     max_bytes: int | None = None,
 ) -> dict:
-    """Fetch a public HTTP/HTTPS page with SSRF guards, size cap, and untrusted-content framing."""
-    initial_url = validate_url(url)
-
+    """Fetch a public HTTP/HTTPS page with DNS-pinned SSRF guards, monotonic deadline, size cap, and untrusted framing."""
     effective_timeout = DEFAULT_TIMEOUT_S if timeout_s is None else float(timeout_s)
     if effective_timeout <= 0:
         raise ValueError("timeout_s must be positive")
@@ -244,50 +315,62 @@ def fetch_page(
         raise ValueError("max_bytes must be positive")
     effective_max_bytes = min(effective_max_bytes, MAX_ALLOWED_BYTES)
 
-    opener = urllib.request.build_opener(_NoRedirectHandler())
+    deadline = time.monotonic() + effective_timeout
+    initial_url, scheme, port, hostname, pinned_ip = _resolve_and_validate_url(url)
     current_url = initial_url
     redirects = 0
     raw_body = b""
     content_type = ""
 
     while True:
-        req = urllib.request.Request(
-            current_url,
-            headers={"User-Agent": _USER_AGENT, "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1"},
-            method="GET",
-        )
+        remaining = _remaining_timeout(deadline)
+        parsed = urllib.parse.urlparse(current_url)
+        host_header = hostname if port in (80, 443) else f"{hostname}:{port}"
+        headers = {
+            "Host": host_header,
+            "User-Agent": _USER_AGENT,
+            "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
+            "Connection": "close",
+        }
+        conn = _open_pinned_connection(scheme, pinned_ip, port, hostname, remaining)
         try:
-            with opener.open(req, timeout=effective_timeout) as resp:
-                status = getattr(resp, "status", 200)
-                if status in (301, 302, 303, 307, 308):
-                    location = resp.headers.get("Location")
-                    if not location:
-                        raise ValueError("redirect response missing Location header")
-                    if redirects >= MAX_REDIRECTS:
-                        raise ValueError(f"too many redirects (max {MAX_REDIRECTS})")
-                    next_url = urllib.parse.urljoin(current_url, location)
-                    current_url = validate_url(next_url)
-                    redirects += 1
-                    continue
-                content_type = (resp.headers.get("Content-Type") or "").lower()
-                raw_body = resp.read(effective_max_bytes + 1)
-                if len(raw_body) > effective_max_bytes:
-                    raise ValueError(f"response exceeded max_bytes ({effective_max_bytes})")
-                break
-        except urllib.error.HTTPError as exc:
-            if exc.code in (301, 302, 303, 307, 308):
-                location = exc.headers.get("Location") if exc.headers else None
+            conn.request("GET", _request_target(parsed), headers=headers)
+            resp = conn.getresponse()
+            status = resp.status
+            if status in (301, 302, 303, 307, 308):
+                location = resp.getheader("Location")
                 if not location:
-                    raise ValueError("redirect response missing Location header") from exc
+                    raise ValueError("redirect response missing Location header")
                 if redirects >= MAX_REDIRECTS:
-                    raise ValueError(f"too many redirects (max {MAX_REDIRECTS})") from exc
+                    raise ValueError(f"too many redirects (max {MAX_REDIRECTS})")
                 next_url = urllib.parse.urljoin(current_url, location)
-                current_url = validate_url(next_url)
+                current_url, scheme, port, hostname, pinned_ip = _resolve_and_validate_url(next_url)
                 redirects += 1
                 continue
-            raise ValueError(f"HTTP error {exc.code} fetching url") from exc
-        except urllib.error.URLError as exc:
-            raise ValueError(f"network error fetching url: {exc.reason}") from exc
+            if status >= 400:
+                raise ValueError(f"HTTP error {status} fetching url")
+            content_type = (resp.getheader("Content-Type") or "").lower()
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk_timeout = _remaining_timeout(deadline)
+                if getattr(conn, "sock", None) is not None:
+                    conn.sock.settimeout(chunk_timeout)
+                chunk = resp.read(min(READ_CHUNK_BYTES, effective_max_bytes - total + 1))
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > effective_max_bytes:
+                    raise ValueError(f"response exceeded max_bytes ({effective_max_bytes})")
+                chunks.append(chunk)
+            raw_body = b"".join(chunks)
+            break
+        except (socket.timeout, TimeoutError) as exc:
+            raise ValueError("timeout exceeded fetching url") from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise ValueError(f"network error fetching url: {exc}") from exc
+        finally:
+            conn.close()
 
     sha256 = hashlib.sha256(raw_body).hexdigest()
     decoded = raw_body.decode("utf-8", errors="replace")
@@ -316,12 +399,70 @@ def _find_whisper_binary() -> str | None:
     return None
 
 
+def _stream_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while chunk := f.read(READ_CHUNK_BYTES):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _error_result(url: str, fetched_at: str, error: str, *, missing_binaries: list[str] | None = None) -> dict:
+    return {
+        "url": url,
+        "duration_s": None,
+        "fetched_at": fetched_at,
+        "sha256": None,
+        "transcript_segments": [],
+        "keyframe_timestamps": [],
+        "summary_ready": False,
+        "status": "error",
+        "missing_binaries": missing_binaries or [],
+        "error": error[:400],
+    }
+
+
+def _run_checked(argv: list[str], timeout_s: float, step_name: str) -> tuple[subprocess.CompletedProcess[str] | None, str | None]:
+    try:
+        proc = subprocess.run(argv, shell=False, capture_output=True, text=True, timeout=timeout_s, check=False)
+        return proc, None
+    except subprocess.TimeoutExpired:
+        return None, f"{step_name} timed out"
+
+
+def _probe_duration_s(ffprobe: str | None, video_path: Path, timeout_s: float) -> tuple[float | None, str | None]:
+    if not ffprobe:
+        return None, None
+    argv = [
+        ffprobe,
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+        str(video_path),
+    ]
+    proc, err = _run_checked(argv, timeout_s, "ffprobe")
+    if err is not None:
+        return None, err
+    assert proc is not None
+    if proc.returncode != 0:
+        return None, None
+    raw = (proc.stdout or "").strip()
+    try:
+        val = float(raw)
+        return (val if val >= 0 else None), None
+    except ValueError:
+        return None, None
+
+
 def watch_video(
     url: str,
     max_duration_s: int | None = None,
     timeout_s: float | None = None,
 ) -> dict:
-    """Deterministic video ingest adapter using yt-dlp + ffmpeg + whisper (shell=False).
+    """Deterministic video ingest adapter using yt-dlp + ffmpeg/ffprobe + whisper (shell=False).
 
     Gracefully returns status="unavailable_binary" with missing_binaries when optional CLI tools
     are absent on minimal containers.
@@ -334,8 +475,17 @@ def watch_video(
         raise ValueError("timeout_s must be positive")
     effective_timeout = min(effective_timeout, MAX_VIDEO_TIMEOUT_S)
 
+    proxy = os.environ.get(EGRESS_PROXY_ENV, "").strip()
+    if _is_truthy(os.environ.get(REQUIRE_PROXY_ENV, "")) and not proxy:
+        return _error_result(validated_url, fetched_at, f"{REQUIRE_PROXY_ENV} is set but {EGRESS_PROXY_ENV} is empty")
+
+    max_filesize = os.environ.get(MAX_FILESIZE_ENV, DEFAULT_MAX_FILESIZE).strip() or DEFAULT_MAX_FILESIZE
+    if not _FILESIZE_RE.match(max_filesize):
+        return _error_result(validated_url, fetched_at, f"invalid {MAX_FILESIZE_ENV}: {max_filesize}")
+
     yt_dlp = shutil.which("yt-dlp")
     ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
     whisper_bin = _find_whisper_binary()
 
     missing: list[str] = []
@@ -368,76 +518,74 @@ def watch_video(
 
         yt_argv = [
             yt_dlp,
+            "--proto",
+            "https,http",
             "--no-playlist",
             "--no-exec",
-            "-f",
-            "mp4/best",
-            "-o",
-            str(video_path),
-            "--",
-            validated_url,
+            "--max-filesize",
+            max_filesize,
         ]
-        try:
-            dl = subprocess.run(yt_argv, shell=False, capture_output=True, text=True, timeout=effective_timeout, check=False)
-        except subprocess.TimeoutExpired:
-            return {
-                "url": validated_url,
-                "duration_s": None,
-                "fetched_at": fetched_at,
-                "sha256": None,
-                "transcript_segments": [],
-                "keyframe_timestamps": [],
-                "summary_ready": False,
-                "status": "error",
-                "missing_binaries": [],
-                "error": "yt-dlp timed out",
-            }
-        if dl.returncode != 0 or not video_path.exists():
-            return {
-                "url": validated_url,
-                "duration_s": None,
-                "fetched_at": fetched_at,
-                "sha256": None,
-                "transcript_segments": [],
-                "keyframe_timestamps": [],
-                "summary_ready": False,
-                "status": "error",
-                "missing_binaries": [],
-                "error": (dl.stderr or "yt-dlp failed").strip()[:400],
-            }
+        if proxy:
+            yt_argv.extend(["--proxy", proxy])
+        yt_argv.extend(["-f", "mp4/best", "-o", str(video_path), "--", validated_url])
 
-        sha256 = hashlib.sha256(video_path.read_bytes()).hexdigest()
+        dl, err = _run_checked(yt_argv, effective_timeout, "yt-dlp")
+        if err is not None:
+            return _error_result(validated_url, fetched_at, err)
+        assert dl is not None
+        if dl.returncode != 0 or not video_path.exists():
+            return _error_result(validated_url, fetched_at, (dl.stderr or "yt-dlp failed").strip())
+
+        sha256 = _stream_sha256(video_path)
+
+        duration_s, probe_err = _probe_duration_s(ffprobe, video_path, effective_timeout)
+        if probe_err is not None:
+            return _error_result(validated_url, fetched_at, probe_err)
 
         # Extract audio track for transcription
         ff_audio_argv = [ffmpeg, "-y", "-i", str(video_path)]
         if max_duration_s is not None and max_duration_s > 0:
             ff_audio_argv.extend(["-t", str(int(max_duration_s))])
         ff_audio_argv.extend(["-vn", "-ac", "1", "-ar", "16000", str(audio_path)])
-        subprocess.run(ff_audio_argv, shell=False, capture_output=True, text=True, timeout=effective_timeout, check=False)
+        ff_audio, err = _run_checked(ff_audio_argv, effective_timeout, "ffmpeg-audio")
+        if err is not None:
+            return _error_result(validated_url, fetched_at, err)
+        assert ff_audio is not None
+        if ff_audio.returncode != 0:
+            return _error_result(validated_url, fetched_at, (ff_audio.stderr or "ffmpeg audio extraction failed").strip())
 
         # Extract sparse keyframes (1 frame every 30s)
         ff_frames_argv = [ffmpeg, "-y", "-i", str(video_path)]
         if max_duration_s is not None and max_duration_s > 0:
             ff_frames_argv.extend(["-t", str(int(max_duration_s))])
         ff_frames_argv.extend(["-vf", "fps=1/30", str(frames_dir / "kf_%04d.jpg")])
-        subprocess.run(ff_frames_argv, shell=False, capture_output=True, text=True, timeout=effective_timeout, check=False)
+        ff_frames, err = _run_checked(ff_frames_argv, effective_timeout, "ffmpeg-frames")
+        if err is not None:
+            return _error_result(validated_url, fetched_at, err)
+        assert ff_frames is not None
+        if ff_frames.returncode != 0:
+            return _error_result(validated_url, fetched_at, (ff_frames.stderr or "ffmpeg keyframe extraction failed").strip())
 
         keyframe_files = sorted(frames_dir.glob("kf_*.jpg"))
         keyframe_timestamps = [idx * 30.0 for idx in range(len(keyframe_files))]
 
-        # Run whisper CLI (best-effort deterministic argv)
+        # Run whisper CLI (check exit code strictly; never treat failed stdout as transcript)
         whisper_argv = [whisper_bin, str(audio_path), "--output_format", "txt", "--output_dir", str(tmp)]
-        tr = subprocess.run(whisper_argv, shell=False, capture_output=True, text=True, timeout=effective_timeout, check=False)
+        tr, err = _run_checked(whisper_argv, effective_timeout, "whisper")
+        if err is not None:
+            return _error_result(validated_url, fetched_at, err)
+        assert tr is not None
+        if tr.returncode != 0:
+            return _error_result(validated_url, fetched_at, (tr.stderr or "whisper transcription failed").strip())
+
         transcript_segments: list[dict] = []
         txt_path = tmp / "audio.txt"
-        if tr.returncode == 0 and txt_path.exists():
+        if txt_path.exists():
             text = txt_path.read_text(encoding="utf-8", errors="replace").strip()
             if text:
                 transcript_segments.append({"start_s": 0.0, "end_s": None, "text": text})
         elif tr.stdout and tr.stdout.strip():
             transcript_segments.append({"start_s": 0.0, "end_s": None, "text": tr.stdout.strip()})
-
-        duration_s = float(keyframe_timestamps[-1]) if keyframe_timestamps else None
 
         return {
             "url": validated_url,

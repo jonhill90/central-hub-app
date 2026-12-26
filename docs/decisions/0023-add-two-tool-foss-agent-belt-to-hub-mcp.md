@@ -23,7 +23,7 @@ revisit-when: fetched web content or video ingestion needs a dedicated sandboxed
 
 ## Decision Drivers
 
-- **Security:** Block SSRF against loopback, RFC1918, link-local, CGNAT, multicast, and reserved IPs (including redirect targets), require `shell=False` for external CLI adapters, and wrap fetched content in explicit `[UNTRUSTED WEB CONTENT]...[/UNTRUSTED WEB CONTENT]` framing.
+- **Security:** Block SSRF against loopback, RFC1918, link-local, CGNAT, multicast, and reserved IPs with DNS-pinned connections (anti-rebinding) across redirect hops, enforce end-to-end monotonic deadlines, require `shell=False` and `--proto https,http` / `--max-filesize` for external CLI adapters, escape embedded framing tags before wrapping content in `[UNTRUSTED WEB CONTENT]...[/UNTRUSTED WEB CONTENT]`, and rely on the pod egress proxy / NetworkPolicy boundary (`HUB_MCP_TOOLBELT_EGRESS_PROXY`, optional `HUB_MCP_WATCH_VIDEO_REQUIRE_PROXY=1`) for secondary `watch_video` downloader requests.
 - **FOSS Compliance (STD-0006):** Use only pure-FOSS optional tools (`trafilatura` Apache-2.0, `yt-dlp` Unlicense, `ffmpeg` LGPL/GPL, `whisper`/`faster-whisper` MIT) with a stdlib HTML-to-markdown fallback.
 - **Contract Stability:** Keep `fetch_page` and `watch_video` opt-in behind `HUB_MCP_ENABLE_TOOLBELT` so the default 39-tool contract tested by `services/mcp/tests/test_tool_inventory.py` and `services/web/tests/hub-mcp-tools.test.ts` stays unchanged.
 - **Graceful Degradation:** Missing video binaries on minimal containers return `status: "unavailable_binary"` instead of raising unhandled errors.

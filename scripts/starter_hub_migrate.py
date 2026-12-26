@@ -64,6 +64,14 @@ def _check_no_symlink_components(path: Path, label: str = "path") -> None:
             raise MigrationError(f"symlink not allowed in {label}: {part!r}")
 
 
+def _check_ancestors_are_dirs(path: Path, label: str) -> None:
+    """Reject if any existing ancestor directory component is not a directory."""
+    candidate = path if path.is_absolute() else Path.cwd() / path
+    for anc in (candidate, *candidate.parents):
+        if anc.exists() and not anc.is_dir():
+            raise MigrationError(f"ancestor of {label} is not a directory: {anc.name!r}")
+
+
 def _resolve_inside(root: Path, rel: PurePosixPath) -> Path:
     _check_no_symlink_components(root, "root directory")
     cur = root
@@ -150,6 +158,11 @@ def export_bundle(db_path: Path, packs_dir: Path | None, out_dir: Path) -> dict[
     if not db_path.is_file():
         raise MigrationError(f"source database not found: {db_path}")
     _sqlite_integrity_check(db_path)
+
+    if packs_dir is not None:
+        _check_no_symlink_components(packs_dir, "packs_dir")
+        if packs_dir.is_symlink():
+            raise MigrationError(f"symlink not allowed in packs_dir: {packs_dir.name!r}")
 
     _check_no_symlink_components(out_dir, "output bundle directory")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -265,12 +278,14 @@ def import_bundle(
 
     # Pre-flight validation of ALL destination paths BEFORE any write (including during --dry-run).
     _check_no_symlink_components(target_db, "target_db")
+    _check_ancestors_are_dirs(target_db.parent, "target_db")
     if target_db.exists() and target_db.is_dir():
         raise MigrationError(f"target_db is a directory: {target_db}")
 
     validated_pack_copies: list[tuple[Path, Path]] = []
     if target_packs_dir is not None:
         _check_no_symlink_components(target_packs_dir, "target_packs_dir")
+        _check_ancestors_are_dirs(target_packs_dir, "target_packs_dir")
         if target_packs_dir.exists() and not target_packs_dir.is_dir():
             raise MigrationError(f"target_packs_dir is not a directory: {target_packs_dir}")
         for bundle_rel, pack_rel in pack_entries:

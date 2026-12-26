@@ -200,6 +200,28 @@ class TestStarterHubMigrate(unittest.TestCase):
             self.assertEqual(res.returncode, 1)
             self.assertIn("symlink", json.loads(res.stdout)["error"])
 
+    def test_export_rejects_dangling_packs_symlink_and_import_rejects_file_ancestor(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp_path = Path(td).resolve()
+            src_db = tmp_path / "src.db"
+            bundle = tmp_path / "bundle"
+            dangling = tmp_path / "dangling_packs"
+            dangling.symlink_to(tmp_path / "does_not_exist")
+            _create_sample_db(src_db)
+
+            res = _run_cli("export", "--db", str(src_db), "--packs-dir", str(dangling), "--out", str(bundle))
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("symlink", json.loads(res.stdout)["error"])
+            self.assertFalse((bundle / "starter.db").exists())
+
+            self.assertEqual(_run_cli("export", "--db", str(src_db), "--out", str(bundle)).returncode, 0)
+            blocking_file = tmp_path / "not_a_dir"
+            blocking_file.write_text("x", encoding="utf-8")
+            bad_db = blocking_file / "sub" / "dst.db"
+            res = _run_cli("import", "--bundle", str(bundle), "--target-db", str(bad_db), "--dry-run")
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("not a directory", json.loads(res.stdout)["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

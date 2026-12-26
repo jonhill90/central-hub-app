@@ -39,15 +39,15 @@ jobs:
             emit_all
             exit 0
           fi
-          changed="$(git diff --name-only "$BASE_SHA" HEAD)"
+          changed="$(git diff --no-renames --name-only "$BASE_SHA" HEAD)"
           echo "Changed files:"
           echo "$changed"
-          if echo "$changed" | grep -qE '^\.github/workflows/ci\.yml$'; then
+          if grep -qE '^\.github/workflows/ci\.yml$' <<< "$changed"; then
             emit_all
             exit 0
           fi
           has() {
-            if echo "$changed" | grep -qE "$1"; then echo "true"; else echo "false"; fi
+            if grep -qE "$1" <<< "$changed"; then echo "true"; else echo "false"; fi
           }
           {
             echo "web=$(has '^(services/web/|packs/|docs/reference/|services/loop-engine/schemas/|services/loop-engine/graphs/)')"

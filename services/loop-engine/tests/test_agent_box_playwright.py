@@ -17,7 +17,7 @@ UI_GATE = REPO_ROOT / "scripts" / "agent-box-ui-gate.mjs"
 SPEC_0109 = REPO_ROOT / "docs" / "specs" / "0109-swappable-screen-packs-four-core-slots-and-agent-box-playwright.md"
 ADR_0032 = REPO_ROOT / "docs" / "decisions" / "0032-keep-agent-box-compute-screens-and-browser-behind-four-swappable-pack-slots.md"
 
-PRIVATE_LEAK_RE = re.compile(r"(\.hill90\.com|/Users/jon|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+)")
+PRIVATE_LEAK_RE = re.compile(r"(/Users/[A-Za-z0-9._-]+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|192\.168\.\d+\.\d+)")
 
 
 def test_dockerfiles_keep_non_root_digest_pin_and_no_secrets() -> None:

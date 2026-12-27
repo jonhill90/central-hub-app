@@ -406,17 +406,28 @@ def _tcp_open(host: str, port: int, timeout: float) -> tuple[bool, int]:
         return False, int((time.monotonic() - started) * 1000)
 
 
+def _sanitize_embed_url(raw: str) -> str | None:
+    parsed = urllib.parse.urlsplit(raw.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+        return None
+    netloc = f"{parsed.hostname}:{parsed.port}" if parsed.port else parsed.hostname
+    clean = f"{parsed.scheme}://{netloc}{parsed.path}".rstrip("/")
+    scrubbed = _scrub_private_refs(clean)
+    return scrubbed if scrubbed.startswith(("http://", "https://")) else None
+
+
 def _attach_screen_telemetry(res: dict[str, Any], spec: dict[str, Any]) -> dict[str, Any]:
     screen_mode = spec.get("screen_mode")
     if not screen_mode:
         return res
     embed_env = spec.get("embed_env")
-    embed_url: str | None = None
+    sanitized_url: str | None = None
     if isinstance(embed_env, str) and embed_env:
-        candidate = (os.environ.get(embed_env) or "").strip().rstrip("/")
-        if candidate.startswith(("http://", "https://")):
-            embed_url = candidate
-    session_active = res.get("status") == "live" and embed_url is not None
+        candidate = (os.environ.get(embed_env) or "").strip()
+        if candidate:
+            sanitized_url = _sanitize_embed_url(candidate)
+    session_active = res.get("status") == "live" and sanitized_url is not None
+    embed_url = sanitized_url if session_active else None
     sessions: list[dict[str, Any]] = []
     if session_active and embed_url:
         sessions.append({

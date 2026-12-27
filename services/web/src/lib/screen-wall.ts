@@ -387,9 +387,13 @@ export const defaultScreenPacksAdapter: ScreenSourceAdapter = {
           : null
       const telemetryHasSession =
         telemetry !== null &&
+        telemetry.session_active !== false &&
+        telemetry.active !== false &&
         (telemetry.active === true ||
           telemetry.session_active === true ||
-          (typeof telemetry.embed_url === 'string' && telemetry.embed_url.trim().length > 0))
+          (telemetry.status === 'live' &&
+            typeof telemetry.embed_url === 'string' &&
+            telemetry.embed_url.trim().length > 0))
 
       const sessionsRaw = Array.isArray(pack.sessions) ? pack.sessions : null
       const activeSessions: Array<Record<string, unknown>> = sessionsRaw

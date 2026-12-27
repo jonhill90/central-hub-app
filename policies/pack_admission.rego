@@ -81,7 +81,7 @@ isolation_tier := "tier3-isolated-box" if {
 
 # Layer 1: Schema & structural integrity
 deny contains msg if {
-	input.schema_version != "1"
+	object.get(input, "schema_version", "") != "1"
 	msg := "L1:invalid_schema_version: schema_version must be '1'"
 }
 
@@ -130,8 +130,9 @@ deny contains msg if {
 
 # Layer 2: STD-0006 strict-FOSS SPDX allowlist & capability bounds
 deny contains msg if {
-	not input.license in strict_foss_licenses
-	msg := sprintf("L2:non_foss_license: license '%v' is not in STD-0006 strict-FOSS allowlist", [input.license])
+	lic := object.get(input, "license", "")
+	not lic in strict_foss_licenses
+	msg := sprintf("L2:non_foss_license: license '%v' is not in STD-0006 strict-FOSS allowlist", [lic])
 }
 
 deny contains msg if {
@@ -155,14 +156,15 @@ deny contains msg if {
 
 deny contains msg if {
 	is_object(input.infra_claim)
-	input.infra_claim.gitops_pr_only != true
+	object.get(input.infra_claim, "gitops_pr_only", false) != true
 	msg := "L2:infra_claim_direct_mutation: infra_claim.gitops_pr_only must be true"
 }
 
 deny contains msg if {
 	is_object(input.infra_claim)
-	not input.infra_claim.target in allowed_infra_targets
-	msg := sprintf("L2:invalid_infra_target: infra_claim.target '%v' is not allowed", [input.infra_claim.target])
+	target := object.get(input.infra_claim, "target", "")
+	not target in allowed_infra_targets
+	msg := sprintf("L2:invalid_infra_target: infra_claim.target '%v' is not allowed", [target])
 }
 
 # Layer 3: SSRF guard on connector probe URL

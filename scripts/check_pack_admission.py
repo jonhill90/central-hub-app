@@ -31,7 +31,7 @@ def _run_conftest(packs_root: Path) -> dict[str, object]:
     if not manifests:
         return {"ran": False, "reason": "no_manifests"}
     proc = subprocess.run(
-        [conftest_bin, "test", "--policy", str(policy_path), *manifests],
+        [conftest_bin, "test", "--policy", str(policy_path), "--namespace", "central_hub.pack_admission", *manifests],
         shell=False,
         capture_output=True,
         text=True,

@@ -1,0 +1,60 @@
+{
+  "schema_version": "1",
+  "id": "claude-code",
+  "name": "Claude Code CLI",
+  "version": "1.0.0",
+  "license": "MIT",
+  "description": "MIT adapter-only manifest for the official external claude CLI harness (binary governed by vendor terms): binary availability, version probe, and scrubbed session metadata.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "cli",
+      "command": "claude",
+      "args": ["--version"],
+      "expected_exit_code": 0
+    },
+    "auth": {
+      "type": "official-cli-session",
+      "binary_env": "${CLAUDE_CLI_BIN}"
+    },
+    "actions": [
+      {
+        "id": "claude_status",
+        "summary": "Check official claude CLI availability and version (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "claude_capabilities",
+        "summary": "Report documented CLI adapter flags and MCP compatibility (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "claude-stats",
+      "primitive": "stat-strip",
+      "title": "Claude CLI Status"
+    },
+    {
+      "id": "claude-meta",
+      "primitive": "key-value",
+      "title": "Adapter Metadata"
+    }
+  ],
+  "room": {
+    "slug": "claude-code"
+  },
+  "skill_path": "SKILL.md",
+  "deploy": {
+    "supported": false
+  },
+  "tags": [
+    "claude-code",
+    "cli",
+    "harness",
+    "adapter",
+    "cli-adapter"
+  ]
+}

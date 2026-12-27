@@ -8,6 +8,7 @@ COPY src ./src
 COPY graphs ./graphs
 COPY schemas ./schemas
 COPY sql ./sql
+COPY packs ./packs
 COPY --chmod=0755 docker/starter-entrypoint.sh /app/docker/starter-entrypoint.sh
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin hub \
     && mkdir /data && chown 10001:10001 /data

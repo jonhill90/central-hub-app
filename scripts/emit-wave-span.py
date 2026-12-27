@@ -49,15 +49,38 @@ def _validate_hub_url(url: str) -> urllib.parse.SplitResult:
     return split
 
 
-def _read_token(path: str) -> str:
+DEFAULT_ACTOR = "mcp:wave-span-emitter"
+
+
+def _read_token(path: str, label: str = "--token-file") -> str:
     expanded = os.path.expanduser(path)
     info = os.stat(expanded)
     if info.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
-        raise ValueError("--token-file must not be readable by group or others (chmod 600)")
+        raise ValueError(f"{label} must not be readable by group or others (chmod 600)")
     token = Path(expanded).read_text(encoding="utf-8").strip()
     if len(token) < 8 or any(c.isspace() for c in token):
-        raise ValueError("--token-file does not contain a valid bearer token")
+        raise ValueError(f"{label} does not contain a valid bearer token")
     return token
+
+
+def resolve_token(token_file: str | None = None, env: dict[str, str] | None = None) -> str | None:
+    """Resolve bearer token in priority order:
+    1) --token-file CLI flag (chmod 600)
+    2) LOOP_ENGINE_API_TOKEN_FILE env var (chmod 600)
+    3) LOOP_ENGINE_API_TOKEN env var
+    4) HUB_MCP_LOOP_TOKEN env var
+    """
+    environ = env if env is not None else os.environ
+    if token_file:
+        return _read_token(token_file, "--token-file")
+    env_file = (environ.get("LOOP_ENGINE_API_TOKEN_FILE") or "").strip()
+    if env_file:
+        return _read_token(env_file, "LOOP_ENGINE_API_TOKEN_FILE")
+    for var in ("LOOP_ENGINE_API_TOKEN", "HUB_MCP_LOOP_TOKEN"):
+        val = (environ.get(var) or "").strip()
+        if val:
+            return val
+    return None
 
 
 def _parse_ts(value: str | None, field_name: str) -> datetime | None:
@@ -99,7 +122,14 @@ def build_span_payload(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
-def post_span(hub_url: str, payload: dict[str, Any], *, token: str | None = None, timeout: float = 10.0) -> int:
+def post_span(
+    hub_url: str,
+    payload: dict[str, Any],
+    *,
+    token: str | None = None,
+    actor: str = DEFAULT_ACTOR,
+    timeout: float = 10.0,
+) -> int:
     split = _validate_hub_url(hub_url)
     conn_cls = http.client.HTTPSConnection if split.scheme == "https" else http.client.HTTPConnection
     conn = conn_cls(split.hostname, split.port, timeout=timeout)
@@ -112,6 +142,7 @@ def post_span(hub_url: str, payload: dict[str, Any], *, token: str | None = None
     }
     if token:
         headers["Authorization"] = f"Bearer {token}"
+        headers["X-Central-Hub-Actor"] = actor
     try:
         conn.request("POST", f"{base}/api/v1/telemetry/spans", body=json.dumps(payload).encode("utf-8"), headers=headers)
         resp = conn.getresponse()
@@ -130,6 +161,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--status", choices=ALLOWED_STATUSES, help="Optional explicit span status")
     p.add_argument("--hub-url", default="http://127.0.0.1:8090", help="Hub base URL (https, or http to loopback only)")
     p.add_argument("--token-file", help="Optional chmod 600 bearer token file")
+    p.add_argument("--actor", default=DEFAULT_ACTOR, help="X-Central-Hub-Actor header when using token auth")
     p.add_argument("--dry-run", action="store_true", help="Print JSON payload without sending HTTP requests")
     return p
 
@@ -147,8 +179,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     try:
         _validate_hub_url(args.hub_url)
-        token = _read_token(args.token_file) if args.token_file else None
-        status = post_span(args.hub_url, payload, token=token)
+        token = resolve_token(args.token_file)
+        status = post_span(args.hub_url, payload, token=token, actor=args.actor)
     except ValueError as exc:
         print(f"emit-wave-span: {exc}", file=sys.stderr)
         return 2

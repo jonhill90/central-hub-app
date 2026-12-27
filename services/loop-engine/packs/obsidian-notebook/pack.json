@@ -1,0 +1,58 @@
+{
+  "schema_version": "1",
+  "id": "obsidian-notebook",
+  "name": "Obsidian Knowledge Notebook",
+  "version": "1.0.0",
+  "license": "MIT",
+  "description": "Read-only local Markdown knowledge vault integration for note counts, recent updates, and link/index metadata.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "filesystem-readonly",
+      "path_env": "${OBSIDIAN_VAULT_PATH}"
+    },
+    "auth": {
+      "type": "local-path",
+      "vault_path_env": "${OBSIDIAN_VAULT_PATH}"
+    },
+    "actions": [
+      {
+        "id": "notebook_stats",
+        "summary": "Count Markdown notes and folders in the configured vault (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "notebook_recent",
+        "summary": "List recently modified note titles and relative paths (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "notebook-stats",
+      "primitive": "stat-strip",
+      "title": "Vault Summary"
+    },
+    {
+      "id": "notebook-recent",
+      "primitive": "timeline",
+      "title": "Recent Notes"
+    }
+  ],
+  "room": {
+    "slug": "obsidian-notebook"
+  },
+  "skill_path": "SKILL.md",
+  "deploy": {
+    "supported": false
+  },
+  "tags": [
+    "obsidian",
+    "markdown",
+    "knowledge",
+    "notebook",
+    "foss"
+  ]
+}

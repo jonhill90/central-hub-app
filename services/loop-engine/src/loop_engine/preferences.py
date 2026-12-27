@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS loop_decision_cards (
     status TEXT NOT NULL DEFAULT 'pending',
     decision TEXT,
     rationale TEXT,
+    decided_by TEXT,
     created_at TEXT NOT NULL,
     decided_at TEXT
 );
@@ -670,6 +671,7 @@ class PreferencesStore:
                 "status": row["status"],
                 "decision": row["decision"],
                 "rationale": row["rationale"],
+                "decided_by": row["decided_by"] if "decided_by" in row.keys() else None,
                 "created_at": row["created_at"],
                 "decided_at": row["decided_at"],
             })
@@ -686,7 +688,11 @@ class PreferencesStore:
             if decision not in VALID_DECISIONS:
                 raise ValueError(f"decision must be one of {', '.join(VALID_DECISIONS)}")
             rationale = str(payload.get("rationale") or "").strip()[:1000] or None
+            decided_by = str(payload.get("actor") or payload.get("decided_by") or "").strip()[:200] or None
             with self._lock:
+                cols = {r[1] for r in self._conn.execute("PRAGMA table_info(loop_decision_cards)").fetchall()}
+                if "decided_by" not in cols:
+                    self._conn.execute("ALTER TABLE loop_decision_cards ADD COLUMN decided_by TEXT")
                 row = self._conn.execute("SELECT * FROM loop_decision_cards WHERE card_id = ?", (card_id,)).fetchone()
                 if row is None:
                     raise KeyError(f"unknown card_id: {card_id}")
@@ -694,10 +700,10 @@ class PreferencesStore:
                 self._conn.execute(
                     """
                     UPDATE loop_decision_cards
-                    SET status = ?, decision = ?, rationale = ?, decided_at = ?
+                    SET status = ?, decision = ?, rationale = ?, decided_by = ?, decided_at = ?
                     WHERE card_id = ?
                     """,
-                    (new_status, decision, rationale, now_iso, card_id),
+                    (new_status, decision, rationale, decided_by, now_iso, card_id),
                 )
             res = self.list_decision_cards()
             card = next((c for c in res["cards"] if c["card_id"] == card_id), None)

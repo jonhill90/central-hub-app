@@ -44,7 +44,7 @@ def test_unified_harnesses_status_honest_offline_and_online(tmp_path) -> None:
         offline = harness_dispatch.unified_harnesses_status(store)
         assert offline["available"] is False
         assert offline["measured"] is True
-        assert [h["id"] for h in offline["harnesses"]] == ["antigravity", "hermes", "openclaw"]
+        assert [h["id"] for h in offline["harnesses"]] == ["antigravity", "hermes", "openclaw", "claude-code", "codex"]
         assert all(h["status"] == "offline" and h["available"] is False for h in offline["harnesses"])
 
         # agy local CLI status can mark antigravity cli_available without faking hermes/openclaw

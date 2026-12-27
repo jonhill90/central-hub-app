@@ -1,0 +1,65 @@
+{
+  "schema_version": "1",
+  "id": "github",
+  "name": "GitHub",
+  "version": "1.0.0",
+  "license": "MIT",
+  "description": "Read-only GitHub integration for repository metadata, pull requests, and CI check-run status.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "method": "GET",
+      "path": "/rate_limit",
+      "base_url": "https://api.github.com",
+      "expected_status": 200
+    },
+    "auth": {
+      "type": "bearer",
+      "token": "${GITHUB_TOKEN}"
+    },
+    "actions": [
+      {
+        "id": "list_repos",
+        "summary": "List accessible repositories (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "list_pull_requests",
+        "summary": "List open and recent pull requests (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "get_ci_status",
+        "summary": "Read CI check-run and workflow statuses (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "repo-summary",
+      "primitive": "stat-strip",
+      "title": "Repository Health"
+    },
+    {
+      "id": "pull-requests",
+      "primitive": "data-table",
+      "title": "Pull Requests & CI"
+    }
+  ],
+  "room": {
+    "slug": "github"
+  },
+  "skill_path": "SKILL.md",
+  "deploy": {
+    "supported": false
+  },
+  "tags": [
+    "github",
+    "git",
+    "ci",
+    "pull-requests",
+    "foss"
+  ]
+}

@@ -93,6 +93,8 @@ def _step_sort_key(step: dict[str, Any], fallback_idx: int) -> tuple[int, str, i
 
 
 def _read_spans_for_run(timing_store: StepTimingStore, run_id: str) -> list[dict[str, Any]]:
+    if hasattr(timing_store, "list_spans"):
+        return list(timing_store.list_spans(run_id=run_id))
     with timing_store._lock:
         rows = timing_store._conn.execute(
             """

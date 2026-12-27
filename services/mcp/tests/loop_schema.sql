@@ -989,6 +989,275 @@ CREATE INDEX IF NOT EXISTS signals_status_created_idx ON loop.signals (status, c
 CREATE INDEX IF NOT EXISTS signals_category_created_idx ON loop.signals (category, created_at DESC);
 CREATE INDEX IF NOT EXISTS signals_source_created_idx ON loop.signals (source_id, created_at DESC);
 
+-- Wave 49A: PostgreSQL 16 tables for the 13 operational/telemetry stores (src/loop_engine/pg_stores.py).
+-- Mirrors the SQLite schemas in preferences.py, intake.py, capability_gaps.py, harness_events.py, box_exec.py,
+-- step_timing.py, pr_roti.py, ops_brief.py, box_score.py, studio_api.py, tool_mastery.py and trigger_bus.py.
+-- Using TEXT timestamps (ISO-8601 UTC) preserves exact wire parity with the existing SQLite stores.
+
+CREATE TABLE IF NOT EXISTS loop.loop_preferences (
+  id                TEXT PRIMARY KEY,
+  bucket            TEXT NOT NULL,
+  text              TEXT NOT NULL,
+  scope             TEXT NOT NULL DEFAULT 'global',
+  last_triggered_at TEXT,
+  ttl_days          INTEGER NOT NULL DEFAULT 30,
+  created_at        TEXT,
+  retired_at        TEXT,
+  reason            TEXT,
+  element           TEXT,
+  route             TEXT,
+  updated_at        TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS loop.loop_decision_cards (
+  card_id       TEXT PRIMARY KEY,
+  title         TEXT NOT NULL,
+  context       TEXT NOT NULL,
+  option_a_json TEXT NOT NULL,
+  option_b_json TEXT NOT NULL,
+  status        TEXT NOT NULL DEFAULT 'pending',
+  decision      TEXT,
+  rationale     TEXT,
+  decided_by    TEXT,
+  created_at    TEXT NOT NULL,
+  decided_at    TEXT
+);
+ALTER TABLE loop.loop_decision_cards ADD COLUMN IF NOT EXISTS decided_by TEXT;
+
+CREATE TABLE IF NOT EXISTS loop.intake_items (
+  intake_id       TEXT PRIMARY KEY,
+  title           TEXT NOT NULL,
+  prompt          TEXT NOT NULL,
+  source_harness  TEXT NOT NULL,
+  target_repo     TEXT,
+  priority        TEXT NOT NULL DEFAULT 'p2',
+  tags_json       TEXT NOT NULL DEFAULT '[]',
+  status          TEXT NOT NULL DEFAULT 'new',
+  category        TEXT NOT NULL,
+  route           TEXT NOT NULL,
+  confidence      DOUBLE PRECISION NOT NULL,
+  classifier_mode TEXT NOT NULL,
+  actor           TEXT,
+  hit_count       INTEGER NOT NULL DEFAULT 1,
+  normalized_text TEXT NOT NULL DEFAULT '',
+  created_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_intake_items_status_created ON loop.intake_items (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_intake_items_harness_created ON loop.intake_items (source_harness, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS loop.intake_events (
+  event_id     TEXT PRIMARY KEY,
+  intake_id    TEXT NOT NULL REFERENCES loop.intake_items (intake_id) ON DELETE CASCADE,
+  event_type   TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_intake_events_intake ON loop.intake_events (intake_id, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS loop.capability_gaps (
+  gap_id             TEXT PRIMARY KEY,
+  signature          TEXT NOT NULL UNIQUE,
+  capability         TEXT NOT NULL,
+  source_harness     TEXT NOT NULL,
+  suggested_solution TEXT,
+  samples_json       TEXT NOT NULL DEFAULT '[]',
+  hit_count          INTEGER NOT NULL DEFAULT 1,
+  promoted_to_intake INTEGER NOT NULL DEFAULT 0,
+  intake_id          TEXT,
+  promotion_note     TEXT,
+  actor              TEXT,
+  first_seen_at      TEXT NOT NULL,
+  last_seen_at       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_capability_gaps_last_seen ON loop.capability_gaps (last_seen_at DESC);
+CREATE INDEX IF NOT EXISTS idx_capability_gaps_promoted ON loop.capability_gaps (promoted_to_intake, last_seen_at DESC);
+
+CREATE TABLE IF NOT EXISTS loop.harness_events (
+  event_id      TEXT PRIMARY KEY,
+  harness       TEXT NOT NULL,
+  session_id    TEXT,
+  event_type    TEXT NOT NULL,
+  tool_name     TEXT,
+  summary       TEXT,
+  message       TEXT,
+  metadata_json TEXT,
+  actor         TEXT,
+  occurred_at   TEXT NOT NULL,
+  recorded_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_harness_events_harness ON loop.harness_events (harness);
+CREATE INDEX IF NOT EXISTS idx_harness_events_session ON loop.harness_events (session_id);
+CREATE INDEX IF NOT EXISTS idx_harness_events_recorded ON loop.harness_events (recorded_at DESC);
+
+CREATE TABLE IF NOT EXISTS loop.harness_thread_acks (
+  thread_id     TEXT PRIMARY KEY,
+  action        TEXT NOT NULL CHECK (action IN ('ack', 'reply', 'spawn_fresh')),
+  note          TEXT,
+  actor         TEXT,
+  acked_at      TEXT NOT NULL,
+  last_event_id TEXT
+);
+
+CREATE TABLE IF NOT EXISTS loop.box_exec_audit (
+  exec_id       TEXT PRIMARY KEY,
+  box_id        TEXT NOT NULL,
+  actor         TEXT NOT NULL,
+  argv_scrubbed TEXT NOT NULL,
+  cwd           TEXT,
+  started_at    TEXT NOT NULL,
+  ended_at      TEXT NOT NULL,
+  duration_ms   INTEGER NOT NULL,
+  exit_code     INTEGER,
+  timed_out     INTEGER NOT NULL,
+  truncated     INTEGER NOT NULL,
+  snapshot_ref  TEXT,
+  status        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_box_exec_audit_box_started ON loop.box_exec_audit (box_id, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS loop.step_timing_spans (
+  span_id     TEXT PRIMARY KEY,
+  run_id      TEXT,
+  wave_id     TEXT,
+  slice_id    TEXT,
+  step_name   TEXT NOT NULL,
+  category    TEXT NOT NULL,
+  started_at  TEXT,
+  ended_at    TEXT,
+  duration_ms BIGINT,
+  status      TEXT NOT NULL,
+  actor       TEXT,
+  updated_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_step_timing_run ON loop.step_timing_spans (run_id);
+CREATE INDEX IF NOT EXISTS idx_step_timing_wave ON loop.step_timing_spans (wave_id);
+CREATE INDEX IF NOT EXISTS idx_step_timing_slice ON loop.step_timing_spans (slice_id);
+CREATE INDEX IF NOT EXISTS idx_step_timing_category ON loop.step_timing_spans (category);
+
+CREATE TABLE IF NOT EXISTS loop.pr_roti_records (
+  id                       BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  record_id                TEXT NOT NULL UNIQUE,
+  pr_id                    TEXT NOT NULL UNIQUE,
+  repo                     TEXT,
+  pr_number                INTEGER,
+  wall_seconds             DOUBLE PRECISION,
+  input_tokens             BIGINT,
+  output_tokens            BIGINT,
+  pass_at_1                INTEGER,
+  human_intervention_min   DOUBLE PRECISION,
+  accepted_human_min_saved DOUBLE PRECISION,
+  harness                  TEXT NOT NULL,
+  model                    TEXT NOT NULL,
+  effort                   TEXT NOT NULL,
+  memory                   TEXT,
+  skills_json              TEXT,
+  roti_score               DOUBLE PRECISION,
+  actor                    TEXT,
+  recorded_at              TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pr_roti_combo ON loop.pr_roti_records (harness, model, effort);
+CREATE INDEX IF NOT EXISTS idx_pr_roti_recorded_at ON loop.pr_roti_records (recorded_at DESC);
+
+CREATE TABLE IF NOT EXISTS loop.ops_brief_nodes (
+  node_id       TEXT PRIMARY KEY,
+  node_type     TEXT NOT NULL,
+  title         TEXT NOT NULL,
+  body          TEXT NOT NULL,
+  metadata_json TEXT NOT NULL DEFAULT '{}',
+  created_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ops_brief_nodes_fts
+  ON loop.ops_brief_nodes USING GIN (to_tsvector('english', title || ' ' || body));
+
+CREATE TABLE IF NOT EXISTS loop.ops_brief_edges (
+  edge_id    TEXT PRIMARY KEY,
+  src_id     TEXT NOT NULL,
+  dst_id     TEXT NOT NULL,
+  relation   TEXT NOT NULL,
+  weight     DOUBLE PRECISION NOT NULL DEFAULT 1.0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ops_brief_edges_src ON loop.ops_brief_edges (src_id);
+CREATE INDEX IF NOT EXISTS idx_ops_brief_edges_dst ON loop.ops_brief_edges (dst_id);
+
+CREATE TABLE IF NOT EXISTS loop.ops_brief_candidates (
+  candidate_id  TEXT PRIMARY KEY,
+  summary       TEXT NOT NULL,
+  source        TEXT NOT NULL DEFAULT 'quarantine',
+  evidence_json TEXT NOT NULL DEFAULT '[]',
+  status        TEXT NOT NULL DEFAULT 'pending_owner_confirm',
+  proposed_by   TEXT NOT NULL DEFAULT 'api',
+  created_at    TEXT NOT NULL,
+  decided_at    TEXT,
+  decided_by    TEXT,
+  decision_note TEXT
+);
+
+CREATE TABLE IF NOT EXISTS loop.run_receipts (
+  id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  receipt_id      TEXT NOT NULL UNIQUE,
+  run_id          TEXT UNIQUE,
+  agent_id        TEXT NOT NULL,
+  config_hash     TEXT NOT NULL,
+  task_class      TEXT NOT NULL,
+  claimed_done    INTEGER NOT NULL,
+  verified_done   INTEGER NOT NULL,
+  first_pass_ci   INTEGER NOT NULL,
+  builder_family  TEXT NOT NULL,
+  verifier_family TEXT NOT NULL,
+  verifier_verdict TEXT NOT NULL,
+  wall_clock_sec  DOUBLE PRECISION NOT NULL,
+  tokens_used     BIGINT,
+  cost_usd        DOUBLE PRECISION,
+  actor           TEXT,
+  recorded_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_run_receipts_bucket ON loop.run_receipts (agent_id, task_class, config_hash, id);
+CREATE INDEX IF NOT EXISTS idx_run_receipts_agent_task ON loop.run_receipts (agent_id, task_class, id DESC);
+
+CREATE TABLE IF NOT EXISTS loop.studio_room_layouts (
+  room_id      TEXT PRIMARY KEY,
+  revision     INTEGER NOT NULL,
+  widgets_json TEXT NOT NULL,
+  updated_at   TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS loop.studio_room_history (
+  id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  room_id      TEXT NOT NULL,
+  revision     INTEGER NOT NULL,
+  widgets_json TEXT NOT NULL,
+  created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_studio_room_history_room ON loop.studio_room_history (room_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS loop.tool_mastery_cards (
+  id             TEXT PRIMARY KEY,
+  tool_name      TEXT NOT NULL,
+  source_url     TEXT,
+  stages_json    TEXT NOT NULL,
+  verdict        TEXT NOT NULL,
+  skill_md_draft TEXT NOT NULL,
+  config_hash    TEXT NOT NULL,
+  created_at     TEXT NOT NULL,
+  updated_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tool_mastery_tool_name ON loop.tool_mastery_cards (tool_name);
+CREATE INDEX IF NOT EXISTS idx_tool_mastery_created_at ON loop.tool_mastery_cards (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS loop.trigger_events (
+  event_id               TEXT PRIMARY KEY,
+  event_type             TEXT NOT NULL,
+  payload_json           TEXT NOT NULL,
+  actor                  TEXT,
+  dispatched_subscribers INTEGER NOT NULL DEFAULT 0,
+  failed_subscribers     INTEGER NOT NULL DEFAULT 0,
+  dispatch_ms            DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+  created_at             TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_trigger_events_created ON loop.trigger_events (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_trigger_events_type_created ON loop.trigger_events (event_type, created_at DESC);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -1213,6 +1482,10 @@ BEGIN
     GRANT SELECT ON loop.workspace_leases, loop.workspace_lease_events, loop.handoff_packets, loop.minted_ids,
       loop.synergy_sequences TO facts_reader;
     GRANT SELECT ON loop.signal_sources, loop.signals TO facts_reader;
+    GRANT SELECT ON loop.loop_preferences, loop.loop_decision_cards, loop.intake_items, loop.intake_events,
+      loop.capability_gaps, loop.step_timing_spans, loop.pr_roti_records, loop.ops_brief_nodes,
+      loop.ops_brief_edges, loop.ops_brief_candidates, loop.run_receipts, loop.tool_mastery_cards,
+      loop.trigger_events TO facts_reader;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_loader') THEN
     GRANT SELECT, INSERT, UPDATE ON loop.work_tasks TO facts_loader;
@@ -1243,6 +1516,13 @@ BEGIN
       loop.minted_ids, loop.synergy_sequences TO facts_loader;
     GRANT USAGE, SELECT ON SEQUENCE loop.workspace_lease_events_event_id_seq TO facts_loader;
     GRANT SELECT, INSERT, UPDATE, DELETE ON loop.signal_sources, loop.signals TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON loop.loop_preferences, loop.loop_decision_cards, loop.intake_items,
+      loop.intake_events, loop.capability_gaps, loop.harness_events, loop.harness_thread_acks, loop.box_exec_audit,
+      loop.step_timing_spans, loop.pr_roti_records, loop.ops_brief_nodes, loop.ops_brief_edges,
+      loop.ops_brief_candidates, loop.run_receipts, loop.studio_room_layouts, loop.studio_room_history,
+      loop.tool_mastery_cards, loop.trigger_events TO facts_loader;
+    GRANT USAGE, SELECT ON SEQUENCE loop.pr_roti_records_id_seq, loop.run_receipts_id_seq,
+      loop.studio_room_history_id_seq TO facts_loader;
   END IF;
 END
 $$;

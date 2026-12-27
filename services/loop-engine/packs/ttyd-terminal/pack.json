@@ -1,0 +1,60 @@
+{
+  "schema_version": "1",
+  "id": "ttyd-terminal",
+  "name": "ttyd Terminal",
+  "version": "1.0.0",
+  "license": "MIT",
+  "description": "Strict-FOSS web terminal screen provider (ttyd, MIT) for zone-1 agent-box shell sessions over TLS.",
+  "core_slot": "screen-provider",
+  "trust_zone": "zone-1-agent-box",
+  "connector": {
+    "mode": "deploy-optional",
+    "read_only": true,
+    "probe": {
+      "type": "http-or-cli",
+      "env_url": "TTYD_URL",
+      "cli": "ttyd",
+      "args": ["--version"],
+      "expected_status": 200
+    },
+    "auth": {
+      "type": "bearer-or-proxy",
+      "token": "${TTYD_AUTH_TOKEN}"
+    },
+    "actions": [
+      {
+        "id": "ttyd_status",
+        "summary": "Check ttyd endpoint or local CLI availability (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "ttyd-status",
+      "primitive": "status-list",
+      "title": "ttyd Terminal Screen"
+    },
+    {
+      "id": "ttyd-stats",
+      "primitive": "stat-strip",
+      "title": "Terminal Metrics"
+    }
+  ],
+  "room": {
+    "slug": "screens"
+  },
+  "deploy": {
+    "supported": true,
+    "method": "container",
+    "optional": true,
+    "notes": "Set TTYD_URL to probe a running ttyd instance or install the ttyd binary on PATH."
+  },
+  "tags": [
+    "ttyd",
+    "terminal",
+    "screen-provider",
+    "zone-1-agent-box",
+    "foss"
+  ]
+}

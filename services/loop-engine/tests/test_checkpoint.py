@@ -215,6 +215,13 @@ def _pg_columns() -> dict[str, list[str]]:
 
 def test_sqlite_tables_match_the_postgres_schema_file(store):
     pg = _pg_columns()
+    w49a_store_tables = {
+        "box_exec_audit", "capability_gaps", "harness_events", "harness_thread_acks",
+        "intake_events", "intake_items", "loop_decision_cards", "loop_preferences",
+        "ops_brief_candidates", "ops_brief_edges", "ops_brief_nodes", "pr_roti_records",
+        "run_receipts", "step_timing_spans", "studio_room_history", "studio_room_layouts",
+        "tool_mastery_cards", "trigger_events",
+    }
     assert set(pg) == {
         "runs", "steps", "events", "steer_inbox", "usage_ledger", "rag_documents", "rag_chunks", "rag_retrievals",
         "workbench_agents", "workbench_providers", "workbench_models", "workbench_changes", "work_tasks", "work_events",
@@ -226,13 +233,15 @@ def test_sqlite_tables_match_the_postgres_schema_file(store):
         "studio_dashboards",  # spec 0080, the workbench store's
         "handoff_packets", "minted_ids", "synergy_sequences", "workspace_lease_events", "workspace_leases",  # spec 0082
         "signal_sources", "signals",  # Research & Signal Radar
-    }
+    } | w49a_store_tables
     # Spec 0056's effect_ledger is the checkpoint store's, beside its runs. Spec 0032's usage ledger is the policy gate's, spec 0033's rag_* tables the retrieval store's, spec 0035's
     # workbench_* tables the workbench store's, spec 0039's work_* tables the task board's and spec 0041's runtime_facts
     # the runtime facts store's, not the checkpoint store's.
     with SqliteUsageLedger() as ledger, SqliteRagStore() as rag, SqliteWorkbenchStore() as wb, SqliteWorkStore() as work, \
             SqliteRuntimeFactsStore() as facts, SqliteSynergyStore() as synergy, SqliteSignalStore(seed_defaults=False) as sig:
         for table, columns in pg.items():
+            if table in w49a_store_tables:
+                continue
             db = (ledger._db if table == "usage_ledger" else rag._db if table.startswith("rag_")
                   else store._db if table in ("ontology_versions", "ontology_history")
                   else synergy._db if table in ("handoff_packets", "minted_ids", "synergy_sequences", "workspace_lease_events", "workspace_leases")

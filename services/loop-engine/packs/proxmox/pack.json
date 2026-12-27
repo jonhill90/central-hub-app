@@ -1,0 +1,65 @@
+{
+  "schema_version": "1",
+  "id": "proxmox",
+  "name": "Proxmox VE",
+  "version": "1.0.0",
+  "license": "AGPL-3.0-only",
+  "description": "Read-only Proxmox VE cluster integration for node health, VM/LXC inventory, and storage utilization.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "http",
+      "method": "GET",
+      "path": "/api2/json/version",
+      "expected_status": 200
+    },
+    "auth": {
+      "type": "pve-api-token",
+      "host_env": "${PROXMOX_HOST}",
+      "token": "${PROXMOX_API_TOKEN}"
+    },
+    "actions": [
+      {
+        "id": "proxmox_nodes",
+        "summary": "List cluster nodes, CPU, and memory status (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "proxmox_guests",
+        "summary": "List VMs and LXC containers with power state (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "pve-stats",
+      "primitive": "stat-strip",
+      "title": "Cluster Summary"
+    },
+    {
+      "id": "pve-nodes",
+      "primitive": "status-list",
+      "title": "Nodes"
+    },
+    {
+      "id": "pve-guests",
+      "primitive": "data-table",
+      "title": "VMs & Containers"
+    }
+  ],
+  "room": {
+    "slug": "proxmox"
+  },
+  "skill_path": "SKILL.md",
+  "deploy": {
+    "supported": false
+  },
+  "tags": [
+    "proxmox",
+    "hypervisor",
+    "infrastructure",
+    "foss"
+  ]
+}

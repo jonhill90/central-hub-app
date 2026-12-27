@@ -520,11 +520,13 @@ def wait_for_job(store: WorkbenchStore, job_id: str, timeout: float, *, interval
 
 # --- unified multi-harness status & dispatch (W44-S1c) ------------------------------------------------------------------
 
-MULTI_HARNESS_ORDER: tuple[str, ...] = ("antigravity", "hermes", "openclaw")
+MULTI_HARNESS_ORDER: tuple[str, ...] = ("antigravity", "hermes", "openclaw", "claude-code", "codex")
 _HARNESS_LABELS: dict[str, str] = {
     "antigravity": "Antigravity",
     "hermes": "Hermes",
     "openclaw": "OpenClaw",
+    "claude-code": "Claude Code",
+    "codex": "Codex",
 }
 
 

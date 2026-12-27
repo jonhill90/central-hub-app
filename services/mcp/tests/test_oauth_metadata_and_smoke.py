@@ -63,7 +63,7 @@ def test_metadata_with_oidc(oidc_server, path):
         "resource": oidc_server + "/mcp",
         "authorization_servers": [ISSUER],
         "bearer_methods_supported": ["header"],
-        "scopes_supported": ["openid", "profile", "email"],
+        "scopes_supported": ["openid", "profile", "email", "offline_access"],
     }
 
 
@@ -99,7 +99,7 @@ def test_metadata_exposes_configured_required_scopes_and_enforces_403_challenge(
             status, _, body = _http("GET", base + path)
             assert status == 200
             doc = json.loads(body)
-            assert doc["scopes_supported"] == ["openid", "profile", "email", "hub:read"]
+            assert doc["scopes_supported"] == ["openid", "profile", "email", "offline_access", "hub:read"]
 
         # Token missing hub:read gets 403 insufficient_scope pointing at resource_metadata
         meta = f'resource_metadata="{base}/.well-known/oauth-protected-resource/mcp"'

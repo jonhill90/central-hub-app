@@ -474,12 +474,17 @@ export async function probeScreenWall(options?: {
   const settled = await Promise.allSettled(adapters.map((a) => a.probe(baseUrl, fetcher, env)))
   let tiles: ScreenTile[] = []
   let hadFailure = false
+  let failureReason: string | undefined
 
   for (const result of settled) {
     if (result.status === 'fulfilled') {
       tiles.push(...result.value)
     } else {
       hadFailure = true
+      const msg = result.reason instanceof Error ? result.reason.message : ''
+      if (!failureReason && /^upstream_\d{3}$/.test(msg)) {
+        failureReason = msg
+      }
     }
   }
 
@@ -511,7 +516,7 @@ export async function probeScreenWall(options?: {
     tiles,
     ...(baseUrl
       ? hadFailure
-        ? { reason: 'loop_api_unreachable' }
+        ? { reason: failureReason ?? 'loop_api_unreachable' }
         : tiles.length === 0
           ? { reason: 'no_workers' }
           : {}

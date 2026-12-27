@@ -21,12 +21,16 @@ export function workflowProblems(text: string): string[] {
     const allMainPushOnly =
       !topHasPkgWrite &&
       pkgWriteJobs.length > 0 &&
-      pkgWriteJobs.every(
-        (j) =>
-          typeof j.if === 'string' &&
-          j.if.includes("github.event_name == 'push'") &&
-          j.if.includes("github.ref == 'refs/heads/main'"),
-      )
+      pkgWriteJobs.every((j) => {
+        if (typeof j.if !== 'string') return false
+        const cond = j.if.trim()
+        if (cond.includes('||')) return false
+        const clauses = cond.split('&&').map((c) => c.trim())
+        return (
+          clauses.includes("github.event_name == 'push'") &&
+          clauses.includes("github.ref == 'refs/heads/main'")
+        )
+      })
     if (!allMainPushOnly) out.push('grants packages: write')
   }
   if (/secrets\./.test(text)) out.push('reads a secret')
@@ -72,6 +76,11 @@ describe('workflow files', () => {
   })
   it('the checks reject bad input', () => {
     expect(workflowProblems('permissions:\n  packages: write\n')).toContain('grants packages: write')
+    expect(
+      workflowProblems(
+        "jobs:\n  p:\n    if: github.event_name == 'push' && github.ref == 'refs/heads/main' || true\n    permissions:\n      packages: write\n",
+      ),
+    ).toContain('grants packages: write')
     expect(workflowProblems('x: ${{ secrets.T }}')).toContain('reads a secret')
     expect(workflowProblems('      - uses: actions/checkout@v4\n')).toHaveLength(1)
     expect(dockerfileProblems('FROM node:22\n')).toHaveLength(1)

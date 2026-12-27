@@ -281,6 +281,7 @@ class TriggerSubscriberManager:
         self._registered_ids: set[str] = set()
         self._stats: dict[str, dict[str, Any]] = {}
         self._seen: collections.OrderedDict[str, dict[str, Any]] = collections.OrderedDict()
+        self._in_flight_keys: dict[str, dict[str, Any]] = {}
         self._recent: collections.deque[dict[str, Any]] = collections.deque(maxlen=history_limit)
 
         initial = PRODUCTION_SUBSCRIPTIONS if subscriptions is None else tuple(subscriptions)
@@ -478,12 +479,17 @@ class TriggerSubscriberManager:
             "dry_run": dry_run,
         }
 
+        reserved_in_flight = False
         try:
-            # Double-check dedup after acquiring slot in case a concurrent duplicate raced.
+            # Atomically check seen + in-flight keys and reserve dedup_key before dispatch
+            # so concurrent deliveries of the same event never double-dispatch.
             with self._lock:
                 existing = self._seen.get(dedup_key)
                 if existing is not None:
                     self._seen.move_to_end(dedup_key)
+                else:
+                    existing = self._in_flight_keys.get(dedup_key)
+                if existing is not None:
                     stats = self._stats.setdefault(spec.subscription_id, self._blank_stats())
                     stats["deduplicated_count"] += 1
                     stats["last_status"] = "deduplicated"
@@ -507,6 +513,12 @@ class TriggerSubscriberManager:
                     }
                     self._recent.appendleft(receipt)
                     return receipt
+                self._in_flight_keys[dedup_key] = {
+                    "run_id": run_id,
+                    "graph_id": None,
+                    "event_id": event_id,
+                }
+                reserved_in_flight = True
 
             dispatch_result = self._invoke_dispatch(dispatch_body, actor)
             elapsed_ms = max(0, int(round((time.perf_counter() - t0) * 1000.0)))
@@ -598,6 +610,9 @@ class TriggerSubscriberManager:
                 self._recent.appendleft(receipt)
             return receipt
         finally:
+            if reserved_in_flight:
+                with self._lock:
+                    self._in_flight_keys.pop(dedup_key, None)
             self._release_slot()
 
     def list_subscriptions(

@@ -304,6 +304,7 @@ import os
 import re
 import shlex
 import sys
+import tempfile
 import threading
 import urllib.parse
 from http import HTTPStatus
@@ -1787,12 +1788,32 @@ def make_handler(
                 slug = f"{slug}.json"
             if "/" in slug or "\\" in slug or ".." in slug or len(slug) > 128:
                 raise _Refused(400, "invalid graph filename")
-            target = (dispatcher.root / slug).resolve()
-            if target.parent != dispatcher.root:
+            raw_target = dispatcher.root / slug
+            if raw_target.is_symlink():
+                raise _Refused(400, "graph filename cannot be a symlink")
+            target = raw_target.resolve()
+            if target.parent != dispatcher.root.resolve():
                 raise _Refused(400, "graph filename escapes graphs_dir")
-            tmp_path = target.with_suffix(".json.tmp")
-            tmp_path.write_text(json.dumps(graph_data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-            os.replace(tmp_path, target)
+            tmp_name: str | None = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    mode="w",
+                    encoding="utf-8",
+                    dir=str(dispatcher.root),
+                    prefix=".graph-",
+                    suffix=".tmp",
+                    delete=False,
+                ) as tmp_fh:
+                    tmp_name = tmp_fh.name
+                    tmp_fh.write(json.dumps(graph_data, indent=2, sort_keys=True) + "\n")
+                os.replace(tmp_name, target)
+            except Exception:
+                if tmp_name:
+                    try:
+                        os.unlink(tmp_name)
+                    except OSError:
+                        pass
+                raise
             return self._send(
                 201,
                 {

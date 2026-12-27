@@ -439,8 +439,6 @@ export function buildCodeEditPrompt(input: CodeEditInput): string {
   return parts.join('\n\n').slice(0, MAX_PROMPT_CHARS)
 }
 
-export const DEFAULT_CODE_EDIT_MODEL = 'Gemini Helium (Low)'
-
 export function buildAgyCodeEditArgs(prompt: string, model?: string): string[] {
   const args = [
     `--print=${prompt}`,
@@ -476,12 +474,12 @@ export async function runLocalAgyCodeEdit(
     })
     return {
       ok: true,
-      stdout: scrubSecrets(stdout.slice(0, 12_000)),
-      stderr: scrubSecrets(stderr.slice(0, 4_000)),
+      stdout: scrubSecrets(stdout).slice(0, 12_000),
+      stderr: scrubSecrets(stderr).slice(0, 4_000),
       elapsedMs: Date.now() - started,
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'agy_exec_failed'
-    return { ok: false, error: scrubSecrets(msg.slice(0, 400)), elapsedMs: Date.now() - started }
+    return { ok: false, error: scrubSecrets(msg).slice(0, 400), elapsedMs: Date.now() - started }
   }
 }

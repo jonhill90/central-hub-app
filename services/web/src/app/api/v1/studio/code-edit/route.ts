@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server'
 import { sameOrigin } from '@/lib/loop-control'
 import {
-  DEFAULT_CODE_EDIT_MODEL,
   buildCodeEditPrompt,
   getWorktreeDiff,
   resolveCodeEditWorktree,
@@ -117,7 +116,7 @@ export async function POST(req: Request) {
       {
         ok: true,
         reply: run.stdout.trim().slice(0, 1000) || 'Applied local edit.',
-        model: process.env.STUDIO_CODE_EDIT_MODEL?.trim() || DEFAULT_CODE_EDIT_MODEL,
+        model: process.env.STUDIO_CODE_EDIT_MODEL?.trim() || null,
         elapsed_ms: run.elapsedMs,
         worktree: gate.worktree,
         branch: diff.branch,
@@ -133,7 +132,7 @@ export async function POST(req: Request) {
       {
         ok: true,
         reply: run.stdout.trim().slice(0, 1000) || 'Applied local edit.',
-        model: process.env.STUDIO_CODE_EDIT_MODEL?.trim() || DEFAULT_CODE_EDIT_MODEL,
+        model: process.env.STUDIO_CODE_EDIT_MODEL?.trim() || null,
         elapsed_ms: run.elapsedMs,
         worktree: gate.worktree,
         files: [],

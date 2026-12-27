@@ -85,6 +85,7 @@ class BrokeredEgressConfig:
     box_tokens: BoxTokens
     allowed_hosts: frozenset[str] = field(default_factory=frozenset)
     upstream_headers: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    allowed_connect_ports: frozenset[int] = field(default_factory=lambda: frozenset({443}))
     timeout: float = DEFAULT_TIMEOUT
     max_body_bytes: int = MAX_BODY_BYTES
 
@@ -222,6 +223,9 @@ class BoxEgressHandler(BaseHTTPRequestHandler):
             return
         if not self._check_allowlist(host):
             return
+        if port not in self._config.allowed_connect_ports and host not in ("127.0.0.1", "localhost", "::1"):
+            self._send_json(403, {"error": "connect_port_not_allowed", "port": port})
+            return
         try:
             upstream = socket.create_connection((host, port), timeout=self._config.timeout)
         except OSError:
@@ -282,7 +286,12 @@ class BoxEgressHandler(BaseHTTPRequestHandler):
         upstream_headers["Host"] = f"{host}:{port}" if split.port else host
 
         # Inject brokered upstream headers strictly outside the sandbox for allowlisted host.
-        for key, value in self._config.headers_for_host(host).items():
+        # Never leak brokered secrets over cleartext HTTP to non-loopback hosts.
+        injected = self._config.headers_for_host(host)
+        if injected and scheme != "https" and host not in ("127.0.0.1", "localhost", "::1"):
+            self._send_json(403, {"error": "https_required_for_brokered_secret", "host": host})
+            return
+        for key, value in injected.items():
             upstream_headers[key] = value
 
         conn_cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection

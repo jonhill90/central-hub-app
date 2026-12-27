@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { guardGovernanceMutation } from '@/lib/agent-governance-guard'
 import { REASONS, Refused, call, callDeps, configured } from '@/lib/loop-control'
 
 export const dynamic = 'force-dynamic'
@@ -53,6 +54,8 @@ export async function POST(
 ): Promise<NextResponse> {
   const { agentId } = await context.params
   const env = process.env
+  const denied = guardGovernanceMutation(req, env)
+  if (denied) return denied
   if (!configured(env)) {
     return NextResponse.json(
       { error: 'loop-engine is not configured', configured: false },

@@ -46,6 +46,13 @@ def spec_from_openapi(
     if not re.match(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", version):
         version = "0.1.0"
     description = str(info.get("description") or f"Read-only forged pack for {title}.").strip().splitlines()[0]
+    raw_lic = info.get("license")
+    doc_license = ""
+    if isinstance(raw_lic, dict):
+        doc_license = str(raw_lic.get("identifier") or raw_lic.get("name") or "").strip()
+    elif isinstance(raw_lic, str):
+        doc_license = raw_lic.strip()
+    resolved_license = doc_license or license_id
     resolved_id = _slugify(pack_id or title)
 
     actions: list[dict[str, Any]] = []
@@ -74,7 +81,7 @@ def spec_from_openapi(
         "id": resolved_id,
         "name": title,
         "version": version,
-        "license": license_id,
+        "license": resolved_license,
         "description": description[:240],
         "mode": "connect-existing",
         "read_only": True,

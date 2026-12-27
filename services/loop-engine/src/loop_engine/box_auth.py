@@ -209,10 +209,16 @@ class BoxTokens:
         """
         parent_claims = self.verify(parent) if isinstance(parent, str) else dict(parent)
         parent_scopes = parent_claims.get("scopes")
-        child_agent = agent_id if agent_id is not None else parent_claims.get("agent_id")
+        parent_agent = parent_claims.get("agent_id")
+        if isinstance(parent_agent, str) and agent_id is not None and agent_id != parent_agent:
+            raise ValueError("child agent_id cannot differ from parent agent_id")
+        child_agent = parent_agent if isinstance(parent_agent, str) else agent_id
         if not isinstance(child_agent, str):
             raise ValueError("agent_id is required when parent claims omit it")
-        child_run = run_id if run_id is not None else parent_claims.get("run_id")
+        parent_run = parent_claims.get("run_id")
+        if isinstance(parent_run, str) and run_id is not None and run_id != parent_run:
+            raise ValueError("child run_id cannot differ from parent run_id")
+        child_run = parent_run if isinstance(parent_run, str) else run_id
         req = parent_scopes if requested_scopes is None else requested_scopes
         child_scopes = attenuate_scopes(parent_scopes, req)
         life = self.ttl if ttl is None else ttl

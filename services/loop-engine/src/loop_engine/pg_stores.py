@@ -3012,16 +3012,17 @@ class PgAgentGovernanceStore(_PgBase):
         channels = _gov_validate_channels(payload)
         who = _gov_clean_str(actor, "actor", max_len=128)
         updated_at = _gov_utc_now()
-        self._exec("DELETE FROM loop.agent_channel_bindings WHERE agent_id = %s", (aid,))
-        for ch in channels:
-            self._exec(
-                """
-                INSERT INTO loop.agent_channel_bindings (agent_id, channel_type, target, mode, enabled, updated_at)
-                VALUES (%s, %s, %s, %s, %s, %s)
-                """,
-                (aid, ch["channel_type"], ch["target"], ch["mode"], int(ch["enabled"]), updated_at),
-            )
-        self._insert_event(aid, "channels_updated", {"count": len(channels)}, who, updated_at)
+        with self._conn.transaction():
+            self._exec("DELETE FROM loop.agent_channel_bindings WHERE agent_id = %s", (aid,))
+            for ch in channels:
+                self._exec(
+                    """
+                    INSERT INTO loop.agent_channel_bindings (agent_id, channel_type, target, mode, enabled, updated_at)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    """,
+                    (aid, ch["channel_type"], ch["target"], ch["mode"], int(ch["enabled"]), updated_at),
+                )
+            self._insert_event(aid, "channels_updated", {"count": len(channels)}, who, updated_at)
         return [
             {
                 "agent_id": aid,

@@ -3333,10 +3333,11 @@ def make_handler(
                     except AgentGovernanceInvalid as exc:
                         raise _Refused(422, str(exc)) from None
                     halted_boxes = 0
+                    failed_boxes: list[str] = []
                     if is_halting_state(next_state) and workbench_factory is not None:
                         try:
                             with contextlib.closing(workbench_factory()) as wb:
-                                active = boxes.list_boxes(wb, agent_id=agent_id, limit=50).get("boxes", [])
+                                active = boxes.list_boxes(wb, agent_id=agent_id, limit=200).get("boxes", [])
                                 for bx in active:
                                     if bx.get("status") in BOX_ACTIVE:
                                         try:
@@ -3344,11 +3345,12 @@ def make_handler(
                                             ttys.close_box(bx["box_id"])
                                             halted_boxes += 1
                                         except Exception:
-                                            pass
+                                            failed_boxes.append(str(bx.get("box_id", "unknown")))
                         except Exception:
-                            pass
+                            failed_boxes.append("list_boxes_error")
                     with contextlib.closing(agent_governance_factory()) as store:
                         result = store.set_stop_state(agent_id, next_state, halted_boxes=halted_boxes, actor=actor)
+                    result["failed_boxes"] = failed_boxes
                     return self._send(200, result)
                 raise _Refused(405, "method not allowed")
 

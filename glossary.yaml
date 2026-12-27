@@ -1,0 +1,88 @@
+schema_version: 1
+source_markdown: docs/glossary.md
+source_python: services/loop-engine/src/loop_engine/glossary.py
+plain_engineering_rule: Ban RPG/fantasy terms and sci-fi/pop-culture assistant aliases from UI, specs, and docs.
+
+deprecated_terms:
+  - deprecated: live fact
+    use_instead: runtime fact
+  - deprecated: schema of facts
+    use_instead: ontology
+  - deprecated: fact database
+    use_instead: bi-temporal fact graph
+  - deprecated: knowledge base
+    use_instead: bi-temporal fact graph
+  - deprecated: confidence
+    use_instead: trust grade
+  - deprecated: confidence score
+    use_instead: trust grade
+  - deprecated: workflow
+    use_instead: loop graph
+  - deprecated: pipeline
+    use_instead: loop graph
+  - deprecated: loop instance
+    use_instead: run
+  - deprecated: the paper's loops
+    use_instead: operational loop
+  - deprecated: operational graph
+    use_instead: operational loop
+  - deprecated: logo
+    use_instead: brand mark
+  - deprecated: monogram
+    use_instead: brand mark
+  - deprecated: proof file
+    use_instead: receipt
+  - deprecated: persona
+    use_instead: character spec
+
+plain_engineering_blocklist:
+  - deprecated: quest
+    use_instead: task
+  - deprecated: side quest
+    use_instead: follow-up task
+  - deprecated: dungeon master
+    use_instead: coordinator
+  - deprecated: dungeon
+    use_instead: environment
+  - deprecated: guild
+    use_instead: team
+  - deprecated: party member
+    use_instead: agent
+  - deprecated: adventurer
+    use_instead: agent
+  - deprecated: spellbook
+    use_instead: skill catalog
+  - deprecated: spell
+    use_instead: command
+  - deprecated: loot
+    use_instead: output
+  - deprecated: mana
+    use_instead: quota
+  - deprecated: hit points
+    use_instead: health
+  - deprecated: experience points
+    use_instead: usage count
+  - deprecated: level up
+    use_instead: upgrade
+  - deprecated: tavern
+    use_instead: chat room
+  - deprecated: character class
+    use_instead: agent role
+  - deprecated: summon
+    use_instead: dispatch
+
+pop_culture_blocklist:
+  - pattern: '\bj[a]rvis\b'
+    reason: Sci-fi assistant alias is banned; use Central Hub or the exact agent role name.
+  - pattern: '\bskynet\b'
+    reason: Sci-fi assistant alias is banned; use plain engineering names.
+  - pattern: '\bhal[- ]?9000\b'
+    reason: Sci-fi assistant alias is banned; use plain engineering names.
+  - pattern: '\bultron\b'
+    reason: Sci-fi assistant alias is banned; use plain engineering names.
+  - pattern: '\bcortana\b'
+    reason: Pop-culture assistant alias is banned; use plain engineering names.
+  - pattern: '\bsiri\b'
+    reason: Pop-culture assistant alias is banned; use plain engineering names.
+  - pattern: '\balexa\b'
+    reason: Pop-culture assistant alias is banned; use plain engineering names.

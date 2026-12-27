@@ -205,7 +205,7 @@ describe('W45 ScreenWallClient Live empty state and Dev Mock fixtures', () => {
     expect(html).not.toContain('data-testid="screens-widget-modal"')
   })
 
-  it('discovers measured_live screen tiles from real GET /api/v1/packs/widgets telemetry shape', async () => {
+  it('discovers measured_live screen tiles only when telemetry reports active session evidence (ignores probe-only status)', async () => {
     const fetcher = (async (url: string) => {
       if (url.endsWith('/api/v1/packs/widgets')) {
         return new Response(
@@ -216,14 +216,20 @@ describe('W45 ScreenWallClient Live empty state and Dev Mock fixtures', () => {
                 name: 'ttyd Terminal',
                 telemetry: {
                   status: 'live',
-                  measured_at: '2026-12-27T03:00:00Z',
-                  summary: 'ttyd live on loopback',
+                  active: true,
+                  checked_at: '2026-12-27T03:00:00Z',
+                  embed_url: 'http://127.0.0.1:7681',
+                  summary: 'ttyd live session attached',
                 },
               },
               {
                 pack_id: 'neko-browser',
                 name: 'Neko Browser',
-                telemetry: { status: 'unconfigured', summary: 'not configured' },
+                telemetry: {
+                  status: 'live',
+                  checked_at: '2026-12-27T03:00:00Z',
+                  summary: 'neko binary installed (probe-only, no active session)',
+                },
               },
             ],
             count: 2,

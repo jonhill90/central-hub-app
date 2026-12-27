@@ -343,10 +343,11 @@ export const defaultScreenPacksAdapter: ScreenSourceAdapter = {
         pack.telemetry && typeof pack.telemetry === 'object'
           ? (pack.telemetry as Record<string, unknown>)
           : null
-      const telemetryActive =
+      const telemetryHasSession =
         telemetry !== null &&
-        (isActiveSessionRecord(telemetry) ||
-          ['connected', 'ok'].includes(String(telemetry.status ?? '').toLowerCase()))
+        (telemetry.active === true ||
+          telemetry.session_active === true ||
+          (typeof telemetry.embed_url === 'string' && telemetry.embed_url.trim().length > 0))
 
       const sessionsRaw = Array.isArray(pack.sessions) ? pack.sessions : null
       const activeSessions: Array<Record<string, unknown>> = sessionsRaw
@@ -354,7 +355,7 @@ export const defaultScreenPacksAdapter: ScreenSourceAdapter = {
             (s): s is Record<string, unknown> =>
               Boolean(s && typeof s === 'object' && isActiveSessionRecord(s as Record<string, unknown>)),
           )
-        : telemetryActive && telemetry
+        : telemetryHasSession && telemetry
           ? [
               {
                 ...telemetry,
@@ -391,8 +392,9 @@ export const defaultScreenPacksAdapter: ScreenSourceAdapter = {
               : `${providerPack}-${idx + 1}`
         const isMeasured =
           s.measured === true ||
+          (typeof s.checked_at === 'string' && s.checked_at.length > 0) ||
           (typeof s.measured_at === 'string' && s.measured_at.length > 0) ||
-          (s.measured === undefined && (pack.measured === true || telemetryActive))
+          (s.measured === undefined && (pack.measured === true || telemetryHasSession))
         const embedCandidate =
           typeof s.embed_url === 'string'
             ? s.embed_url

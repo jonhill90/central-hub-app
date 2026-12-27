@@ -10,8 +10,10 @@
 #   agent-box-entrypoint --shell         an interactive login shell (the terminal's, spec 0058); its transcript goes to
 #                                        $HUB_WATCH_DIR/tty.log when that folder is writable, for the watch sidecar
 #
-# The box token (HUB_BOX_TOKEN_FILE, a read-only projected file) is read into a variable only when a heartbeat is sent
-# and handed to curl on its standard input: never printed, never in an argument, never in the environment.
+# The box token (HUB_BOX_TOKEN_FILE, a read-only projected file) is never baked into pod manifests, never printed or
+# logged, and never passed on a command-line argument. For heartbeats it reaches curl on stdin; when HTTP_PROXY /
+# HTTPS_PROXY is set without userinfo, configure_proxy_auth rewrites the in-process proxy env vars to include
+# http://box:<url_encoded_token>@<host:port> so standard HTTP/HTTPS clients authenticate to BoxEgressProxyServer.
 set -u
 
 TOKEN_FILE="${HUB_BOX_TOKEN_FILE:-/var/run/secrets/central-hub/box-token}"
@@ -91,14 +93,70 @@ heartbeat() {
   local token code
   [ -r "$TOKEN_FILE" ] && [ -n "${HUB_LOOP_ENGINE_URL:-}" ] && [ -n "${HUB_BOX_ID:-}" ] || return 0
   token="$(head -c 4096 "$TOKEN_FILE")"
-  code="$(printf 'header = "Authorization: Bearer %s"\n' "$token" | curl --config - -sS -o /dev/null -w '%{http_code}' \
+  code="$(printf 'header = "Authorization: Bearer %s"\n' "$token" | curl --noproxy '*' --config - -sS -o /dev/null -w '%{http_code}' \
     -m 5 -X POST -H 'Content-Type: application/json' --data '{}' \
     "$HUB_LOOP_ENGINE_URL/workbench/boxes/$HUB_BOX_ID/heartbeat" 2>/dev/null || true)"
   token=""
   [ "$code" = "200" ] || echo "agent-box: heartbeat answered ${code:-no answer}"
 }
 
+_rewrite_proxy_url() {
+  local raw="$1"
+  [ -n "$raw" ] || return 1
+  case "$raw" in
+    http://*|https://*)
+      local rest="${raw#*://}"
+      local authority="${rest%%/*}"
+      case "$authority" in
+        *@*) return 1 ;;
+      esac
+      ;;
+    *) return 1 ;;
+  esac
+  command -v python3 >/dev/null 2>&1 || return 1
+  TOKEN_FILE="$TOKEN_FILE" _RAW_PROXY="$raw" python3 - <<'PY' 2>/dev/null
+import os
+import urllib.parse
+
+token_path = os.environ["TOKEN_FILE"]
+raw = os.environ["_RAW_PROXY"]
+with open(token_path, "r", encoding="utf-8") as fh:
+    token = fh.read(4096).strip()
+if not token:
+    raise SystemExit(1)
+parts = urllib.parse.urlsplit(raw)
+if parts.username is not None or parts.password is not None or not parts.hostname:
+    raise SystemExit(1)
+encoded = urllib.parse.quote(token, safe="")
+host = parts.hostname
+if ":" in host and not host.startswith("["):
+    host = f"[{host}]"
+netloc = f"box:{encoded}@{host}" + (f":{parts.port}" if parts.port is not None else "")
+print(urllib.parse.urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment)))
+PY
+}
+
+configure_proxy_auth() {
+  # Inject mounted chbx1 token into in-process proxy URLs without userinfo; never echo or log the token.
+  [ -r "$TOKEN_FILE" ] || return 0
+  local var cur rewritten
+  for var in HTTP_PROXY HTTPS_PROXY http_proxy https_proxy; do
+    cur="${!var:-}"
+    [ -n "$cur" ] || continue
+    if rewritten="$(_rewrite_proxy_url "$cur")"; then
+      export "$var=$rewritten"
+    fi
+  done
+  if [ -n "${HTTP_PROXY:-}" ] && [ -z "${http_proxy:-}" ]; then export http_proxy="$HTTP_PROXY"; fi
+  if [ -n "${http_proxy:-}" ] && [ -z "${HTTP_PROXY:-}" ]; then export HTTP_PROXY="$http_proxy"; fi
+  if [ -n "${HTTPS_PROXY:-}" ] && [ -z "${https_proxy:-}" ]; then export https_proxy="$HTTPS_PROXY"; fi
+  if [ -n "${https_proxy:-}" ] && [ -z "${HTTPS_PROXY:-}" ]; then export HTTPS_PROXY="$https_proxy"; fi
+  rewritten=""
+  cur=""
+}
+
 keep_alive() {
+  configure_proxy_auth
   local every="${HUB_BOX_HEARTBEAT_SECONDS:-60}" child=""
   case "$every" in ''|*[!0-9]*) every=60 ;; esac
   trap 'echo "agent-box: stopping"; [ -n "$child" ] && kill "$child" 2>/dev/null; exit 0' TERM INT
@@ -112,6 +170,7 @@ keep_alive() {
 }
 
 shell() {
+  configure_proxy_auth
   cd /workspace 2>/dev/null || cd /tmp
   if [ -d "$WATCH_DIR" ] && writable "$WATCH_DIR" && command -v script >/dev/null 2>&1; then
     exec script -q -f -e -c "bash -l" "$WATCH_DIR/tty.log"
@@ -119,9 +178,12 @@ shell() {
   exec bash -l
 }
 
-case "${1:-}" in
-  "") keep_alive ;;
-  --self-check) shift; self_check "$@" ;;
-  --shell) shell ;;
-  *) echo "usage: agent-box-entrypoint [--self-check [--expect-read-only] | --shell]" >&2; exit 2 ;;
-esac
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  case "${1:-}" in
+    "") keep_alive ;;
+    --self-check) shift; self_check "$@" ;;
+    --shell) shell ;;
+    --exec) shift; configure_proxy_auth; exec "$@" ;;
+    *) echo "usage: agent-box-entrypoint [--self-check [--expect-read-only] | --shell | --exec <cmd...>]" >&2; exit 2 ;;
+  esac
+fi

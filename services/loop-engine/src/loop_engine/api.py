@@ -911,6 +911,8 @@ def make_handler(
     pg_dsn_env: str | None = None,
 ) -> type:
     boxes = box_controller if box_controller is not None else BoxController()
+    if dispatcher is not None and agent_governance_factory is not None and dispatcher.governance_factory is None:
+        dispatcher.governance_factory = agent_governance_factory
     telemetry = pack_telemetry if pack_telemetry is not None else PackTelemetryStore()
     action_executor = pack_actions if pack_actions is not None else PackActionExecutor()
     if trigger_subscribers is not None:

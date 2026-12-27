@@ -191,6 +191,7 @@ class Dispatcher:
         lease_owner: str | None = None,
         work_factory: Callable[[], Any] | None = None,
         workbench_factory: Callable[[], Any] | None = None,
+        governance_factory: Callable[[], Any] | None = None,
     ) -> None:
         root = Path(graphs_dir)
         if not root.is_dir():
@@ -208,6 +209,7 @@ class Dispatcher:
         self.runtime_facts = runtime_facts
         self.work_factory = work_factory
         self.workbench_factory = workbench_factory
+        self.governance_factory = governance_factory
         if type(lease_ttl) is not int or not 1 <= lease_ttl <= 3600:
             raise ValueError("lease_ttl is a whole number of seconds from 1 to 3600")
         self.lease_ttl = lease_ttl
@@ -317,7 +319,59 @@ class Dispatcher:
 
     # --- the routes ----------------------------------------------------------------------------------------------------
 
-    def start(self, body: dict, *, parent_run_id: str | None = None, actor: str | None = None) -> dict:
+    def _check_governance(
+        self,
+        inputs: dict[str, Any] | None,
+        *,
+        agent_id: Any = None,
+        domain: Any = None,
+    ) -> None:
+        """Enforce persisted emergency-stop states and hard_exclusion rules before starting or resuming a run."""
+        if self.governance_factory is None:
+            return
+        candidates: list[str] = []
+        if isinstance(agent_id, str) and agent_id.strip():
+            candidates.append(agent_id.strip())
+        if isinstance(inputs, dict):
+            for key in ("agent_id", "assignee_agent_id"):
+                inp_agent = inputs.get(key)
+                if isinstance(inp_agent, str) and inp_agent.strip() and inp_agent.strip() not in candidates:
+                    candidates.append(inp_agent.strip())
+        if not candidates:
+            return
+        gov_domain = domain.strip() if isinstance(domain, str) and domain.strip() else None
+        if gov_domain is None and isinstance(inputs, dict):
+            inp_domain = inputs.get("domain")
+            if isinstance(inp_domain, str) and inp_domain.strip():
+                gov_domain = inp_domain.strip()
+        from .agent_governance import AgentGovernanceInvalid, check_launch_allowed
+
+        for aid in candidates:
+            try:
+                with contextlib.closing(self.governance_factory()) as gov_store:
+                    blocked = check_launch_allowed(gov_store, aid, domain=gov_domain)
+            except AgentGovernanceInvalid:
+                continue
+            if blocked is not None:
+                extra: dict[str, Any] = {
+                    "reason": blocked["error"],
+                    "agent_id": blocked["agent_id"],
+                    "detail": blocked["detail"],
+                }
+                if "state" in blocked:
+                    extra["state"] = blocked["state"]
+                if "rule" in blocked:
+                    extra["rule"] = blocked["rule"]
+                raise DispatchRefused(blocked["status"], blocked["detail"], extra)
+
+    def start(
+        self,
+        body: dict,
+        *,
+        parent_run_id: str | None = None,
+        actor: str | None = None,
+        agent_id: str | None = None,
+    ) -> dict:
         """POST /runs: validate everything, take a slot, create the run row, and run it on a thread. `parent_run_id`
         (spec 0056, never from the body) is the run that starts this one."""
         unknown = set(body) - START_KEYS
@@ -329,6 +383,7 @@ class Dispatcher:
         if run_id is not None and (not isinstance(run_id, str) or not RUN_ID.match(run_id)):
             raise DispatchRefused(400, "a run id is 1 to 128 letters, digits, '.', '_' or '-'")
         inputs = _inputs(body.get("inputs", {}))
+        self._check_governance(inputs, agent_id=agent_id)
         changed_files = changed_paths(body.get("changed_files", []))
         force_reason = _force_reason(body.get("force_reason"))
         if changed_files and body.get("dry_run", True) is False:
@@ -377,6 +432,7 @@ class Dispatcher:
             raise DispatchRefused(400, 'the body is {} or {"dry_run": true|false}')
         with contextlib.closing(self.store_factory()) as store:
             run = _resumable(store, run_id)
+        self._check_governance(run.inputs)
         dry_run = body.get("dry_run", run.dry_run)
         if dry_run is True and not run.dry_run:
             raise DispatchRefused(409, "cannot resume a live run as a dry run", {"reason": "live_run_dry_resume"})

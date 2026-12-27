@@ -856,6 +856,7 @@ def _serve(args: argparse.Namespace) -> int:
         scheduler_on = enabled_from_env(args.enable_scheduler)
         if not TICK_MIN <= args.scheduler_tick_seconds <= TICK_MAX:
             raise _Usage(f"--scheduler-tick-seconds is a whole number from {TICK_MIN} to {TICK_MAX}")
+        agent_governance = _agent_governance_factory(args)
         dispatcher = None
         if args.graphs_dir:
             try:
@@ -871,6 +872,7 @@ def _serve(args: argparse.Namespace) -> int:
                     runtime_facts=facts,
                     work_factory=work,
                     workbench_factory=workbench,  # spec 0048: topology-route's agents, providers and models
+                    governance_factory=agent_governance,
                 )
             except ValueError as exc:
                 raise _Usage(str(exc)) from None
@@ -890,7 +892,7 @@ def _serve(args: argparse.Namespace) -> int:
             mastery_factory=_mastery_factory(args),
             trigger_bus=trigger_bus,
             box_score_factory=_box_score_factory(args),
-            agent_governance_factory=_agent_governance_factory(args),
+            agent_governance_factory=agent_governance,
             x_radar_factory=_x_radar_factory(args),
             step_timing_factory=_step_timing_factory(args),
             pr_roti_factory=_pr_roti_factory(args),

@@ -469,15 +469,22 @@ class Dispatcher:
         owner_agent_id: str | None = None
         with contextlib.closing(self.store_factory()) as store:
             run = _resumable(store, run_id)
-            with contextlib.suppress(CheckpointError, AttributeError):
-                for ev in store.events(run_id):
-                    if ev.get("kind") == "created":
-                        body_ev = ev.get("body")
-                        if isinstance(body_ev, dict):
-                            raw_owner = body_ev.get("owner_agent_id")
-                            if isinstance(raw_owner, str) and raw_owner.strip():
-                                owner_agent_id = raw_owner.strip()
-                                break
+            try:
+                events = store.events(run_id)
+            except CheckpointError as exc:
+                raise DispatchRefused(
+                    503,
+                    "cannot verify run owner governance from checkpoint events",
+                    {"reason": "owner_lookup_failed"},
+                ) from exc
+            for ev in events:
+                if ev.get("kind") == "created":
+                    body_ev = ev.get("body")
+                    if isinstance(body_ev, dict):
+                        raw_owner = body_ev.get("owner_agent_id")
+                        if isinstance(raw_owner, str) and raw_owner.strip():
+                            owner_agent_id = raw_owner.strip()
+                            break
         self._check_governance(run.inputs, agent_id=owner_agent_id)
         dry_run = body.get("dry_run", run.dry_run)
         if dry_run is True and not run.dry_run:
@@ -507,11 +514,28 @@ class Dispatcher:
             raise DispatchRefused(400, "a run id is 1 to 128 letters, digits, '.', '_' or '-'")
         if not isinstance(go, bool):
             raise DispatchRefused(400, "start is true or false")
+        source_owner_agent_id: str | None = None
         with contextlib.closing(self.store_factory()) as store:
             source = store.get_run(run_id)
             if source is None:
                 raise DispatchRefused(404, "no such run")
             frontier = store.load_frontier(run_id)
+            try:
+                source_events = store.events(run_id)
+            except CheckpointError as exc:
+                raise DispatchRefused(
+                    503,
+                    "cannot verify source run owner governance from checkpoint events",
+                    {"reason": "owner_lookup_failed"},
+                ) from exc
+            for ev in source_events:
+                if ev.get("kind") == "created":
+                    body_ev = ev.get("body")
+                    if isinstance(body_ev, dict):
+                        raw_owner = body_ev.get("owner_agent_id")
+                        if isinstance(raw_owner, str) and raw_owner.strip():
+                            source_owner_agent_id = raw_owner.strip()
+                            break
         if step >= frontier.next_step_index:
             raise DispatchRefused(409, f"the run has settled steps 0 to {frontier.next_step_index - 1} only; fork from "
                                        "one of them", {"reason": "step_not_settled",
@@ -531,7 +555,14 @@ class Dispatcher:
         with self._lock, contextlib.closing(self.store_factory()) as store:
             if new_id in self._active or store.get_run(new_id) is not None:
                 raise DispatchRefused(409, "the run already exists")
-            store.create_run(new_id, data["graph"], source.graph_sha256, inputs, dry_run=source.dry_run)
+            store.create_run(
+                new_id,
+                data["graph"],
+                source.graph_sha256,
+                inputs,
+                dry_run=source.dry_run,
+                owner_agent_id=source_owner_agent_id,
+            )
             copied = store.copy_steps(run_id, new_id, step)
             from .runner import sha256_hex
 

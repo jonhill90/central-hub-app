@@ -30,7 +30,7 @@ TOOLS = (
 )
 
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
-_TOPIC_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+_TOPIC_RE = re.compile(r"^[a-z][a-z0-9._-]{1,63}$")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _PREF_ACTIONS = frozenset({"create", "update", "upsert", "retire"})
 LIMIT_MAX = 200

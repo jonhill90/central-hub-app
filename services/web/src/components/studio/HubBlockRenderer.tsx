@@ -127,8 +127,9 @@ function mapRunStatus(status?: string): AgentTraceNode['status'] {
   ) {
     return 'completed'
   }
-  if (s === 'failed' || s === 'error' || s === 'aborted') return 'failed'
-  return 'running'
+  if (s === 'failed' || s === 'error' || s === 'aborted' || s === 'cancelled' || s === 'canceled') return 'failed'
+  if (s === 'running' || s === 'in_progress' || s === 'active') return 'running'
+  return 'paused'
 }
 
 function LiveAgentTraceWidget({ title }: { title: string }) {

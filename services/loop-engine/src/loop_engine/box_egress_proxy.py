@@ -417,7 +417,10 @@ class BoxEgressHandler(BaseHTTPRequestHandler):
         # Inject brokered upstream headers strictly outside the sandbox for matching (scheme, host, port).
         # Never leak brokered secrets over cleartext HTTP to non-loopback hosts.
         if scheme != "https" and host not in LOOPBACK_HOSTS:
-            if self._config.headers_for_host(host, scheme="https", port=443):
+            if (
+                self._config.headers_for_host(host, scheme="https", port=443)
+                or self._config.headers_for_host(host, scheme=scheme, port=port)
+            ):
                 self._send_json(403, {"error": "https_required_for_brokered_secret", "host": host})
                 return
         injected = self._config.headers_for_host(host, scheme=scheme, port=port)

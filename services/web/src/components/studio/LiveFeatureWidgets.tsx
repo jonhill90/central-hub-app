@@ -105,7 +105,14 @@ export function OpsBriefWidget({ title = 'Ops Brief' }: { title?: string }) {
   const { devMock, fixtures } = useDevMock()
   const [tick, setTick] = useState(0)
   const state = useJsonWidget<Record<string, unknown>>('/api/v1/ops/brief', tick)
+  const gapsState = useJsonWidget<{ available?: boolean; gaps?: Array<Record<string, unknown>>; count?: number; rule_of_three_threshold?: number }>(
+    '/api/v1/capability-gaps',
+    tick,
+  )
   const data = devMock ? (fixtures.opsBrief as unknown as Record<string, unknown>) : state.data
+  const gapItems = Array.isArray(gapsState.data?.gaps) ? gapsState.data.gaps : []
+  const gapCount = typeof gapsState.data?.count === 'number' ? gapsState.data.count : gapItems.length
+  const gapThreshold = typeof gapsState.data?.rule_of_three_threshold === 'number' ? gapsState.data.rule_of_three_threshold : 3
   const brief =
     data?.brief && typeof data.brief === 'object'
       ? (data.brief as Record<string, unknown>)
@@ -176,6 +183,45 @@ export function OpsBriefWidget({ title = 'Ops Brief' }: { title?: string }) {
                 ))}
               </ul>
             )}
+            <div
+              className="mt-1 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 py-2"
+              data-testid="ops-brief-capability-gaps"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10.5px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                  Capability Gaps (Rule-of-{gapThreshold})
+                </span>
+                <span className="font-mono text-[10.5px] text-[var(--accent)]">
+                  {gapsState.loading ? '…' : `${gapCount}`}
+                </span>
+              </div>
+              {!gapsState.loading && gapItems.length === 0 ? (
+                <div className="mt-1 text-[11px] text-[var(--muted)]">
+                  {gapsState.data?.available === false
+                    ? 'Gap ledger offline (0 reported).'
+                    : 'No recurring capability gaps logged.'}
+                </div>
+              ) : (
+                <ul className="m-0 mt-1.5 flex list-none flex-col gap-1 p-0">
+                  {gapItems.slice(0, 3).map((g, idx) => {
+                    const hits = Number(g.count ?? g.hits ?? 1)
+                    const label = String(g.capability ?? g.name ?? g.gap_id ?? `gap-${idx + 1}`)
+                    return (
+                      <li key={String(g.gap_id ?? label ?? idx)} className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="truncate text-[var(--text)]">{label}</span>
+                        <span
+                          className={`shrink-0 font-mono text-[10px] ${
+                            hits >= gapThreshold ? 'text-[var(--warn)]' : 'text-[var(--muted)]'
+                          }`}
+                        >
+                          {hits}/{gapThreshold}
+                        </span>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </div>
           </div>
         )}
       </div>

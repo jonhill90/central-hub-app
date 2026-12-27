@@ -1,0 +1,235 @@
+"""Opt-in lean control-plane MCP wrappers (RB-0314 / SPEC-0108).
+
+Off by default: gated behind ``HUB_MCP_CONTROL_PLANE_ENABLED=1`` so the default hub-mcp tool
+inventory stays unchanged unless explicitly opted in. Every call routes through
+``loop_control._control`` to enforce caller auth (read-only for signed-in callers, admin-only via
+``HUB_MCP_ADMIN_GROUPS`` for mutations), ``X-Central-Hub-Actor`` forwarding, no-proxy opener,
+bounded timeouts, and secret redaction.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import urllib.parse
+from typing import Any
+
+from hub_mcp import loop_control
+
+ENABLED_ENV = "HUB_MCP_CONTROL_PLANE_ENABLED"
+TOOLS = (
+    "events_emit",
+    "events_recent",
+    "preferences_list",
+    "preferences_update",
+    "decision_cards_list",
+    "decision_cards_create",
+    "pack_telemetry_summary",
+    "harness_status",
+    "capability_gap_report",
+)
+
+_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+_TOPIC_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_PREF_ACTIONS = frozenset({"create", "update", "upsert", "retire"})
+LIMIT_MAX = 200
+
+
+def enabled() -> bool:
+    """Whether ``HUB_MCP_CONTROL_PLANE_ENABLED`` is exactly ``1``."""
+    return os.environ.get(ENABLED_ENV, "") == "1"
+
+
+def _check_nonempty(value: object, name: str, max_len: int) -> None:
+    if not isinstance(value, str) or not 1 <= len(value.strip()) <= max_len or _CONTROL.search(value):
+        raise ValueError(f"{name} must be 1 to {max_len} characters with no control characters")
+
+
+def _check_limit(limit: object) -> None:
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= LIMIT_MAX:
+        raise ValueError(f"limit must be an integer from 1 to {LIMIT_MAX}")
+
+
+def events_emit(
+    topic: str,
+    summary: str,
+    payload: dict[str, Any] | None = None,
+    source: str = "hub-mcp",
+) -> dict:
+    """POST /api/v1/events/emit (admin-only)."""
+
+    def check() -> None:
+        if not isinstance(topic, str) or not _TOPIC_RE.fullmatch(topic.strip()):
+            raise ValueError("topic must match [A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
+        _check_nonempty(summary, "summary", 500)
+        _check_nonempty(source, "source", 64)
+        if payload is not None and not isinstance(payload, dict):
+            raise ValueError("payload must be a dict or None")
+
+    def build() -> tuple[str, dict]:
+        body: dict[str, Any] = {
+            "topic": topic.strip(),
+            "summary": summary.strip(),
+            "source": source.strip(),
+        }
+        if payload is not None:
+            body["payload"] = dict(payload)
+        return "/api/v1/events/emit", body
+
+    return loop_control._control(check, build, admin=True)
+
+
+def events_recent(limit: int = 20, topic: str | None = None) -> dict:
+    """GET /api/v1/events/recent (read-only)."""
+
+    def check() -> None:
+        _check_limit(limit)
+        if topic is not None and (not isinstance(topic, str) or not _TOPIC_RE.fullmatch(topic.strip())):
+            raise ValueError("topic must match [A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
+
+    def build() -> tuple[str, None]:
+        query: dict[str, str] = {"limit": str(limit)}
+        if topic is not None:
+            query["topic"] = topic.strip()
+        return "/api/v1/events/recent?" + urllib.parse.urlencode(query), None
+
+    return loop_control._control(check, build, admin=False)
+
+
+def preferences_list() -> dict:
+    """GET /api/v1/preferences (read-only)."""
+    return loop_control._control(lambda: None, lambda: ("/api/v1/preferences", None), admin=False)
+
+
+def preferences_update(
+    action: str,
+    preference_id: str | None = None,
+    payload: dict[str, Any] | None = None,
+) -> dict:
+    """POST /api/v1/preferences or POST /api/v1/preferences/<id>/retire (admin-only)."""
+
+    def check() -> None:
+        if not isinstance(action, str) or action.lower() not in _PREF_ACTIONS:
+            raise ValueError("action must be one of create, update, upsert, retire")
+        if action.lower() == "retire":
+            if not isinstance(preference_id, str) or not _ID_RE.fullmatch(preference_id.strip()):
+                raise ValueError("preference_id is required and must match [A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+        elif payload is not None and not isinstance(payload, dict):
+            raise ValueError("payload must be a dict or None")
+
+    def build() -> tuple[str, dict]:
+        act = action.lower()
+        if act == "retire":
+            safe_id = urllib.parse.quote((preference_id or "").strip(), safe="")
+            return f"/api/v1/preferences/{safe_id}/retire", {}
+        body: dict[str, Any] = dict(payload or {})
+        if preference_id is not None and preference_id.strip():
+            body.setdefault("id", preference_id.strip())
+        return "/api/v1/preferences", body
+
+    return loop_control._control(check, build, admin=True)
+
+
+def decision_cards_list(status: str | None = None, limit: int = 25) -> dict:
+    """GET /api/v1/decisions/cards (read-only)."""
+
+    def check() -> None:
+        _check_limit(limit)
+        if status is not None:
+            _check_nonempty(status, "status", 32)
+
+    def build() -> tuple[str, None]:
+        query: dict[str, str] = {"limit": str(limit)}
+        if status is not None:
+            query["status"] = status.strip()
+        return "/api/v1/decisions/cards?" + urllib.parse.urlencode(query), None
+
+    return loop_control._control(check, build, admin=False)
+
+
+def decision_cards_create(
+    title: str,
+    summary: str,
+    options: list[str] | None = None,
+    recommended: str | None = None,
+) -> dict:
+    """POST /api/v1/decisions/cards (admin-only)."""
+
+    def check() -> None:
+        _check_nonempty(title, "title", 200)
+        _check_nonempty(summary, "summary", 2000)
+        if options is not None:
+            if not isinstance(options, list) or len(options) > 12:
+                raise ValueError("options must be a list of at most 12 strings")
+            for idx, opt in enumerate(options):
+                _check_nonempty(opt, f"options[{idx}]", 200)
+        if recommended is not None:
+            _check_nonempty(recommended, "recommended", 200)
+
+    def build() -> tuple[str, dict]:
+        body: dict[str, Any] = {
+            "title": title.strip(),
+            "summary": summary.strip(),
+        }
+        if options is not None:
+            body["options"] = [opt.strip() for opt in options]
+        if recommended is not None:
+            body["recommended"] = recommended.strip()
+        return "/api/v1/decisions/cards", body
+
+    return loop_control._control(check, build, admin=True)
+
+
+def pack_telemetry_summary() -> dict:
+    """GET /api/v1/packs/widgets (read-only)."""
+    return loop_control._control(lambda: None, lambda: ("/api/v1/packs/widgets", None), admin=False)
+
+
+def harness_status() -> dict:
+    """GET /api/v1/harnesses/status with fallback to /api/v1/harnesses/agy/status (read-only)."""
+    primary = loop_control._control(lambda: None, lambda: ("/api/v1/harnesses/status", None), admin=False)
+    if primary.get("status") == 404 or primary.get("reason") == "not_found":
+        return loop_control._control(lambda: None, lambda: ("/api/v1/harnesses/agy/status", None), admin=False)
+    return primary
+
+
+def capability_gap_report(
+    capability: str,
+    context: str,
+    source_harness: str = "hub-mcp",
+    suggested_solution: str | None = None,
+) -> dict:
+    """POST /api/v1/capability-gaps (admin-only)."""
+
+    def check() -> None:
+        _check_nonempty(capability, "capability", 200)
+        _check_nonempty(context, "context", 2000)
+        _check_nonempty(source_harness, "source_harness", 64)
+        if suggested_solution is not None:
+            _check_nonempty(suggested_solution, "suggested_solution", 1000)
+
+    def build() -> tuple[str, dict]:
+        body: dict[str, Any] = {
+            "capability": capability.strip(),
+            "context": context.strip(),
+            "source_harness": source_harness.strip(),
+        }
+        if suggested_solution is not None:
+            body["suggested_solution"] = suggested_solution.strip()
+        return "/api/v1/capability-gaps", body
+
+    return loop_control._control(check, build, admin=True)
+
+
+def register_control_plane_tools(mcp: Any) -> None:
+    """Register all 9 control-plane MCP tools on ``mcp`` when enabled."""
+    mcp.tool()(events_emit)
+    mcp.tool()(events_recent)
+    mcp.tool()(preferences_list)
+    mcp.tool()(preferences_update)
+    mcp.tool()(decision_cards_list)
+    mcp.tool()(decision_cards_create)
+    mcp.tool()(pack_telemetry_summary)
+    mcp.tool()(harness_status)
+    mcp.tool()(capability_gap_report)

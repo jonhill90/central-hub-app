@@ -26,6 +26,10 @@ from hub_mcp import c1, graph, loop_control, notebook
 SCHEMA_VERSION = "hub-orient/v1"
 BUDGET_BYTES = 6000
 RECENT_FACTS = 8
+RECENT_EVENTS_LIMIT = 5
+WORK_SUMMARY_LIMIT = 5
+PREFERENCES_MAX_BYTES = 2048
+PREFERENCES_PATH_ENV = "HUB_MCP_PREFERENCES_PATH"
 APPS_MAX = 60
 ATTENTION_MAX = 20
 # The hub's own applications, shown in full in c1.core whenever c1 has them, whatever their state.
@@ -335,6 +339,100 @@ def summarize_apps(apps: list[dict]) -> dict:
     }
 
 
+# ---------- optional control-plane context (RB-0314) ----------
+
+def _compact_work_summary(result: dict) -> dict | None:
+    tasks = result.get("tasks") if isinstance(result.get("tasks"), list) else []
+    counts = result.get("counts") if isinstance(result.get("counts"), dict) else {}
+    top_open: list[dict] = []
+    for item in tasks:
+        if not isinstance(item, dict):
+            continue
+        status = str(item.get("status", "")).lower()
+        if status in ("done", "closed", "cancelled"):
+            continue
+        top_open.append({
+            "id": _clip(str(item.get("task_id") or item.get("id") or ""), 48),
+            "title": _clip(str(item.get("title") or ""), 80),
+            "status": _clip(status, 24),
+        })
+        if len(top_open) >= WORK_SUMMARY_LIMIT:
+            break
+    return {
+        "counts": {str(_clip(k, 24)): v for k, v in list(counts.items())[:8] if isinstance(v, int)},
+        "open": top_open,
+    }
+
+
+def work_summary_section() -> dict | None:
+    if not loop_control.configured():
+        return None
+    try:
+        answer = loop_control._control(lambda: None, lambda: ("/work?limit=10", None), admin=False)
+    except Exception:  # noqa: BLE001 - optional section never fails hub_orient
+        return None
+    if answer.get("ok") is not True or not isinstance(answer.get("result"), dict):
+        return None
+    return _compact_work_summary(answer["result"])
+
+
+def recent_events_section() -> list[dict] | None:
+    if not loop_control.configured():
+        return None
+    try:
+        answer = loop_control._control(
+            lambda: None,
+            lambda: (f"/api/v1/events/recent?limit={RECENT_EVENTS_LIMIT}", None),
+            admin=False,
+        )
+    except Exception:  # noqa: BLE001 - optional section never fails hub_orient
+        return None
+    if answer.get("ok") is not True or not isinstance(answer.get("result"), dict):
+        return None
+    raw_events = answer["result"].get("events")
+    if not isinstance(raw_events, list):
+        return None
+    compact: list[dict] = []
+    for ev in raw_events[:RECENT_EVENTS_LIMIT]:
+        if not isinstance(ev, dict):
+            continue
+        compact.append({
+            "topic": _clip(str(ev.get("topic") or ""), 48),
+            "summary": _clip(str(ev.get("summary") or ""), 96),
+            "source": _clip(str(ev.get("source") or ""), 32),
+        })
+    return compact
+
+
+def _read_local_preferences() -> str | None:
+    raw_path = os.environ.get(PREFERENCES_PATH_ENV, "").strip()
+    if not raw_path:
+        return None
+    try:
+        data = Path(raw_path).read_bytes()[:PREFERENCES_MAX_BYTES]
+    except OSError:
+        return None
+    text = data.decode("utf-8", errors="replace").strip()
+    return text or None
+
+
+def preferences_active_section() -> dict | list | str | None:
+    if loop_control.configured():
+        try:
+            answer = loop_control._control(lambda: None, lambda: ("/api/v1/preferences", None), admin=False)
+        except Exception:  # noqa: BLE001 - optional section never fails hub_orient
+            answer = {}
+        if answer.get("ok") is True and isinstance(answer.get("result"), dict):
+            raw = answer["result"].get("preferences")
+            if raw is None:
+                raw = answer["result"]
+            encoded = json.dumps(raw, separators=(",", ":")).encode("utf-8")
+            if len(encoded) <= PREFERENCES_MAX_BYTES:
+                return raw
+            return encoded[:PREFERENCES_MAX_BYTES].decode("utf-8", errors="ignore")
+    return _read_local_preferences()
+
+
 # ---------- the answer ----------
 
 def _fits(payload: dict) -> bool:
@@ -354,7 +452,7 @@ def _minimal() -> dict:
 
 
 def _fit(payload: dict) -> dict:
-    """Drop application names from the end, then the newest-facts list from its end, then entity kinds, then
+    """Drop optional control-plane sections first, then application names, recent facts, entity kinds, and
     applications needing attention, until the payload fits; c1's counts and core applications stay.
 
     If fixed parts alone were ever too big, each backend section is cut to its availability; if even that does not
@@ -362,6 +460,9 @@ def _fit(payload: dict) -> dict:
     if _fits(payload):
         return payload
     payload["trimmed"] = True
+    for opt_key in ("recent_events", "preferences_active", "work_summary"):
+        if not _fits(payload) and opt_key in payload:
+            payload.pop(opt_key, None)
     graph_out, c1_out = payload["graph"], payload["c1"]
     while not _fits(payload) and c1_out.get("apps"):
         c1_out["apps"].pop()
@@ -386,7 +487,7 @@ def _fit(payload: dict) -> dict:
 def orient() -> dict:
     """The hub_orient answer: never raises for a backend's failure, never over BUDGET_BYTES (size and rendered_size)."""
     current = mode()
-    payload = {
+    payload: dict = {
         "schema_version": SCHEMA_VERSION,
         "mode": current,
         "notebook": notebook_section(),
@@ -395,4 +496,13 @@ def orient() -> dict:
         "working_contract": list(WORKING_CONTRACT),
         "tools": {**TOOLS, **(CONTROL_TOOLS if current == "read+loop-control" else {})},
     }
+    work_summary = work_summary_section()
+    if work_summary is not None:
+        payload["work_summary"] = work_summary
+    recent_events = recent_events_section()
+    if recent_events is not None:
+        payload["recent_events"] = recent_events
+    preferences_active = preferences_active_section()
+    if preferences_active is not None:
+        payload["preferences_active"] = preferences_active
     return _fit(payload)

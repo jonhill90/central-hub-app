@@ -307,6 +307,7 @@ import threading
 import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, Callable
 
 from .checkpoint import (
@@ -386,6 +387,7 @@ from .harness_dispatch import (
     HarnessRefused,
     check_job_id,
     complete_job,
+    dispatch_harness_turn,
     enqueue_job,
     get_job,
     heartbeat_job,
@@ -394,7 +396,12 @@ from .harness_dispatch import (
     poll as poll_job,
     probe_harness_provider,
     register_worker,
+    unified_harnesses_status,
 )
+from .capability_gaps import CapabilityGapInvalid, CapabilityGapStore
+from .box_exec import BoxExecForbidden, BoxExecInvalid, BoxExecStore, execute_box_command
+from .harness_events import HarnessEventInvalid, HarnessEventsStore
+from .wave_spans import get_wave_spans_summary, record_wave_span
 from .scheduler import Scheduler, SchedulerOff, check_schedule_id
 from .signals import (
     DEFAULT_ITEMS_PER_FETCH as SIGNALS_FETCH_DEFAULT,
@@ -810,6 +817,47 @@ def make_handler(
                 if not prefs_holder:
                     prefs_holder.append(PreferencesStore())
         return prefs_holder[0]
+
+    w44_data_dir = Path(os.environ.get("LOOP_ENGINE_DATA_DIR", "/tmp/loop-engine-w44"))
+    w44_lock = threading.Lock()
+    cap_gaps_holder: list[CapabilityGapStore] = []
+    box_exec_holder: list[BoxExecStore] = []
+    harness_events_holder: list[HarnessEventsStore] = []
+    default_step_timing_holder: list[StepTimingStore] = []
+
+    def _cap_gaps() -> CapabilityGapStore:
+        if not cap_gaps_holder:
+            with w44_lock:
+                if not cap_gaps_holder:
+                    w44_data_dir.mkdir(parents=True, exist_ok=True)
+                    cap_gaps_holder.append(CapabilityGapStore(w44_data_dir / "capability_gaps.sqlite"))
+        return cap_gaps_holder[0]
+
+    def _box_exec_store() -> BoxExecStore:
+        if not box_exec_holder:
+            with w44_lock:
+                if not box_exec_holder:
+                    w44_data_dir.mkdir(parents=True, exist_ok=True)
+                    box_exec_holder.append(BoxExecStore(w44_data_dir / "box_exec_audit.sqlite"))
+        return box_exec_holder[0]
+
+    def _harness_events_store() -> HarnessEventsStore:
+        if not harness_events_holder:
+            with w44_lock:
+                if not harness_events_holder:
+                    w44_data_dir.mkdir(parents=True, exist_ok=True)
+                    harness_events_holder.append(HarnessEventsStore(w44_data_dir / "harness_events.sqlite"))
+        return harness_events_holder[0]
+
+    def _step_timing_store() -> StepTimingStore:
+        if step_timing_factory is not None:
+            return step_timing_factory()
+        if not default_step_timing_holder:
+            with w44_lock:
+                if not default_step_timing_holder:
+                    w44_data_dir.mkdir(parents=True, exist_ok=True)
+                    default_step_timing_holder.append(StepTimingStore(w44_data_dir / "step_timings.sqlite"))
+        return default_step_timing_holder[0]
     ttys = tty_sessions if tty_sessions is not None else TtySessions(boxes, store_factory=workbench_factory)  # off
     watch = watch_relay if watch_relay is not None else WatchRelay(boxes, mode=ttys.mode)
     schedules = scheduler if scheduler is not None else Scheduler(workbench_factory, dispatcher)  # spec 0047: off
@@ -1097,6 +1145,30 @@ def make_handler(
                     except ValueError as exc:
                         raise _Refused(400, str(exc)) from None
                 raise _Refused(405, "method not allowed")
+            if parts == ["api", "v1", "harnesses", "status"]:
+                if method != "GET":
+                    raise _Refused(405, "method not allowed")
+                if url.query:
+                    raise _Refused(400, "GET /api/v1/harnesses/status takes no query")
+                agy_st = agy_get_status()
+                if workbench_factory is not None:
+                    with contextlib.closing(workbench_factory()) as wb_store:
+                        return self._send(200, unified_harnesses_status(wb_store, agy_status=agy_st))
+                return self._send(200, unified_harnesses_status(None, agy_status=agy_st))
+            if parts == ["api", "v1", "harnesses", "dispatch"]:
+                if method != "POST":
+                    raise _Refused(405, "method not allowed")
+                if url.query:
+                    raise _Refused(400, "POST /api/v1/harnesses/dispatch takes no query")
+                if workbench_factory is None:
+                    raise _Refused(503, WORKBENCH_OFF)
+                body = self._body(WORKBENCH_MAX_BODY)
+                try:
+                    with contextlib.closing(workbench_factory()) as wb_store:
+                        result = dispatch_harness_turn(wb_store, body)
+                except HarnessRefused as exc:
+                    return self._send(exc.status, {"error": exc.message, "code": exc.code})
+                return self._send(202, result)
             if parts[:4] == ["api", "v1", "harnesses", "agy"]:
                 if len(parts) == 5 and parts[4] == "status":
                     if method != "GET":
@@ -1256,6 +1328,14 @@ def make_handler(
                 return self._timing_span(method)
             if parts == ["api", "v1", "timings", "summary"]:
                 return self._timing_summary(method, url.query)
+            if parts == ["api", "v1", "capability-gaps"]:
+                return self._capability_gaps(method, url.query)
+            if len(parts) in (5, 6) and parts[:3] == ["api", "v1", "boxes"] and parts[4] == "exec":
+                return self._box_exec(method, urllib.parse.unquote(parts[3]), parts[5:], url.query)
+            if parts == ["api", "v1", "workbench", "harness", "events"]:
+                return self._harness_events(method, url.query)
+            if parts == ["api", "v1", "telemetry", "spans"]:
+                return self._telemetry_spans(method, url.query)
             if parts == ["api", "v1", "telemetry", "roti"]:
                 return self._telemetry_roti(method, url.query)
             if parts[:3] == ["api", "v1", "ops"]:
@@ -2209,8 +2289,11 @@ def make_handler(
             if step_timing_factory is not None:
                 with contextlib.closing(step_timing_factory()) as ts:
                     result["timing_summary"] = ts.get_summary()
+                    result["wave_spans"] = get_wave_spans_summary(ts)
             else:
-                result["timing_summary"] = None
+                ts = _step_timing_store()
+                result["timing_summary"] = ts.get_summary()
+                result["wave_spans"] = get_wave_spans_summary(ts)
             return self._send(200, result)
 
         # --- high-APM speed engine (W27-S2) ---------------------------------------------------------------------------
@@ -2402,7 +2485,133 @@ def make_handler(
                         model=params.get("model", [None])[0],
                         effort=params.get("effort", [None])[0],
                     )
+                if step_timing_factory is not None:
+                    with contextlib.closing(step_timing_factory()) as ts:
+                        result["wave_spans"] = get_wave_spans_summary(ts)
+                else:
+                    result["wave_spans"] = get_wave_spans_summary(_step_timing_store())
                 return self._send(200, result)
+            raise _Refused(405, "method not allowed")
+
+        # --- W44 (SPEC-0108 / D-0031): capability gaps, scoped box_exec, harness events, wave spans -----------------
+
+        def _capability_gaps(self, method: str, query: str) -> None:
+            store = _cap_gaps()
+            if method == "GET":
+                params = urllib.parse.parse_qs(query, keep_blank_values=True)
+                limit = _int(params["limit"][0], "limit", 1, 200) if "limit" in params else 50
+                promoted_only = params.get("promoted_only", ["false"])[0].lower() in ("true", "1", "yes")
+                return self._send(200, store.list_gaps(limit=limit, promoted_only=promoted_only))
+            if method == "POST":
+                actor = self._verified_actor()
+                body = self._body(limit=MAX_BODY)
+                try:
+                    if intake_factory is not None:
+                        with contextlib.closing(intake_factory()) as istore:
+                            result = store.report_gap(body, actor=actor, intake_store=istore)
+                    else:
+                        result = store.report_gap(body, actor=actor, intake_store=None)
+                except CapabilityGapInvalid as exc:
+                    raise _Refused(400, str(exc)) from None
+                return self._send(201, result)
+            raise _Refused(405, "method not allowed")
+
+        def _box_exec(self, method: str, box_id: str, tail: list[str], query: str) -> None:
+            store = _box_exec_store()
+            if tail == ["audit"]:
+                if method != "GET":
+                    raise _Refused(405, "method not allowed")
+                params = urllib.parse.parse_qs(query, keep_blank_values=True)
+                limit = _int(params["limit"][0], "limit", 1, 200) if "limit" in params else 50
+                return self._send(200, store.list_audit(box_id=box_id, limit=limit))
+            if tail:
+                raise _Refused(404, "not found")
+            if method != "POST":
+                raise _Refused(405, "method not allowed")
+            actor = self._verified_actor()
+            body = self._body(limit=MAX_BODY)
+            if not isinstance(body, dict):
+                raise _Refused(400, "body must be a JSON object")
+
+            def _lookup_box(bid: str) -> dict[str, Any] | None:
+                if workbench_factory is None:
+                    return None
+                try:
+                    with contextlib.closing(workbench_factory()) as wb_store:
+                        box = wb_store.get_box(bid) if hasattr(wb_store, "get_box") else None
+                        return box
+                except Exception:
+                    return None
+
+            try:
+                result = execute_box_command(
+                    box_id=box_id,
+                    argv=body.get("argv"),
+                    actor=actor,
+                    timeout_seconds=body.get("timeout_seconds", 30),
+                    max_output_bytes=body.get("max_output_bytes", 16384),
+                    cwd=body.get("cwd"),
+                    snapshot_ref=body.get("snapshot_ref"),
+                    box_lookup=_lookup_box,
+                    store=store,
+                )
+            except BoxExecInvalid as exc:
+                raise _Refused(400, str(exc)) from None
+            except BoxExecForbidden as exc:
+                raise _Refused(403, str(exc)) from None
+            return self._send(200, result)
+
+        def _harness_events(self, method: str, query: str) -> None:
+            store = _harness_events_store()
+            if method == "GET":
+                params = urllib.parse.parse_qs(query, keep_blank_values=True)
+                limit = _int(params["limit"][0], "limit", 1, 200) if "limit" in params else 50
+                return self._send(200, store.list_events(
+                    harness=params.get("harness", [None])[0],
+                    session_id=params.get("session_id", [None])[0],
+                    limit=limit,
+                ))
+            if method == "POST":
+                actor = self._verified_actor()
+                body = self._body(limit=MAX_BODY)
+                try:
+                    result = store.record_event(body, actor=actor)
+                except HarnessEventInvalid as exc:
+                    raise _Refused(400, str(exc)) from None
+                return self._send(201, result)
+            raise _Refused(405, "method not allowed")
+
+        def _telemetry_spans(self, method: str, query: str) -> None:
+            if method == "GET":
+                params = urllib.parse.parse_qs(query, keep_blank_values=True)
+                if step_timing_factory is not None:
+                    with contextlib.closing(step_timing_factory()) as ts:
+                        result = get_wave_spans_summary(
+                            ts,
+                            wave_id=params.get("wave_id", [None])[0],
+                            run_id=params.get("run_id", [None])[0],
+                            slice_id=params.get("slice_id", [None])[0],
+                        )
+                else:
+                    result = get_wave_spans_summary(
+                        _step_timing_store(),
+                        wave_id=params.get("wave_id", [None])[0],
+                        run_id=params.get("run_id", [None])[0],
+                        slice_id=params.get("slice_id", [None])[0],
+                    )
+                return self._send(200, result)
+            if method == "POST":
+                actor = self._verified_actor()
+                body = self._body(limit=MAX_BODY)
+                try:
+                    if step_timing_factory is not None:
+                        with contextlib.closing(step_timing_factory()) as ts:
+                            result = record_wave_span(ts, body, actor=actor)
+                    else:
+                        result = record_wave_span(_step_timing_store(), body, actor=actor)
+                except ValueError as exc:
+                    raise _Refused(400, str(exc)) from None
+                return self._send(201, result)
             raise _Refused(405, "method not allowed")
 
         # --- blunt ops-brief MVP (SPEC-0100) ------------------------------------------------------------------------

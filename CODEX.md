@@ -50,3 +50,15 @@ Compiled from [`preferences.yaml`](preferences.yaml) (`likes`, `dislikes`, `acti
 3. **Plain Engineering Terms:** Use canonical terms from `glossary.yaml` / `docs/glossary.md`; avoid deprecated synonyms, RPG terms, and pop-culture assistant aliases.
 4. **One Data Seam:** Pages and UI components read through `src/lib/hub.ts` and `/api/v1/*`; `hub-mcp` calls `loop-engine` over HTTP only.
 5. **Spec & ADR Parity:** New subsystems, API surfaces, auth modes, or security boundaries require a matching `SPEC-NNNN` and/or MADR 4 ADR in the same pull request.
+
+## Empirical Tool-Routing Table (`BENCH-001`)
+
+Measured (`max_iterations = 2`, external deterministic grading):
+
+| Job Class | Default Harness | Guardrail / Fallback | Measured Signal |
+|---|---|---|---|
+| Stateless diff/security audit | `hermes` / `claude -p` / `codex exec -s read-only` | Add `--skip-git-repo-check` outside git root | `2/2` bugs in `11–19s` (`agy`: `27s`) |
+| Live root-cause debug | `claude -p` | `agy -p` (single-thread) | `94` tests pass in `68s` (`agy`: `79s`) |
+| Small 3-file multi-slice | `agy -p` (single-thread) | `1` worktree per parallel worker | `3/3` pass in `77s`; shared-wt 3x `agy` timed out |
+| Headless Linux VM | `codex exec -s read-only` | `claude -p --allowedTools` | `8.6s` JSON+lint pass (`agy` unauth / `hermes` absent) |
+| Frontend UI + Playwright | `claude -p` / `agy -p` + hermetic `npm ci` | External 6-point browser gate | Symlinked `node_modules` fails Turbopack |

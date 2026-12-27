@@ -1,0 +1,343 @@
+"""Brokered egress HTTP/CONNECT proxy for sandboxes (Wave 58 / Beam pattern). Standard library only.
+
+Sandboxes hold zero upstream credentials. Outbound HTTP/HTTPS requests from a box are routed through this proxy with
+the box's short-lived `chbx1` token (in `Proxy-Authorization: Bearer <token>` or `X-Hub-Box-Token`). The proxy:
+
+1. Verifies the `chbx1` token with `BoxTokens.verify` (missing/invalid/expired/revoked -> HTTP `401`).
+2. Enforces the strict `HUB_BOX_ALLOWED_HOSTS` allowlist (non-allowlisted host -> HTTP `403`).
+3. For HTTP requests, strips proxy/box auth headers and injects brokered upstream auth headers configured outside
+   the sandbox strictly for the matching allowlisted host.
+4. For `CONNECT` tunnels, verifies auth and allowlist before establishing the raw TCP relay.
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import select
+import socket
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Mapping
+from urllib.parse import urlsplit
+
+from .box_auth import BoxTokenInvalid, BoxTokens
+
+ALLOWED_HOSTS_ENV = "HUB_BOX_ALLOWED_HOSTS"
+DEFAULT_TIMEOUT = 15.0
+MAX_BODY_BYTES = 10 * 1024 * 1024
+RELAY_CHUNK_BYTES = 65536
+RELAY_IDLE_SECONDS = 30.0
+
+HOP_BY_HOP_HEADERS = frozenset({
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailers",
+    "transfer-encoding",
+    "upgrade",
+})
+
+STRIPPED_SANDBOX_HEADERS = frozenset({
+    "authorization",
+    "proxy-authorization",
+    "x-hub-box-token",
+})
+
+
+def parse_allowed_hosts(value: str | None) -> frozenset[str]:
+    """Parse a comma-separated host allowlist into normalized lowercase hostnames."""
+    if not value:
+        return frozenset()
+    hosts = set()
+    for part in value.split(","):
+        host = part.strip().lower().rstrip(".")
+        if host:
+            hosts.add(host)
+    return frozenset(hosts)
+
+
+def extract_box_token(headers: Mapping[str, Any]) -> str | None:
+    """Extract a `chbx1` token from `Proxy-Authorization`, `X-Hub-Box-Token`, or `Authorization`."""
+    proxy_auth = str(headers.get("Proxy-Authorization", "") or "").strip()
+    if proxy_auth.lower().startswith("bearer "):
+        token = proxy_auth[7:].strip()
+        if token:
+            return token
+    box_header = str(headers.get("X-Hub-Box-Token", "") or "").strip()
+    if box_header:
+        return box_header
+    auth = str(headers.get("Authorization", "") or "").strip()
+    if auth.lower().startswith("bearer "):
+        token = auth[7:].strip()
+        if token:
+            return token
+    return None
+
+
+@dataclass(frozen=True)
+class BrokeredEgressConfig:
+    """Runtime configuration for `BoxEgressProxyServer`."""
+
+    box_tokens: BoxTokens
+    allowed_hosts: frozenset[str] = field(default_factory=frozenset)
+    upstream_headers: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    timeout: float = DEFAULT_TIMEOUT
+    max_body_bytes: int = MAX_BODY_BYTES
+
+    def __post_init__(self) -> None:
+        norm_hosts = frozenset(h.strip().lower().rstrip(".") for h in self.allowed_hosts if h.strip())
+        norm_headers: dict[str, dict[str, str]] = {}
+        for host, hdrs in self.upstream_headers.items():
+            key = host.strip().lower().rstrip(".")
+            if key:
+                norm_headers[key] = {str(k): str(v) for k, v in hdrs.items()}
+        object.__setattr__(self, "allowed_hosts", norm_hosts)
+        object.__setattr__(self, "upstream_headers", norm_headers)
+
+    @classmethod
+    def from_env(
+        cls,
+        box_tokens: BoxTokens,
+        environ: Mapping[str, str] | None = None,
+        *,
+        upstream_headers: Mapping[str, Mapping[str, str]] | None = None,
+        timeout: float = DEFAULT_TIMEOUT,
+        max_body_bytes: int = MAX_BODY_BYTES,
+    ) -> BrokeredEgressConfig:
+        env = os.environ if environ is None else environ
+        allowed = parse_allowed_hosts(env.get(ALLOWED_HOSTS_ENV))
+        return cls(
+            box_tokens=box_tokens,
+            allowed_hosts=allowed,
+            upstream_headers=upstream_headers or {},
+            timeout=timeout,
+            max_body_bytes=max_body_bytes,
+        )
+
+    def is_host_allowed(self, host: str) -> bool:
+        return host.strip().lower().rstrip(".") in self.allowed_hosts
+
+    def headers_for_host(self, host: str) -> dict[str, str]:
+        return dict(self.upstream_headers.get(host.strip().lower().rstrip("."), {}))
+
+
+def _parse_connect_target(target: str) -> tuple[str, int]:
+    if target.startswith("["):
+        end = target.find("]")
+        if end == -1:
+            raise ValueError("invalid IPv6 target")
+        host = target[1:end].lower()
+        rest = target[end + 1:]
+        if rest.startswith(":"):
+            port = int(rest[1:])
+        elif rest == "":
+            port = 443
+        else:
+            raise ValueError("invalid CONNECT target")
+    elif ":" in target:
+        host_part, port_part = target.rsplit(":", 1)
+        host = host_part.strip().lower().rstrip(".")
+        port = int(port_part)
+    else:
+        host = target.strip().lower().rstrip(".")
+        port = 443
+    if not host or not (1 <= port <= 65535):
+        raise ValueError("invalid host or port")
+    return host, port
+
+
+def _relay_sockets(client_sock: socket.socket, upstream_sock: socket.socket) -> None:
+    sockets = [client_sock, upstream_sock]
+    while True:
+        try:
+            readable, _, exceptional = select.select(sockets, [], sockets, RELAY_IDLE_SECONDS)
+        except OSError:
+            break
+        if exceptional or not readable:
+            break
+        for src in readable:
+            dst = upstream_sock if src is client_sock else client_sock
+            try:
+                data = src.recv(RELAY_CHUNK_BYTES)
+            except OSError:
+                return
+            if not data:
+                return
+            try:
+                dst.sendall(data)
+            except OSError:
+                return
+
+
+class BoxEgressHandler(BaseHTTPRequestHandler):
+    """HTTP/CONNECT proxy handler enforcing `chbx1` auth, host allowlist, and header injection."""
+
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        # Never log raw request headers or tokens.
+        return
+
+    @property
+    def _config(self) -> BrokeredEgressConfig:
+        return self.server.config  # type: ignore[attr-defined]
+
+    def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+        body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _verify_auth(self) -> dict[str, Any] | None:
+        token = extract_box_token(self.headers)
+        if not token:
+            self._send_json(401, {"error": "unauthorized", "code": "missing_token"})
+            return None
+        try:
+            return self._config.box_tokens.verify(token)
+        except BoxTokenInvalid as exc:
+            self._send_json(401, {"error": "unauthorized", "code": exc.code})
+            return None
+
+    def _check_allowlist(self, host: str) -> bool:
+        if not self._config.is_host_allowed(host):
+            self._send_json(403, {"error": "host_not_allowed", "host": host})
+            return False
+        return True
+
+    def do_CONNECT(self) -> None:  # noqa: N802
+        if self._verify_auth() is None:
+            return
+        try:
+            host, port = _parse_connect_target(self.path)
+        except ValueError:
+            self._send_json(400, {"error": "invalid_connect_target"})
+            return
+        if not self._check_allowlist(host):
+            return
+        try:
+            upstream = socket.create_connection((host, port), timeout=self._config.timeout)
+        except OSError:
+            self._send_json(502, {"error": "upstream_connect_failed"})
+            return
+        try:
+            self.send_response(200, "Connection Established")
+            self.end_headers()
+            _relay_sockets(self.connection, upstream)
+        finally:
+            self.close_connection = True
+            try:
+                upstream.close()
+            except OSError:
+                pass
+
+    def _read_request_body(self) -> bytes | None:
+        raw_len = self.headers.get("Content-Length")
+        if not raw_len:
+            return b""
+        try:
+            length = int(raw_len)
+        except ValueError:
+            self._send_json(400, {"error": "invalid_content_length"})
+            return None
+        if length < 0 or length > self._config.max_body_bytes:
+            self._send_json(413, {"error": "payload_too_large"})
+            return None
+        return self.rfile.read(length) if length > 0 else b""
+
+    def _handle_http(self) -> None:
+        if self._verify_auth() is None:
+            return
+        split = urlsplit(self.path)
+        scheme = split.scheme.lower()
+        host = (split.hostname or "").lower().rstrip(".")
+        if scheme not in ("http", "https") or not host:
+            self._send_json(400, {"error": "invalid_proxy_url"})
+            return
+        if not self._check_allowlist(host):
+            return
+
+        body = self._read_request_body()
+        if body is None:
+            return
+
+        port = split.port or (443 if scheme == "https" else 80)
+        target_path = split.path or "/"
+        if split.query:
+            target_path = f"{target_path}?{split.query}"
+
+        upstream_headers: dict[str, str] = {}
+        for key, value in self.headers.items():
+            low = key.lower()
+            if low in HOP_BY_HOP_HEADERS or low in STRIPPED_SANDBOX_HEADERS or low == "host":
+                continue
+            upstream_headers[key] = value
+        upstream_headers["Host"] = f"{host}:{port}" if split.port else host
+
+        # Inject brokered upstream headers strictly outside the sandbox for allowlisted host.
+        for key, value in self._config.headers_for_host(host).items():
+            upstream_headers[key] = value
+
+        conn_cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
+        conn = conn_cls(host, port, timeout=self._config.timeout)
+        try:
+            conn.request(self.command, target_path, body=body or None, headers=upstream_headers)
+            resp = conn.getresponse()
+            resp_body = resp.read(self._config.max_body_bytes + 1)
+            if len(resp_body) > self._config.max_body_bytes:
+                self._send_json(502, {"error": "upstream_response_too_large"})
+                return
+            self.send_response(resp.status, resp.reason)
+            for key, value in resp.getheaders():
+                low = key.lower()
+                if low in HOP_BY_HOP_HEADERS or low == "content-length":
+                    continue
+                self.send_header(key, value)
+            self.send_header("Content-Length", str(len(resp_body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            if self.command != "HEAD" and resp_body:
+                self.wfile.write(resp_body)
+        except OSError:
+            self._send_json(502, {"error": "upstream_error"})
+        finally:
+            conn.close()
+
+    def do_GET(self) -> None:  # noqa: N802
+        self._handle_http()
+
+    def do_POST(self) -> None:  # noqa: N802
+        self._handle_http()
+
+    def do_PUT(self) -> None:  # noqa: N802
+        self._handle_http()
+
+    def do_PATCH(self) -> None:  # noqa: N802
+        self._handle_http()
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        self._handle_http()
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        self._handle_http()
+
+    def do_OPTIONS(self) -> None:  # noqa: N802
+        self._handle_http()
+
+
+class BoxEgressProxyServer(ThreadingHTTPServer):
+    """Threaded HTTP/CONNECT brokered egress proxy bound to a `BrokeredEgressConfig`."""
+
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, server_address: tuple[str, int], config: BrokeredEgressConfig) -> None:
+        self.config = config
+        super().__init__(server_address, BoxEgressHandler)

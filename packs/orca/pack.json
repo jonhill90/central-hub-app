@@ -1,0 +1,44 @@
+{
+  "schema_version": "1",
+  "id": "orca",
+  "name": "Orca",
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "Git worktree, terminal, and multi-agent session orchestrator.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "cli",
+      "command": "orca --version"
+    },
+    "auth": {
+      "type": "none"
+    },
+    "actions": [
+      {
+        "id": "orca_worktrees",
+        "summary": "List active Orca worktrees and branch states (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "orca_sessions",
+        "summary": "List active Orca terminal sessions (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "orca-worktrees",
+      "primitive": "data-table",
+      "title": "Orca Worktrees"
+    },
+    {
+      "id": "orca-sessions",
+      "primitive": "status-list",
+      "title": "Orca Sessions"
+    }
+  ],
+  "skill_path": "SKILL.md"
+}

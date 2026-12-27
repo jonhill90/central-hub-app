@@ -5,21 +5,33 @@ import Link from 'next/link'
 import { Maximize2, Monitor, Shield } from 'lucide-react'
 import { DevMockBadge, useDevMock } from '@/components/control/DevMockContext'
 import { Modal } from '@/components/ui/Modal'
-import { inferProviderLabel, isSafeEmbedUrl, type ScreenSourceKind } from '@/lib/screen-wall-helpers'
+import {
+  inferProviderLabel,
+  inferScreenMode,
+  isSafeEmbedUrl,
+  type ScreenMode,
+  type ScreenSourceKind,
+} from '@/lib/screen-wall-helpers'
 import type { ScreenTile, ScreenWallResponse } from '@/lib/screen-wall'
 
 export interface ScreenWallClientProps {
   initialData: ScreenWallResponse
 }
 
-const SOURCE_FILTERS: { id: 'all' | ScreenSourceKind; label: string }[] = [
+const MODE_FILTERS: { id: 'all' | ScreenMode; label: string }[] = [
   { id: 'all', label: 'All' },
-  { id: 'terminal_pty', label: 'Terminal PTY' },
+  { id: 'terminal', label: 'Terminal' },
   { id: 'browser', label: 'Browser' },
-  { id: 'desktop_vnc', label: 'Desktop VNC' },
-  { id: 'rex_pane', label: 'Rex' },
-  { id: 'acpx_stream', label: 'acpx' },
+  { id: 'desktop', label: 'Desktop' },
+  { id: 'app', label: 'App' },
 ]
+
+const MODE_LABELS: Record<ScreenMode, string> = {
+  terminal: 'Terminal',
+  browser: 'Browser',
+  desktop: 'Desktop',
+  app: 'App',
+}
 
 const SOURCE_LABELS: Record<ScreenSourceKind, string> = {
   terminal_pty: 'Terminal PTY',
@@ -27,6 +39,7 @@ const SOURCE_LABELS: Record<ScreenSourceKind, string> = {
   desktop_vnc: 'Desktop VNC',
   rex_pane: 'Rex Pane',
   acpx_stream: 'acpx Stream',
+  app_preview: 'App Preview',
 }
 
 const PROVENANCE_DOT: Record<ScreenTile['provenance'], string> = {
@@ -48,18 +61,26 @@ function summarizeTiles(tiles: ScreenTile[]) {
 export function ScreenWallClient({ initialData }: ScreenWallClientProps) {
   const { devMock, fixtures } = useDevMock()
   const [data, setData] = useState<ScreenWallResponse>(initialData)
-  const [filter, setFilter] = useState<'all' | ScreenSourceKind>('all')
+  const [modeFilter, setModeFilter] = useState<'all' | ScreenMode>('all')
   const [selectedId, setSelectedId] = useState<string | null>(initialData.tiles[0]?.id ?? null)
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
 
   const activeTiles: ScreenTile[] = devMock ? fixtures.screensWall.tiles : data.tiles
   const summary = devMock ? summarizeTiles(activeTiles) : data.provenance_summary
+  const modeCounts = activeTiles.reduce(
+    (acc, tile) => {
+      const m = inferScreenMode(tile)
+      acc[m] += 1
+      return acc
+    },
+    { terminal: 0, browser: 0, desktop: 0, app: 0 } as Record<ScreenMode, number>,
+  )
   const visibleTiles =
-    filter === 'all' ? activeTiles : activeTiles.filter((tile) => tile.sourceKind === filter)
+    modeFilter === 'all' ? activeTiles : activeTiles.filter((tile) => inferScreenMode(tile) === modeFilter)
   const selectedTile = visibleTiles.find((t) => t.id === selectedId) ?? visibleTiles[0] ?? null
   const expandedTile = expandedId ? activeTiles.find((t) => t.id === expandedId) ?? null : null
-  const expandedEmbedUrl = expandedTile ? isSafeEmbedUrl(expandedTile.embedUrl) : null
+  const expandedEmbedUrl = expandedTile ? isSafeEmbedUrl(expandedTile.embedUrl ?? expandedTile.embed_url) : null
 
   async function refreshWall() {
     if (refreshing) return
@@ -115,18 +136,39 @@ export function ScreenWallClient({ initialData }: ScreenWallClientProps) {
         </div>
       </header>
 
-      <div className="apg-seg-toggle" role="group" aria-label="Filter screens by source">
-        {SOURCE_FILTERS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className="apg-seg-btn"
-            aria-pressed={filter === item.id}
-            onClick={() => setFilter(item.id)}
-          >
-            {item.label}
-          </button>
-        ))}
+      <div
+        className="apg-seg-toggle"
+        role="tablist"
+        aria-label="Filter screens by mode"
+        data-testid="screen-mode-tabs"
+        style={{ flexWrap: 'wrap', maxWidth: '100%' }}
+      >
+        {MODE_FILTERS.map((item) => {
+          const count = item.id === 'all' ? activeTiles.length : modeCounts[item.id]
+          const isSelected = modeFilter === item.id
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              data-testid={`screen-mode-tab-${item.id}`}
+              className="apg-seg-btn"
+              aria-pressed={isSelected}
+              onClick={() => setModeFilter(item.id)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <span>{item.label}</span>
+              <span
+                data-testid={`screen-mode-count-${item.id}`}
+                className="apg-muted"
+                style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 11 }}
+              >
+                {count}
+              </span>
+            </button>
+          )
+        })}
       </div>
 
       {visibleTiles.length > 0 && (
@@ -140,8 +182,9 @@ export function ScreenWallClient({ initialData }: ScreenWallClientProps) {
         >
           {visibleTiles.map((tile) => {
             const isSelected = selectedTile?.id === tile.id
+            const tileMode = inferScreenMode(tile)
             const providerLabel = inferProviderLabel(tile)
-            const trustZone = tile.trustZone ?? 'unassigned'
+            const trustZone = tile.trustZone ?? tile.trust_zone ?? 'unassigned'
             return (
               <div
                 key={tile.id}
@@ -182,6 +225,21 @@ export function ScreenWallClient({ initialData }: ScreenWallClientProps) {
                     </span>
                   </div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', fontSize: 11 }}>
+                    <span
+                      data-testid={`screen-mode-${tile.id}`}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        padding: '2px 6px',
+                        borderRadius: 4,
+                        background: 'var(--bg)',
+                        border: '1px solid var(--border)',
+                        fontFamily: 'var(--font-mono, monospace)',
+                        color: 'var(--text)',
+                      }}
+                    >
+                      {MODE_LABELS[tileMode]}
+                    </span>
                     <span
                       data-testid={`screen-provider-${tile.id}`}
                       style={{
@@ -277,24 +335,28 @@ export function ScreenWallClient({ initialData }: ScreenWallClientProps) {
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Monitor size={18} style={{ color: 'var(--accent)' }} aria-hidden="true" />
-            <h2 style={{ margin: 0, fontSize: 16 }}>No active streaming screens</h2>
+            <h2 style={{ margin: 0, fontSize: 16 }}>
+              {modeFilter === 'all'
+                ? 'No active streaming screens'
+                : `No active ${MODE_LABELS[modeFilter].toLowerCase()} screens`}
+            </h2>
           </div>
           <p className="apg-muted" style={{ margin: 0, fontSize: 13, maxWidth: 580, lineHeight: 1.5 }}>
             {activeTiles.length === 0
               ? 'Screen backends plug in as swappable SPEC-0087 screen-provider packs (ttyd, neko, noVNC, or rex). No live sessions are currently reported.'
-              : 'No active screens match the selected source filter.'}
+              : `No active ${modeFilter === 'all' ? '' : `${MODE_LABELS[modeFilter].toLowerCase()} `}screens are currently reported.`}
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
             <Link href="/connect" className="apg-btn apg-btn-sm">
               Install a screen pack
             </Link>
-            {filter !== 'all' && activeTiles.length > 0 && (
+            {modeFilter !== 'all' && (
               <button
                 type="button"
                 className="apg-btn apg-btn-sm"
-                onClick={() => setFilter('all')}
+                onClick={() => setModeFilter('all')}
               >
-                Show all sources
+                Show all modes
               </button>
             )}
           </div>

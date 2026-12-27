@@ -24,7 +24,18 @@ REQUIRED_FIELDS = (
     "connector",
     "widgets",
 )
-OPTIONAL_FIELDS = ("room", "skill_path", "deploy", "tags", "core_slot", "trust_zone")
+OPTIONAL_FIELDS = (
+    "room",
+    "skill_path",
+    "deploy",
+    "tags",
+    "core_slot",
+    "trust_zone",
+    "capabilities",
+    "infra_claim",
+    "paid_edition_check",
+    "digest_sha256",
+)
 ALLOWED_TOP_LEVEL_FIELDS = frozenset(REQUIRED_FIELDS + OPTIONAL_FIELDS)
 CORE_SLOTS = frozenset({
     "compute-provider",
@@ -316,6 +327,8 @@ def list_pack_widgets(packs_dir: Path | str | None = None) -> list[dict[str, Any
             "read_only": read_only,
             "status": "manifest_ready",
             "measured": False,
+            "core_slot": pack.get("core_slot"),
+            "trust_zone": pack.get("trust_zone"),
             "probe": probe,
             "widgets": widgets,
             "widget_count": len(widgets),

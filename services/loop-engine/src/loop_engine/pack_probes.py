@@ -1,15 +1,18 @@
-"""Pure-stdlib parallel read-only probe engine for all 19 Central Hub Integration Packs.
+"""Pure-stdlib declarative schema-driven probe engine for all 35 Central Hub Integration Packs.
 
 Usage:
     PYTHONPATH=services/loop-engine/src python3 -m loop_engine.pack_probes --once
 
 Design guarantees:
 - Pure Python standard library only (zero extra dependencies).
+- Single declarative runner supporting: ``http_json``, ``cli_version``, ``tcp``,
+  ``fs_count``, ``sqlite_fts5``, and ``composite``.
 - Strict ``shell=False`` on every subprocess call.
 - Bounded per-probe timeout (default 2.0s) executed in parallel via ``ThreadPoolExecutor``.
-- Zero secret reading or printing; all CLI/HTTP output is scrubbed with ``agy_adapter.scrub_text``.
-- Honest status reporting: never fabricates ``"live"`` when a CLI/service is missing, unreachable,
-  or unconfigured.
+- Zero secret reading or printing; bearer headers (e.g., ``GITHUB_TOKEN``) are never logged
+  and all CLI/HTTP output is scrubbed with ``agy_adapter.scrub_text``.
+- Honest status reporting: never fabricates ``"live"`` when a CLI/service is missing,
+  unreachable, or unconfigured.
 - Zero hardcoded private hostnames, IPs, or local user paths.
 """
 
@@ -23,6 +26,7 @@ import os
 import re
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -30,7 +34,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from .agy_adapter import scrub_text
 
@@ -39,33 +43,234 @@ DEFAULT_MAX_WORKERS = 10
 MAX_SUMMARY_CHARS = 200
 MAX_HTTP_BYTES = 65_536
 
+SUPPORTED_PROBE_KINDS: frozenset[str] = frozenset({
+    "http_json",
+    "cli_version",
+    "tcp",
+    "fs_count",
+    "sqlite_fts5",
+    "composite",
+})
+
 PACK_IDS: tuple[str, ...] = (
-    # Harnesses & Control Planes (9)
+    # Harnesses & Control Planes
     "antigravity",
     "claude-code",
     "codex",
     "hermes",
     "openclaw",
+    "orca",
     "paperclip",
+    "playwright",
     "t3-code",
     "herdr",
     "rex",
-    # Lab Infra, Identity & Knowledge (10)
+    # Lab Infra, Identity, Data & Knowledge
+    "argocd",
+    "caddy",
+    "cilium",
+    "cluster-pki-secrets",
     "docker",
     "github",
-    "memory-providers",
-    "proxmox",
+    "keycloak",
     "kubernetes",
     "local-gpu",
-    "tailscale-dns",
-    "openbao",
-    "keycloak",
+    "memory-providers",
+    "model-router",
+    "observability-stack",
     "obsidian-notebook",
-    # Screen Providers (3)
+    "openbao",
+    "opentofu-ansible",
+    "opnsense",
+    "postgresql-facts",
+    "proxmox",
+    "restic-backups",
+    "tailscale-dns",
+    "valkey",
+    # Screen Providers (4-mode screen wall)
     "ttyd-terminal",
     "neko-browser",
     "novnc-desktop",
 )
+
+# Declarative probe registry for all 35 packs.
+# Supported kinds: http_json, cli_version, tcp, fs_count, sqlite_fts5, composite.
+PROBE_SPECS: dict[str, dict[str, Any]] = {
+    "antigravity": {
+        "kind": "composite",
+        "steps": [
+            {"kind": "cli_version", "binary": "agy", "args": ["--version"], "label": "agy CLI"},
+            {
+                "kind": "tcp",
+                "env_url": "AGY_CONVERSATIONS_URL",
+                "default_host": "127.0.0.1",
+                "default_port": 42424,
+                "label": "Loopback API",
+                "optional": True,
+            },
+        ],
+    },
+    "claude-code": {"kind": "cli_version", "binary": "claude", "args": ["--version"], "label": "Claude Code"},
+    "codex": {"kind": "cli_version", "binary": "codex", "args": ["--version"], "label": "Codex CLI"},
+    "hermes": {
+        "kind": "composite",
+        "mode": "first_live",
+        "steps": [
+            {"kind": "http_json", "env_var": "HERMES_URL", "path": "/health", "label": "Hermes Agent"},
+            {"kind": "cli_version", "binary": "hermes", "args": ["--version"], "label": "Hermes Agent"},
+        ],
+    },
+    "openclaw": {
+        "kind": "composite",
+        "mode": "first_live",
+        "steps": [
+            {"kind": "cli_version", "binary": "openclaw", "args": ["--version"], "label": "OpenClaw"},
+            {"kind": "http_json", "env_var": "OPENCLAW_URL", "path": "/health", "label": "OpenClaw"},
+        ],
+    },
+    "orca": {"kind": "cli_version", "binary": "orca", "args": ["--version"], "label": "Orca CLI"},
+    "paperclip": {
+        "kind": "composite",
+        "mode": "first_live",
+        "unconfigured_status": "not_configured",
+        "steps": [
+            {"kind": "cli_version", "binary": "paperclip", "args": ["--version"], "label": "Paperclip"},
+            {"kind": "http_json", "env_var": "PAPERCLIP_URL", "path": "/api/health", "label": "Paperclip"},
+        ],
+    },
+    "playwright": {"kind": "cli_version", "binary": "playwright", "args": ["--version"], "label": "Playwright"},
+    "t3-code": {"kind": "cli_version", "binary": "t3", "args": ["--version"], "label": "T3 Code"},
+    "herdr": {"kind": "cli_version", "binary": "herdr", "args": ["--version"], "label": "herdr"},
+    "rex": {"kind": "cli_version", "binary": "rex", "args": ["--version"], "label": "Rex"},
+    "argocd": {"kind": "http_json", "env_var": "ARGOCD_URL", "path": "/healthz", "label": "Argo CD"},
+    "caddy": {"kind": "http_json", "env_var": "CADDY_ADMIN_URL", "path": "/config/", "label": "Caddy"},
+    "cilium": {"kind": "cli_version", "binary": "cilium", "args": ["version", "--client"], "label": "Cilium CLI"},
+    "cluster-pki-secrets": {"kind": "cli_version", "binary": "step", "args": ["version"], "label": "step CLI"},
+    "docker": {
+        "kind": "composite",
+        "mode": "first_live",
+        "steps": [
+            {"kind": "http_json", "env_var": "DOCKER_HOST", "path": "/_ping", "label": "Docker daemon"},
+            {"kind": "cli_version", "binary": "docker", "args": ["--version"], "label": "Docker CLI"},
+        ],
+    },
+    "github": {
+        "kind": "composite",
+        "mode": "first_live",
+        "steps": [
+            {
+                "kind": "http_json",
+                "url": "https://api.github.com/rate_limit",
+                "token_env": "GITHUB_TOKEN",
+                "require_token": True,
+                "label": "GitHub REST API",
+            },
+            {"kind": "cli_version", "binary": "gh", "args": ["auth", "status"], "label": "GitHub CLI"},
+        ],
+    },
+    "keycloak": {
+        "kind": "http_json",
+        "env_var": "KEYCLOAK_URL",
+        "path": "/realms/lab/.well-known/openid-configuration",
+        "label": "Keycloak",
+    },
+    "kubernetes": {
+        "kind": "composite",
+        "mode": "first_live",
+        "fallback_status": "cluster_side",
+        "steps": [
+            {"kind": "http_json", "env_var": "KUBERNETES_API_URL", "path": "/readyz", "label": "Kubernetes"},
+            {"kind": "cli_version", "binary": "kubectl", "args": ["version", "--client"], "label": "kubectl"},
+        ],
+    },
+    "local-gpu": {
+        "kind": "http_json",
+        "env_var": "LOCAL_GPU_URL",
+        "path": "/v1/models",
+        "fallback_path": "/health",
+        "ok_statuses": (200,),
+        "auth_gated_statuses": (401, 403),
+        "expect_models_list": True,
+        "label": "Local GPU",
+    },
+    "memory-providers": {"kind": "sqlite_fts5", "label": "Memory Providers"},
+    "model-router": {"kind": "http_json", "env_var": "MODEL_ROUTER_URL", "path": "/health", "label": "Model Router"},
+    "observability-stack": {
+        "kind": "http_json",
+        "env_var": "OBSERVABILITY_URL",
+        "path": "/-/ready",
+        "label": "Observability Stack",
+    },
+    "obsidian-notebook": {
+        "kind": "fs_count",
+        "env_vars": ("OBSIDIAN_VAULT_PATH", "OBSIDIAN_NOTEBOOK_DIR"),
+        "suffix": ".md",
+        "max_count": 5000,
+        "label": "Notebook vault",
+    },
+    "openbao": {
+        "kind": "http_json",
+        "env_var": "OPENBAO_ADDR",
+        "path": "/v1/sys/health",
+        "ok_statuses": (200, 429, 472, 473),
+        "label": "OpenBao",
+    },
+    "opentofu-ansible": {
+        "kind": "composite",
+        "mode": "first_live",
+        "steps": [
+            {"kind": "cli_version", "binary": "tofu", "args": ["version"], "label": "OpenTofu"},
+            {"kind": "cli_version", "binary": "ansible", "args": ["--version"], "label": "Ansible"},
+        ],
+    },
+    "opnsense": {
+        "kind": "http_json",
+        "env_var": "OPNSENSE_URL",
+        "path": "/api/core/firmware/status",
+        "ok_statuses": (200, 401),
+        "label": "OPNsense",
+    },
+    "postgresql-facts": {"kind": "tcp", "env_url": "POSTGRES_URL", "default_port": 5432, "label": "PostgreSQL"},
+    "proxmox": {
+        "kind": "http_json",
+        "env_var": "PROXMOX_API_URL",
+        "path": "/api2/json/version",
+        "ok_statuses": (200, 401),
+        "unconfigured_status": "remote_probe",
+        "label": "Proxmox",
+    },
+    "restic-backups": {"kind": "cli_version", "binary": "restic", "args": ["version"], "label": "Restic"},
+    "tailscale-dns": {"kind": "cli_version", "binary": "tailscale", "args": ["version"], "label": "Tailscale"},
+    "valkey": {"kind": "tcp", "env_url": "VALKEY_URL", "default_port": 6379, "label": "Valkey"},
+    # Screen Providers (4-mode screen wall telemetry)
+    "ttyd-terminal": {
+        "kind": "composite",
+        "mode": "first_live",
+        "fallback_status": "unconfigured",
+        "screen_mode": "terminal",
+        "embed_env": "TTYD_URL",
+        "steps": [
+            {"kind": "http_json", "env_var": "TTYD_URL", "path": "/", "label": "ttyd Terminal"},
+            {"kind": "cli_version", "binary": "ttyd", "args": ["--version"], "label": "ttyd Terminal"},
+        ],
+    },
+    "neko-browser": {
+        "kind": "http_json",
+        "env_var": "NEKO_URL",
+        "path": "/health",
+        "screen_mode": "browser",
+        "embed_env": "NEKO_URL",
+        "label": "Neko Browser",
+    },
+    "novnc-desktop": {
+        "kind": "http_json",
+        "env_var": "NOVNC_URL",
+        "path": "/",
+        "screen_mode": "desktop",
+        "embed_env": "NOVNC_URL",
+        "label": "noVNC Desktop",
+    },
+}
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -112,8 +317,9 @@ def _result(
     summary: str,
     metrics: list[dict[str, str]] | None = None,
     items: list[dict[str, Any]] | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    return {
+    payload: dict[str, Any] = {
         "pack_id": pack_id,
         "status": status,
         "checked_at": _iso_now(),
@@ -122,6 +328,9 @@ def _result(
         "metrics": list(metrics or []),
         "items": list(items or []),
     }
+    if extra:
+        payload.update(extra)
+    return payload
 
 
 def _run_cmd(argv: list[str], timeout: float) -> tuple[int | None, str, str, int]:
@@ -143,13 +352,21 @@ def _run_cmd(argv: list[str], timeout: float) -> tuple[int | None, str, str, int
         return None, "", exc.__class__.__name__, int((time.monotonic() - started) * 1000)
 
 
-def _http_get_json(url: str, timeout: float) -> tuple[int | None, Any, str, int]:
+def _http_get_json(
+    url: str,
+    timeout: float,
+    *,
+    headers: dict[str, str] | None = None,
+) -> tuple[int | None, Any, str, int]:
     started = time.monotonic()
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
         return None, None, "invalid_url", 0
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirectHandler())
-    req = urllib.request.Request(url, headers={"Accept": "application/json"}, method="GET")
+    req_headers = {"Accept": "application/json"}
+    if headers:
+        req_headers.update(headers)
+    req = urllib.request.Request(url, headers=req_headers, method="GET")
     try:
         with opener.open(req, timeout=timeout) as resp:
             raw = resp.read(MAX_HTTP_BYTES)
@@ -167,6 +384,19 @@ def _http_get_json(url: str, timeout: float) -> tuple[int | None, Any, str, int]
         return None, None, exc.__class__.__name__, elapsed_ms
 
 
+def _call_http_get_json(
+    url: str,
+    timeout: float,
+    headers: dict[str, str] | None = None,
+) -> tuple[int | None, Any, str, int]:
+    if headers:
+        try:
+            return _http_get_json(url, timeout, headers=headers)
+        except TypeError:
+            return _http_get_json(url, timeout)
+    return _http_get_json(url, timeout)
+
+
 def _tcp_open(host: str, port: int, timeout: float) -> tuple[bool, int]:
     started = time.monotonic()
     try:
@@ -176,22 +406,54 @@ def _tcp_open(host: str, port: int, timeout: float) -> tuple[bool, int]:
         return False, int((time.monotonic() - started) * 1000)
 
 
-def _probe_cli_version(
-    pack_id: str,
-    binary: str,
-    version_args: list[str],
-    timeout: float,
-    *,
-    label: str | None = None,
-) -> dict[str, Any]:
+def _sanitize_embed_url(raw: str) -> str | None:
+    parsed = urllib.parse.urlsplit(raw.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+        return None
+    netloc = f"{parsed.hostname}:{parsed.port}" if parsed.port else parsed.hostname
+    clean = f"{parsed.scheme}://{netloc}{parsed.path}".rstrip("/")
+    scrubbed = _scrub_private_refs(clean)
+    return scrubbed if scrubbed.startswith(("http://", "https://")) else None
+
+
+def _attach_screen_telemetry(res: dict[str, Any], spec: dict[str, Any]) -> dict[str, Any]:
+    screen_mode = spec.get("screen_mode")
+    if not screen_mode:
+        return res
+    embed_env = spec.get("embed_env")
+    sanitized_url: str | None = None
+    if isinstance(embed_env, str) and embed_env:
+        candidate = (os.environ.get(embed_env) or "").strip()
+        if candidate:
+            sanitized_url = _sanitize_embed_url(candidate)
+    session_active = res.get("status") == "live" and sanitized_url is not None
+    embed_url = sanitized_url if session_active else None
+    sessions: list[dict[str, Any]] = []
+    if session_active and embed_url:
+        sessions.append({
+            "id": f"{res['pack_id']}-primary",
+            "mode": screen_mode,
+            "embed_url": embed_url,
+            "active": True,
+        })
+    res["mode"] = screen_mode
+    res["session_active"] = session_active
+    res["embed_url"] = embed_url
+    res["sessions"] = sessions
+    return res
+
+
+def _exec_cli_version(pack_id: str, spec: dict[str, Any], timeout: float) -> dict[str, Any]:
+    binary = str(spec["binary"])
+    version_args = list(spec.get("args") or ["--version"])
+    label = str(spec.get("label") or binary)
     path = shutil.which(binary)
-    display = label or binary
     if not path:
         return _result(
             pack_id,
             "offline",
             latency_ms=0,
-            summary=f"{display} CLI not installed on PATH",
+            summary=f"{label} CLI not installed on PATH",
             metrics=[{"label": "CLI", "value": "missing", "tone": "muted"}],
         )
     rc, out, err, ms = _run_cmd([path, *version_args], timeout)
@@ -201,7 +463,7 @@ def _probe_cli_version(
             pack_id,
             "live",
             latency_ms=ms,
-            summary=f"{display} ready ({ver})",
+            summary=f"{label} ready ({ver})",
             metrics=[
                 {"label": "CLI", "value": binary, "tone": "ok"},
                 {"label": "Version", "value": ver, "tone": "ok"},
@@ -212,275 +474,247 @@ def _probe_cli_version(
         pack_id,
         "degraded",
         latency_ms=ms,
-        summary=f"{display} present but check failed ({reason})",
+        summary=f"{label} present but check failed ({reason})",
         metrics=[{"label": "CLI", "value": "error", "tone": "warn"}],
     )
 
 
-def _probe_env_http(
-    pack_id: str,
-    env_var: str,
-    health_path: str,
-    timeout: float,
-    *,
-    display_name: str,
-    ok_statuses: tuple[int, ...] = (200, 204),
-) -> dict[str, Any]:
-    base = (os.environ.get(env_var) or "").strip().rstrip("/")
-    if not base:
-        return _result(
-            pack_id,
-            "unconfigured",
-            latency_ms=0,
-            summary=f"Set {env_var} to probe {display_name}",
-            metrics=[{"label": "Config", "value": "unset", "tone": "muted"}],
-        )
-    code, _body, err, ms = _http_get_json(f"{base}{health_path}", timeout)
+def _exec_http_json(pack_id: str, spec: dict[str, Any], timeout: float) -> dict[str, Any]:
+    label = str(spec.get("label") or pack_id)
+    ok_statuses = tuple(int(s) for s in spec.get("ok_statuses", (200, 204)))
+    auth_gated_statuses = tuple(int(s) for s in spec.get("auth_gated_statuses", ()))
+    unconfigured_status = str(spec.get("unconfigured_status") or "unconfigured")
+
+    headers: dict[str, str] = {}
+    token_env = spec.get("token_env")
+    if isinstance(token_env, str) and token_env:
+        token = (os.environ.get(token_env) or "").strip()
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        elif spec.get("require_token"):
+            return _result(
+                pack_id,
+                unconfigured_status,
+                latency_ms=0,
+                summary=f"Set {token_env} to probe {label}",
+                metrics=[{"label": "Auth", "value": "unset", "tone": "muted"}],
+            )
+
+    direct_url = (spec.get("url") or "").strip()
+    if direct_url:
+        full_url = direct_url
+        base = direct_url
+    else:
+        env_var = str(spec.get("env_var") or "")
+        base = (os.environ.get(env_var) or "").strip().rstrip("/")
+        if not base:
+            return _result(
+                pack_id,
+                unconfigured_status,
+                latency_ms=0,
+                summary=f"Set {env_var} to probe {label}",
+                metrics=[{"label": "Config", "value": "unset", "tone": "muted"}],
+            )
+        if not base.startswith(("http://", "https://")):
+            return _result(
+                pack_id,
+                unconfigured_status,
+                latency_ms=0,
+                summary=f"{env_var} is not an HTTP(S) URL",
+                metrics=[{"label": "Config", "value": "non-http", "tone": "muted"}],
+            )
+        full_url = f"{base}{spec.get('path', '')}"
+
+    code, body, err, ms = _call_http_get_json(full_url, timeout, headers or None)
     if code in ok_statuses:
+        if spec.get("expect_models_list"):
+            models = body.get("data") if isinstance(body, dict) else None
+            valid_models = (
+                isinstance(models, list)
+                and all(isinstance(m, dict) and isinstance(m.get("id"), str) and bool(m["id"].strip()) for m in models)
+            )
+            if not valid_models:
+                return _result(
+                    pack_id,
+                    "degraded",
+                    latency_ms=ms,
+                    summary=f"{label} returned invalid models payload",
+                    metrics=[{"label": "HTTP", "value": str(code), "tone": "warn"}],
+                )
+            plural = "" if len(models) == 1 else "s"
+            return _result(
+                pack_id,
+                "live",
+                latency_ms=ms,
+                summary=f"{label} ready ({len(models)} model{plural})",
+                metrics=[
+                    {"label": "Models", "value": str(len(models)), "tone": "ok"},
+                    {"label": "Latency", "value": f"{ms}ms", "tone": "ok"},
+                ],
+            )
+        note = " (standby)" if code == 429 and pack_id == "openbao" else ""
         return _result(
             pack_id,
             "live",
             latency_ms=ms,
-            summary=f"{display_name} reachable (HTTP {code})",
+            summary=f"{label} reachable (HTTP {code}){note}",
             metrics=[
                 {"label": "HTTP", "value": str(code), "tone": "ok"},
                 {"label": "Latency", "value": f"{ms}ms", "tone": "ok"},
             ],
         )
+
+    fallback_path = spec.get("fallback_path")
+    if isinstance(fallback_path, str) and fallback_path and code in (*auth_gated_statuses, None):
+        h_code, _h_body, _h_err, h_ms = _call_http_get_json(f"{base}{fallback_path}", timeout, headers or None)
+        if h_code in ok_statuses:
+            return _result(
+                pack_id,
+                "live",
+                latency_ms=h_ms,
+                summary=f"{label} healthy ({fallback_path} {h_code})",
+                metrics=[
+                    {"label": "Health", "value": str(h_code), "tone": "ok"},
+                    {"label": "Auth", "value": "gated" if code in auth_gated_statuses else "ok", "tone": "ok"},
+                ],
+            )
+
     if code is not None:
         return _result(
             pack_id,
             "degraded",
             latency_ms=ms,
-            summary=f"{display_name} responded HTTP {code}",
+            summary=f"{label} responded HTTP {code}",
             metrics=[{"label": "HTTP", "value": str(code), "tone": "warn"}],
         )
     return _result(
         pack_id,
         "offline",
         latency_ms=ms,
-        summary=f"{display_name} unreachable ({err})",
+        summary=f"{label} unreachable ({err})",
         metrics=[{"label": "Status", "value": "unreachable", "tone": "error"}],
     )
 
 
-# --- Harnesses & Control Planes (9) ----------------------------------------------------------------------------------
-
-
-def _probe_antigravity(timeout: float) -> dict[str, Any]:
-    binary = shutil.which("agy")
-    if not binary:
+def _exec_tcp(pack_id: str, spec: dict[str, Any], timeout: float) -> dict[str, Any]:
+    label = str(spec.get("label") or pack_id)
+    env_url = spec.get("env_url")
+    raw = (os.environ.get(str(env_url)) or "").strip() if env_url else ""
+    host = spec.get("default_host")
+    port = spec.get("default_port")
+    if raw:
+        parsed = urllib.parse.urlsplit(raw if "://" in raw else f"tcp://{raw}")
+        host = parsed.hostname or host
+        port = parsed.port or port
+    if not host or not port:
         return _result(
-            "antigravity",
-            "offline",
+            pack_id,
+            "unconfigured",
             latency_ms=0,
-            summary="agy CLI not installed on PATH",
-            metrics=[{"label": "CLI", "value": "missing", "tone": "muted"}],
+            summary=f"Set {env_url} to probe {label}",
+            metrics=[{"label": "Config", "value": "unset", "tone": "muted"}],
         )
-    rc, out, err, ms = _run_cmd([binary, "--version"], timeout)
-    ver = _first_line(out or err, 64) if rc == 0 else "installed"
-    api_url = (os.environ.get("AGY_CONVERSATIONS_URL") or "http://127.0.0.1:42424").rstrip("/")
-    parsed = urllib.parse.urlsplit(api_url)
-    api_up = False
-    if parsed.hostname in ("127.0.0.1", "localhost", "::1"):
-        api_up, _ = _tcp_open(parsed.hostname, parsed.port or 42424, min(0.3, timeout))
-    metrics = [
-        {"label": "CLI", "value": ver or "ok", "tone": "ok" if rc == 0 else "warn"},
-        {"label": "Loopback API", "value": "up" if api_up else "idle", "tone": "ok" if api_up else "muted"},
-    ]
-    return _result(
-        "antigravity",
-        "live" if rc == 0 else "degraded",
-        latency_ms=ms,
-        summary=f"agy CLI ready ({ver})" if rc == 0 else "agy CLI installed but version check failed",
-        metrics=metrics,
-    )
-
-
-def _probe_claude_code(timeout: float) -> dict[str, Any]:
-    return _probe_cli_version("claude-code", "claude", ["--version"], timeout, label="Claude Code")
-
-
-def _probe_codex(timeout: float) -> dict[str, Any]:
-    return _probe_cli_version("codex", "codex", ["--version"], timeout, label="Codex CLI")
-
-
-def _probe_hermes(timeout: float) -> dict[str, Any]:
-    base = (os.environ.get("HERMES_URL") or "").strip().rstrip("/")
-    if base:
-        res = _probe_env_http("hermes", "HERMES_URL", "/health", timeout, display_name="Hermes Agent")
-        if res["status"] == "live":
-            return res
-    return _probe_cli_version("hermes", "hermes", ["--version"], timeout, label="Hermes Agent")
-
-
-def _probe_openclaw(timeout: float) -> dict[str, Any]:
-    binary = shutil.which("openclaw")
-    if binary:
-        return _probe_cli_version("openclaw", "openclaw", ["--version"], timeout, label="OpenClaw")
-    return _probe_env_http("openclaw", "OPENCLAW_URL", "/health", timeout, display_name="OpenClaw")
-
-
-def _probe_paperclip(timeout: float) -> dict[str, Any]:
-    binary = shutil.which("paperclip")
-    if binary:
-        return _probe_cli_version("paperclip", "paperclip", ["--version"], timeout, label="Paperclip")
-    base = (os.environ.get("PAPERCLIP_URL") or "").strip().rstrip("/")
-    if not base:
+    ok, ms = _tcp_open(str(host), int(port), min(timeout, 1.0))
+    if ok:
         return _result(
-            "paperclip",
-            "not_configured",
-            latency_ms=0,
-            summary="Set PAPERCLIP_URL to probe Paperclip (optional)",
-            metrics=[{"label": "Config", "value": "optional", "tone": "muted"}],
-        )
-    return _probe_env_http("paperclip", "PAPERCLIP_URL", "/api/health", timeout, display_name="Paperclip")
-
-
-def _probe_t3_code(timeout: float) -> dict[str, Any]:
-    return _probe_cli_version("t3-code", "t3", ["--version"], timeout, label="T3 Code")
-
-
-def _probe_herdr(timeout: float) -> dict[str, Any]:
-    binary = shutil.which("herdr")
-    if not binary:
-        return _result(
-            "herdr",
-            "offline",
-            latency_ms=0,
-            summary="herdr CLI not installed on PATH",
-            metrics=[{"label": "CLI", "value": "missing", "tone": "muted"}],
-        )
-    rc, out, err, ms = _run_cmd([binary, "--version"], timeout)
-    ver = _first_line(out or err, 64) if rc == 0 else "error"
-    return _result(
-        "herdr",
-        "live" if rc == 0 else "degraded",
-        latency_ms=ms,
-        summary=f"herdr ready ({ver})" if rc == 0 else f"herdr check failed ({_first_line(err, 64)})",
-        metrics=[{"label": "CLI", "value": ver, "tone": "ok" if rc == 0 else "warn"}],
-    )
-
-
-def _probe_rex(timeout: float) -> dict[str, Any]:
-    binary = shutil.which("rex")
-    if not binary:
-        return _result(
-            "rex",
-            "offline",
-            latency_ms=0,
-            summary="rex CLI not installed on PATH",
-            metrics=[{"label": "CLI", "value": "missing", "tone": "muted"}],
-        )
-    rc, out, err, ms = _run_cmd([binary, "window", "ls"], timeout)
-    if rc == 0:
-        lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
-        win_count = max(0, len(lines) - 1) if lines and "ID" in lines[0].upper() else len(lines)
-        res = _result(
-            "rex",
+            pack_id,
             "live",
             latency_ms=ms,
-            summary=f"rex active ({win_count} window(s))",
-            metrics=[{"label": "Windows", "value": str(win_count), "tone": "ok"}],
+            summary=f"{label} TCP reachable (port {port})",
+            metrics=[{"label": "TCP", "value": "open", "tone": "ok"}],
         )
-        if win_count > 0:
-            res["session_active"] = True
-        return res
-    return _probe_cli_version("rex", "rex", ["--version"], timeout, label="Rex")
-
-
-# --- Lab Infra, Identity & Knowledge (10) ----------------------------------------------------------------------------
-
-
-def _probe_docker(timeout: float) -> dict[str, Any]:
-    docker_host = (os.environ.get("DOCKER_HOST") or "").strip().rstrip("/")
-    if docker_host.startswith(("http://", "https://")):
-        code, _body, err, ms = _http_get_json(f"{docker_host}/_ping", timeout)
-        if code == 200:
-            return _result(
-                "docker",
-                "live",
-                latency_ms=ms,
-                summary="Docker daemon reachable (/_ping HTTP 200)",
-                metrics=[{"label": "HTTP", "value": "200", "tone": "ok"}],
-            )
-    binary = shutil.which("docker")
-    if not binary:
-        return _result(
-            "docker",
-            "offline",
-            latency_ms=0,
-            summary="docker CLI not installed on PATH",
-            metrics=[{"label": "CLI", "value": "missing", "tone": "muted"}],
-        )
-    rc, out, err, ms = _run_cmd([binary, "ps", "--format", "{{.Names}}\t{{.Status}}"], timeout)
-    if rc == 0:
-        items: list[dict[str, str]] = []
-        for line in out.splitlines()[:20]:
-            if "\t" in line:
-                name, status = line.split("\t", 1)
-                items.append({"name": _clean(name, 64), "status": _clean(status, 64)})
-        return _result(
-            "docker",
-            "live",
-            latency_ms=ms,
-            summary=f"Docker daemon active ({len(items)} running container(s))",
-            metrics=[{"label": "Running", "value": str(len(items)), "tone": "ok"}],
-            items=items,
-        )
-    reason = _first_line(err, 80) or f"exit {rc}"
     return _result(
-        "docker",
+        pack_id,
         "offline",
         latency_ms=ms,
-        summary=f"Docker daemon unavailable ({reason})",
-        metrics=[{"label": "Daemon", "value": "down", "tone": "error"}],
+        summary=f"{label} TCP unreachable (port {port})",
+        metrics=[{"label": "TCP", "value": "closed", "tone": "error"}],
     )
 
 
-def _probe_github(timeout: float) -> dict[str, Any]:
-    token = (os.environ.get("GITHUB_TOKEN") or "").strip()
-    if token:
-        code, _body, err, ms = _http_get_json("https://api.github.com/rate_limit", timeout)
-        if code == 200:
-            return _result(
-                "github",
-                "live",
-                latency_ms=ms,
-                summary="GitHub REST API reachable (/rate_limit HTTP 200)",
-                metrics=[{"label": "API", "value": "200", "tone": "ok"}],
-            )
-    binary = shutil.which("gh")
-    if not binary:
+def _exec_fs_count(pack_id: str, spec: dict[str, Any], timeout: float) -> dict[str, Any]:
+    started = time.monotonic()
+    deadline = started + max(0.0, float(timeout))
+    env_vars = tuple(spec.get("env_vars") or ())
+    suffix = str(spec.get("suffix") or ".md")
+    max_count = int(spec.get("max_count") or 5000)
+    label = str(spec.get("label") or pack_id)
+
+    raw_dir = ""
+    for var in env_vars:
+        val = (os.environ.get(str(var)) or "").strip()
+        if val:
+            raw_dir = val
+            break
+    if not raw_dir:
+        joined = " or ".join(env_vars) if env_vars else "vault path"
         return _result(
-            "github",
-            "offline",
+            pack_id,
+            "unconfigured",
             latency_ms=0,
-            summary="gh CLI not installed on PATH",
-            metrics=[{"label": "CLI", "value": "missing", "tone": "muted"}],
+            summary=f"Set {joined} to inspect {label}",
+            metrics=[{"label": "Vault", "value": "unset", "tone": "muted"}],
         )
-    rc, out, err, ms = _run_cmd([binary, "auth", "status"], timeout)
-    if rc == 0:
+    vault = Path(raw_dir)
+    if not vault.is_dir():
         return _result(
-            "github",
+            pack_id,
+            "offline",
+            latency_ms=int((time.monotonic() - started) * 1000),
+            summary=f"Configured {label} directory not found",
+            metrics=[{"label": "Vault", "value": "missing", "tone": "error"}],
+        )
+    count = 0
+    timed_out = False
+    capped = False
+    for _root, dirs, files in os.walk(vault):
+        if time.monotonic() >= deadline:
+            timed_out = True
+            break
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for name in files:
+            if time.monotonic() >= deadline:
+                timed_out = True
+                break
+            if name.endswith(suffix):
+                count += 1
+                if count >= max_count:
+                    capped = True
+                    break
+        if timed_out or capped:
+            break
+    now = time.monotonic()
+    if not timed_out and not capped and now >= deadline:
+        timed_out = True
+    ms = int((now - started) * 1000)
+    if capped:
+        return _result(
+            pack_id,
             "live",
             latency_ms=ms,
-            summary="GitHub CLI authenticated",
-            metrics=[{"label": "Auth", "value": "ok", "tone": "ok"}],
+            summary=f"{max_count}+ notes indexed",
+            metrics=[{"label": "Notes", "value": f"{max_count}+", "tone": "ok"}],
         )
-    reason = _first_line(err or out, 80) or "not authenticated"
+    if timed_out:
+        return _result(
+            pack_id,
+            "degraded",
+            latency_ms=ms,
+            summary=f"{label} scan truncated at timeout ({count}+ items)",
+            metrics=[{"label": "Notes", "value": f"{count}+", "tone": "warn"}],
+        )
+    unit = "markdown note" if suffix == ".md" else "file"
+    plural = "" if count == 1 else "s"
     return _result(
-        "github",
-        "degraded",
+        pack_id,
+        "live",
         latency_ms=ms,
-        summary=f"gh CLI installed ({reason})",
-        metrics=[{"label": "Auth", "value": "required", "tone": "warn"}],
+        summary=f"{label} accessible ({count} {unit}{plural})",
+        metrics=[{"label": "Notes", "value": str(count), "tone": "ok"}],
     )
 
 
-def _probe_memory_providers(timeout: float) -> dict[str, Any]:
-    import sqlite3
-
+def _exec_sqlite_fts5(pack_id: str, spec: dict[str, Any], timeout: float) -> dict[str, Any]:
     started = time.monotonic()
     fts5_ok = False
     try:
@@ -497,9 +731,7 @@ def _probe_memory_providers(timeout: float) -> dict[str, Any]:
         {"label": "sqlite-fts5", "value": "live" if fts5_ok else "unavailable", "tone": "ok" if fts5_ok else "warn"},
     ]
     details = ["sqlite-fts5 built-in ready" if fts5_ok else "sqlite-fts5 unavailable"]
-
-    pgvector_url = (os.environ.get("PGVECTOR_URL") or "").strip()
-    if pgvector_url:
+    if (os.environ.get("PGVECTOR_URL") or "").strip():
         metrics.append({"label": "pgvector", "value": "configured", "tone": "ok"})
         details.append("pgvector configured")
     else:
@@ -519,7 +751,7 @@ def _probe_memory_providers(timeout: float) -> dict[str, Any]:
 
     ms = int((time.monotonic() - started) * 1000)
     return _result(
-        "memory-providers",
+        pack_id,
         "live" if fts5_ok else "degraded",
         latency_ms=ms,
         summary="; ".join(details),
@@ -527,340 +759,53 @@ def _probe_memory_providers(timeout: float) -> dict[str, Any]:
     )
 
 
-def _probe_proxmox(timeout: float) -> dict[str, Any]:
-    base = (os.environ.get("PROXMOX_API_URL") or "").strip().rstrip("/")
-    if not base:
-        return _result(
-            "proxmox",
-            "remote_probe",
-            latency_ms=0,
-            summary="Proxmox API probed from cluster/jumpbox (set PROXMOX_API_URL for direct probe)",
-            metrics=[{"label": "Mode", "value": "remote_probe", "tone": "muted"}],
-        )
-    fast_timeout = min(timeout, 1.0)
-    code, _body, err, ms = _http_get_json(f"{base}/api2/json/version", fast_timeout)
-    if code in (200, 401):
-        return _result(
-            "proxmox",
-            "live",
-            latency_ms=ms,
-            summary=f"Proxmox reachable (HTTP {code})",
-            metrics=[
-                {"label": "HTTP", "value": str(code), "tone": "ok"},
-                {"label": "Latency", "value": f"{ms}ms", "tone": "ok"},
-            ],
-        )
-    if code is not None:
-        return _result(
-            "proxmox",
-            "degraded",
-            latency_ms=ms,
-            summary=f"Proxmox responded HTTP {code}",
-            metrics=[{"label": "HTTP", "value": str(code), "tone": "warn"}],
-        )
-    return _result(
-        "proxmox",
-        "remote_probe",
-        latency_ms=ms,
-        summary=f"Proxmox not directly reachable ({err}); probe via cluster/jumpbox",
-        metrics=[{"label": "Mode", "value": "remote_probe", "tone": "muted"}],
-    )
+def _exec_composite(pack_id: str, spec: dict[str, Any], timeout: float) -> dict[str, Any]:
+    steps = list(spec.get("steps") or [])
+    if not steps:
+        return _result(pack_id, "unconfigured", latency_ms=0, summary="No probe steps configured")
+
+    mode = str(spec.get("mode") or "primary_plus_optional")
+    if mode == "first_live":
+        last_res: dict[str, Any] | None = None
+        for step in steps:
+            res = run_declarative_probe(pack_id, step, timeout)
+            if res["status"] == "live":
+                return res
+            last_res = res
+        fallback = spec.get("fallback_status") or spec.get("unconfigured_status")
+        if fallback and last_res is not None:
+            last_res["status"] = str(fallback)
+        return last_res or _result(pack_id, "offline", latency_ms=0, summary="All probe steps failed")
+
+    # primary_plus_optional: first step determines status; optional steps append metrics.
+    primary = run_declarative_probe(pack_id, steps[0], timeout)
+    for opt in steps[1:]:
+        opt_res = run_declarative_probe(pack_id, opt, min(0.3, timeout))
+        label = str(opt.get("label") or opt.get("kind") or "check")
+        val = "up" if opt_res["status"] == "live" else "idle"
+        tone = "ok" if opt_res["status"] == "live" else "muted"
+        primary["metrics"].append({"label": label, "value": val, "tone": tone})
+    return primary
 
 
-def _probe_kubernetes(timeout: float) -> dict[str, Any]:
-    api_url = (os.environ.get("KUBERNETES_API_URL") or "").strip().rstrip("/")
-    if api_url:
-        res = _probe_env_http(
-            "kubernetes",
-            "KUBERNETES_API_URL",
-            "/readyz",
-            min(timeout, 1.0),
-            display_name="Kubernetes",
-        )
-        if res["status"] == "live":
-            return res
-    binary = shutil.which("kubectl")
-    if not binary:
-        return _result(
-            "kubernetes",
-            "cluster_side",
-            latency_ms=0,
-            summary="kubectl not on PATH; probed inside cluster",
-            metrics=[{"label": "Mode", "value": "cluster_side", "tone": "muted"}],
-        )
-    fast_timeout = min(timeout, 1.0)
-    rc, out, err, ms = _run_cmd([binary, "cluster-info", "--request-timeout=1s"], fast_timeout)
-    if rc == 0:
-        return _result(
-            "kubernetes",
-            "live",
-            latency_ms=ms,
-            summary="Kubernetes cluster reachable",
-            metrics=[{"label": "Cluster", "value": "reachable", "tone": "ok"}],
-        )
-    reason = _first_line(err or out, 80) or "unreachable"
-    return _result(
-        "kubernetes",
-        "cluster_side",
-        latency_ms=ms,
-        summary=f"Kubernetes cluster_side probe ({reason})",
-        metrics=[{"label": "Mode", "value": "cluster_side", "tone": "muted"}],
-    )
-
-
-def _probe_local_gpu(timeout: float) -> dict[str, Any]:
-    base = (os.environ.get("LOCAL_GPU_URL") or "").strip().rstrip("/")
-    if not base:
-        return _result(
-            "local-gpu",
-            "unconfigured",
-            latency_ms=0,
-            summary="Set LOCAL_GPU_URL to probe local GPU endpoint",
-            metrics=[{"label": "Config", "value": "unset", "tone": "muted"}],
-        )
-    h_code, _h_body, _h_err, h_ms = _http_get_json(f"{base}/health", timeout)
-    code, body, err, ms = _http_get_json(f"{base}/v1/models", timeout)
-    if code == 200:
-        data = body.get("data") if isinstance(body, dict) else None
-        valid_models = (
-            isinstance(data, list)
-            and all(isinstance(item, dict) and isinstance(item.get("id"), str) and bool(item["id"].strip()) for item in data)
-        )
-        if not valid_models:
-            return _result(
-                "local-gpu",
-                "degraded",
-                latency_ms=ms,
-                summary="Local GPU responded HTTP 200 with invalid /v1/models JSON shape",
-                metrics=[
-                    {"label": "HTTP", "value": "200", "tone": "warn"},
-                    {"label": "Models", "value": "invalid", "tone": "warn"},
-                ],
-            )
-        count = len(data)
-        return _result(
-            "local-gpu",
-            "live",
-            latency_ms=ms,
-            summary=f"Local GPU ready ({count} model(s))",
-            metrics=[
-                {"label": "HTTP", "value": "200", "tone": "ok"},
-                {"label": "Models", "value": str(count), "tone": "ok"},
-            ],
-        )
-    if h_code == 200 and code in (401, 403, None):
-        return _result(
-            "local-gpu",
-            "live",
-            latency_ms=h_ms,
-            summary="Local GPU healthy (/health 200; /v1/models auth-gated)" if code in (401, 403) else "Local GPU healthy (/health 200)",
-            metrics=[
-                {"label": "Health", "value": "200", "tone": "ok"},
-                {"label": "Auth", "value": "gated" if code in (401, 403) else "ok", "tone": "ok"},
-            ],
-        )
-    if code is not None:
-        return _result(
-            "local-gpu",
-            "degraded",
-            latency_ms=ms,
-            summary=f"Local GPU responded HTTP {code}",
-            metrics=[{"label": "HTTP", "value": str(code), "tone": "warn"}],
-        )
-    return _result(
-        "local-gpu",
-        "offline",
-        latency_ms=ms,
-        summary=f"Local GPU unreachable ({err})",
-        metrics=[{"label": "Status", "value": "unreachable", "tone": "error"}],
-    )
-
-
-def _probe_tailscale_dns(timeout: float) -> dict[str, Any]:
-    binary = shutil.which("tailscale")
-    if not binary:
-        return _result(
-            "tailscale-dns",
-            "offline",
-            latency_ms=0,
-            summary="tailscale CLI not installed on PATH",
-            metrics=[{"label": "CLI", "value": "missing", "tone": "muted"}],
-        )
-    rc, out, err, ms = _run_cmd([binary, "status", "--json"], timeout)
-    if rc == 0 and out.strip():
-        try:
-            data = json.loads(out)
-        except ValueError:
-            data = None
-        if isinstance(data, dict):
-            backend = str(data.get("BackendState") or "unknown")
-            peers = data.get("Peer")
-            peer_count = len(peers) if isinstance(peers, dict) else 0
-            online_peers = 0
-            if isinstance(peers, dict):
-                online_peers = sum(1 for p in peers.values() if isinstance(p, dict) and p.get("Online"))
-            status = "live" if backend == "Running" else "degraded"
-            return _result(
-                "tailscale-dns",
-                status,
-                latency_ms=ms,
-                summary=f"Tailscale {backend} ({online_peers}/{peer_count} peers online)",
-                metrics=[
-                    {"label": "State", "value": _clean(backend, 32), "tone": "ok" if status == "live" else "warn"},
-                    {"label": "Peers", "value": f"{online_peers}/{peer_count}", "tone": "ok"},
-                ],
-            )
-    reason = _first_line(err or out, 80) or f"exit {rc}"
-    return _result(
-        "tailscale-dns",
-        "degraded",
-        latency_ms=ms,
-        summary=f"tailscale status unavailable ({reason})",
-        metrics=[{"label": "State", "value": "error", "tone": "warn"}],
-    )
-
-
-def _probe_openbao(timeout: float) -> dict[str, Any]:
-    return _probe_env_http("openbao", "OPENBAO_ADDR", "/v1/sys/health", timeout, display_name="OpenBao", ok_statuses=(200,))
-
-
-def _probe_keycloak(timeout: float) -> dict[str, Any]:
-    return _probe_env_http(
-        "keycloak",
-        "KEYCLOAK_URL",
-        "/realms/lab/.well-known/openid-configuration",
-        timeout,
-        display_name="Keycloak",
-    )
-
-
-def _probe_obsidian_notebook(timeout: float) -> dict[str, Any]:
-    started = time.monotonic()
-    deadline = started + max(0.0, float(timeout))
-    raw_dir = (
-        os.environ.get("OBSIDIAN_VAULT_PATH")
-        or os.environ.get("OBSIDIAN_NOTEBOOK_DIR")
-        or ""
-    ).strip()
-    if not raw_dir:
-        return _result(
-            "obsidian-notebook",
-            "unconfigured",
-            latency_ms=0,
-            summary="Set OBSIDIAN_VAULT_PATH (or OBSIDIAN_NOTEBOOK_DIR) to inspect local vault",
-            metrics=[{"label": "Vault", "value": "unset", "tone": "muted"}],
-        )
-    vault = Path(raw_dir)
-    if not vault.is_dir():
-        return _result(
-            "obsidian-notebook",
-            "offline",
-            latency_ms=int((time.monotonic() - started) * 1000),
-            summary="Configured notebook directory not found",
-            metrics=[{"label": "Vault", "value": "missing", "tone": "error"}],
-        )
-    note_count = 0
-    timed_out = False
-    capped = False
-    for _root, dirs, files in os.walk(vault):
-        if time.monotonic() >= deadline:
-            timed_out = True
-            break
-        dirs[:] = [d for d in dirs if not d.startswith(".")]
-        for name in files:
-            if time.monotonic() >= deadline:
-                timed_out = True
-                break
-            if name.endswith(".md"):
-                note_count += 1
-                if note_count >= 5000:
-                    capped = True
-                    break
-        if timed_out or capped:
-            break
-    now = time.monotonic()
-    if now >= deadline:
-        timed_out = True
-    ms = int((now - started) * 1000)
-    if capped:
-        return _result(
-            "obsidian-notebook",
-            "live",
-            latency_ms=ms,
-            summary="5000+ notes indexed",
-            metrics=[
-                {"label": "Notes", "value": "5000+", "tone": "ok"},
-                {"label": "Status", "value": "indexed", "tone": "ok"},
-            ],
-        )
-    if timed_out:
-        return _result(
-            "obsidian-notebook",
-            "degraded",
-            latency_ms=ms,
-            summary=f"Notebook vault scan truncated at timeout ({note_count}+ markdown note(s))",
-            metrics=[
-                {"label": "Notes", "value": f"{note_count}+", "tone": "warn"},
-                {"label": "Status", "value": "truncated", "tone": "warn"},
-            ],
-        )
-    return _result(
-        "obsidian-notebook",
-        "live",
-        latency_ms=ms,
-        summary=f"Notebook vault accessible ({note_count} markdown note(s))",
-        metrics=[{"label": "Notes", "value": str(note_count), "tone": "ok"}],
-    )
-
-
-def _probe_ttyd_terminal(timeout: float) -> dict[str, Any]:
-    base = (os.environ.get("TTYD_URL") or "").strip().rstrip("/")
-    if base:
-        return _probe_env_http("ttyd-terminal", "TTYD_URL", "/", timeout, display_name="ttyd Terminal")
-    binary = shutil.which("ttyd")
-    if binary:
-        return _probe_cli_version("ttyd-terminal", "ttyd", ["--version"], timeout, label="ttyd Terminal")
-    return _result(
-        "ttyd-terminal",
-        "unconfigured",
-        latency_ms=0,
-        summary="Set TTYD_URL or install ttyd CLI to probe ttyd Terminal",
-        metrics=[{"label": "Config", "value": "unset", "tone": "muted"}],
-    )
-
-
-def _probe_neko_browser(timeout: float) -> dict[str, Any]:
-    return _probe_env_http("neko-browser", "NEKO_URL", "/health", timeout, display_name="Neko Browser")
-
-
-def _probe_novnc_desktop(timeout: float) -> dict[str, Any]:
-    return _probe_env_http("novnc-desktop", "NOVNC_URL", "/", timeout, display_name="noVNC Desktop")
-
-
-PROBES: dict[str, Callable[[float], dict[str, Any]]] = {
-    "antigravity": _probe_antigravity,
-    "claude-code": _probe_claude_code,
-    "codex": _probe_codex,
-    "hermes": _probe_hermes,
-    "openclaw": _probe_openclaw,
-    "paperclip": _probe_paperclip,
-    "t3-code": _probe_t3_code,
-    "herdr": _probe_herdr,
-    "rex": _probe_rex,
-    "docker": _probe_docker,
-    "github": _probe_github,
-    "memory-providers": _probe_memory_providers,
-    "proxmox": _probe_proxmox,
-    "kubernetes": _probe_kubernetes,
-    "local-gpu": _probe_local_gpu,
-    "tailscale-dns": _probe_tailscale_dns,
-    "openbao": _probe_openbao,
-    "keycloak": _probe_keycloak,
-    "obsidian-notebook": _probe_obsidian_notebook,
-    "ttyd-terminal": _probe_ttyd_terminal,
-    "neko-browser": _probe_neko_browser,
-    "novnc-desktop": _probe_novnc_desktop,
-}
+def run_declarative_probe(pack_id: str, spec: dict[str, Any], timeout: float) -> dict[str, Any]:
+    """Execute a single declarative probe descriptor and attach 4-mode screen telemetry if applicable."""
+    kind = str(spec.get("kind") or "")
+    if kind == "http_json":
+        res = _exec_http_json(pack_id, spec, timeout)
+    elif kind == "cli_version":
+        res = _exec_cli_version(pack_id, spec, timeout)
+    elif kind == "tcp":
+        res = _exec_tcp(pack_id, spec, timeout)
+    elif kind == "fs_count":
+        res = _exec_fs_count(pack_id, spec, timeout)
+    elif kind == "sqlite_fts5":
+        res = _exec_sqlite_fts5(pack_id, spec, timeout)
+    elif kind == "composite":
+        res = _exec_composite(pack_id, spec, timeout)
+    else:
+        res = _result(pack_id, "unconfigured", latency_ms=0, summary=f"Unknown probe kind: {kind}")
+    return _attach_screen_telemetry(res, spec)
 
 
 def run_all_probes(
@@ -868,12 +813,15 @@ def run_all_probes(
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     max_workers: int = DEFAULT_MAX_WORKERS,
 ) -> dict[str, Any]:
-    """Run all 19 pack probes in parallel and return a JSON-serializable snapshot."""
+    """Run all 35 declarative pack probes in parallel and return a JSON-serializable snapshot."""
     bounded_timeout = min(max(float(timeout), 0.1), 5.0)
     started = time.monotonic()
     results_by_id: dict[str, dict[str, Any]] = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(PACK_IDS)))) as pool:
-        futures = {pool.submit(PROBES[pid], bounded_timeout): pid for pid in PACK_IDS}
+        futures = {
+            pool.submit(run_declarative_probe, pid, PROBE_SPECS[pid], bounded_timeout): pid
+            for pid in PACK_IDS
+        }
         for future in concurrent.futures.as_completed(futures):
             pid = futures[future]
             try:
@@ -900,7 +848,9 @@ def run_all_probes(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run parallel read-only probes for all 19 integration packs.")
+    parser = argparse.ArgumentParser(
+        description="Run parallel declarative read-only probes for all 35 integration packs."
+    )
     parser.add_argument("--once", action="store_true", help="Run once and print JSON snapshot to stdout.")
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS, help="Per-probe timeout in seconds.")
     args = parser.parse_args(argv)
@@ -910,6 +860,20 @@ def main(argv: list[str] | None = None) -> int:
     json.dump(snapshot, sys.stdout, indent=2)
     sys.stdout.write("\n")
     return 0
+
+
+PROBES: dict[str, Callable[[float], dict[str, Any]]] = {
+    pid: (lambda timeout, _pid=pid: run_declarative_probe(_pid, PROBE_SPECS[_pid], timeout))
+    for pid in PACK_IDS
+}
+
+
+def __getattr__(name: str) -> Any:
+    if name.startswith("_probe_"):
+        pid = name[len("_probe_"):].replace("_", "-")
+        if pid in PROBES:
+            return PROBES[pid]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 if __name__ == "__main__":

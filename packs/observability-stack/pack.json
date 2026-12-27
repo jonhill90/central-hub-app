@@ -1,0 +1,48 @@
+{
+  "schema_version": "1",
+  "id": "observability-stack",
+  "name": "Observability Stack",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "description": "Prometheus metrics, alerting, and telemetry health integration.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "http",
+      "method": "GET",
+      "path": "/-/healthy",
+      "expected_status": 200,
+      "env": "PROMETHEUS_URL"
+    },
+    "auth": {
+      "type": "bearer",
+      "token": "${OBSERVABILITY_TOKEN}"
+    },
+    "actions": [
+      {
+        "id": "obs_targets",
+        "summary": "List scrape targets and up/down status (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "obs_alerts",
+        "summary": "List currently firing or pending alerts (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "obs-targets",
+      "primitive": "status-list",
+      "title": "Scrape Targets"
+    },
+    {
+      "id": "obs-alerts",
+      "primitive": "live-feed",
+      "title": "Active Alerts"
+    }
+  ],
+  "skill_path": "SKILL.md"
+}

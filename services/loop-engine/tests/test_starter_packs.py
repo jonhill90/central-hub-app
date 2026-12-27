@@ -1,4 +1,4 @@
-"""Validation and live HTTP smoke tests for the 22 Dual-Unlock Integration Packs."""
+"""Validation and live HTTP smoke tests for the 35 Dual-Unlock Integration Packs."""
 
 from __future__ import annotations
 
@@ -12,7 +12,11 @@ from loop_engine import api, packs
 
 EXPECTED_IDS = [
     "antigravity",
+    "argocd",
+    "caddy",
+    "cilium",
     "claude-code",
+    "cluster-pki-secrets",
     "codex",
     "docker",
     "github",
@@ -22,19 +26,28 @@ EXPECTED_IDS = [
     "kubernetes",
     "local-gpu",
     "memory-providers",
+    "model-router",
     "neko-browser",
     "novnc-desktop",
+    "observability-stack",
     "obsidian-notebook",
     "openbao",
     "openclaw",
+    "opentofu-ansible",
+    "opnsense",
+    "orca",
     "paperclip",
+    "playwright",
+    "postgresql-facts",
     "proxmox",
+    "restic-backups",
     "rex",
     "t3-code",
     "tailscale-dns",
     "ttyd-terminal",
+    "valkey",
 ]
-ALLOWED_LICENSES = {"AGPL-3.0-only", "Apache-2.0", "BSD-3-Clause", "MIT", "MPL-2.0"}
+ALLOWED_LICENSES = {"AGPL-3.0-only", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "MIT", "MPL-2.0"}
 
 
 def _repo_packs_dir() -> Path:
@@ -44,7 +57,7 @@ def _repo_packs_dir() -> Path:
 def test_starter_packs_load_and_validate():
     root = _repo_packs_dir()
     listed = packs.list_packs(packs_dir=root)
-    assert len(listed) == 22
+    assert len(listed) == 35
     assert [p["id"] for p in listed] == EXPECTED_IDS
 
     for pack_id in EXPECTED_IDS:
@@ -70,7 +83,7 @@ def test_starter_packs_served_over_live_http(monkeypatch):
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/v1/packs") as resp:
             assert resp.status == 200
             data = json.loads(resp.read().decode("utf-8"))
-            assert data["count"] == 22
+            assert data["count"] == 35
             assert [p["id"] for p in data["packs"]] == EXPECTED_IDS
 
         for pack_id in EXPECTED_IDS:

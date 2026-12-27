@@ -1,0 +1,46 @@
+{
+  "schema_version": "1",
+  "id": "valkey",
+  "name": "Valkey",
+  "version": "0.1.0",
+  "license": "BSD-3-Clause",
+  "description": "Strict-FOSS in-memory key-value store for caching, queues, and coordination.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "tcp",
+      "port": 6379,
+      "env": "VALKEY_HOST"
+    },
+    "auth": {
+      "type": "password",
+      "password": "${VALKEY_PASSWORD}"
+    },
+    "actions": [
+      {
+        "id": "valkey_info",
+        "summary": "Read Valkey server info and memory metrics (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "valkey_keyspace_stats",
+        "summary": "Inspect Valkey keyspace statistics (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "valkey-stats",
+      "primitive": "stat-strip",
+      "title": "Valkey Metrics"
+    },
+    {
+      "id": "valkey-kv",
+      "primitive": "key-value",
+      "title": "Keyspace Summary"
+    }
+  ],
+  "skill_path": "SKILL.md"
+}

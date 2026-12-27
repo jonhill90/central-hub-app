@@ -435,6 +435,7 @@ export function SubagentChatWidget({ title = 'Subagent Chat' }: { title?: string
 export function ScreensWallWidget({ title = 'Screens Wall' }: { title?: string }) {
   const { devMock, fixtures } = useDevMock()
   const [tick, setTick] = useState(0)
+  const [modeFilter, setModeFilter] = useState<'all' | 'terminal' | 'browser' | 'desktop' | 'app'>('all')
   const [expandedScreen, setExpandedScreen] = useState<Record<string, unknown> | null>(null)
   const state = useJsonWidget<Record<string, unknown>>('/api/v1/screens/wall', tick)
   const data = devMock ? (fixtures.screensWall as unknown as Record<string, unknown>) : state.data
@@ -443,6 +444,30 @@ export function ScreensWallWidget({ title = 'Screens Wall' }: { title?: string }
     : Array.isArray(data?.screens)
       ? (data.screens as Array<Record<string, unknown>>)
       : []
+  const inferMode = (s: Record<string, unknown>): 'terminal' | 'browser' | 'desktop' | 'app' => {
+    const raw = typeof s.mode === 'string' ? s.mode : ''
+    if (raw === 'terminal' || raw === 'browser' || raw === 'desktop' || raw === 'app') return raw
+    const sk = typeof s.sourceKind === 'string' ? s.sourceKind : ''
+    if (sk === 'browser') return 'browser'
+    if (sk === 'desktop_vnc') return 'desktop'
+    if (sk === 'app_preview') return 'app'
+    return 'terminal'
+  }
+  const modeCounts = screens.reduce<Record<'terminal' | 'browser' | 'desktop' | 'app', number>>(
+    (acc, s) => {
+      acc[inferMode(s)] += 1
+      return acc
+    },
+    { terminal: 0, browser: 0, desktop: 0, app: 0 },
+  )
+  const filteredScreens = modeFilter === 'all' ? screens : screens.filter((s) => inferMode(s) === modeFilter)
+  const modeTabs: Array<{ id: 'all' | 'terminal' | 'browser' | 'desktop' | 'app'; label: string }> = [
+    { id: 'all', label: 'All' },
+    { id: 'terminal', label: 'Terminal' },
+    { id: 'browser', label: 'Browser' },
+    { id: 'desktop', label: 'Desktop' },
+    { id: 'app', label: 'App' },
+  ]
   const expandedEmbedUrl = expandedScreen
     ? isSafeEmbedUrl(typeof expandedScreen.embedUrl === 'string' ? expandedScreen.embedUrl : null)
     : null
@@ -456,17 +481,47 @@ export function ScreensWallWidget({ title = 'Screens Wall' }: { title?: string }
         mock={devMock}
         onReload={() => setTick((t) => t + 1)}
       />
-      <div className="p-3 text-xs">
+      <div className="flex flex-col gap-2 p-3 text-xs">
+        <div
+          role="tablist"
+          aria-label="Filter screens widget by mode"
+          data-testid="widget-screen-mode-tabs"
+          className="flex flex-wrap gap-1"
+        >
+          {modeTabs.map((tab) => {
+            const count = tab.id === 'all' ? screens.length : modeCounts[tab.id]
+            const active = modeFilter === tab.id
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`widget-screen-mode-${tab.id}`}
+                onClick={() => setModeFilter(tab.id)}
+                className={`cursor-pointer rounded border px-2 py-0.5 text-[11px] font-medium ${
+                  active
+                    ? 'border-[var(--accent)] bg-[var(--raised)] text-[var(--text)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                {tab.label} ({count})
+              </button>
+            )
+          })}
+        </div>
         {!devMock && state.loading ? (
           <span className="text-[var(--muted)]">Probing screen wall…</span>
         ) : !devMock && state.error ? (
           <span className="text-[var(--muted)]" data-status={state.status ?? 'offline'}>
             Standby ({state.error})
           </span>
-        ) : screens.length === 0 ? (
+        ) : filteredScreens.length === 0 ? (
           <div className="flex flex-col gap-2" data-testid="widget-screens-empty">
             <span className="text-[var(--muted)]">
-              No active streaming screens — plug in a SPEC-0087 screen-provider pack (ttyd, neko, noVNC, or rex).
+              {screens.length === 0
+                ? 'No active streaming screens — plug in a SPEC-0087 screen-provider pack (ttyd, neko, noVNC, or rex).'
+                : `No active ${modeFilter} screens.`}
             </span>
             <Link
               href="/connect"
@@ -477,8 +532,9 @@ export function ScreensWallWidget({ title = 'Screens Wall' }: { title?: string }
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-2">
-            {screens.slice(0, 6).map((s, idx) => {
+            {filteredScreens.slice(0, 6).map((s, idx) => {
               const status = String(s.status ?? 'unmeasured')
+              const modeLabel = inferMode(s)
               const providerLabel = inferProviderLabel({
                 providerPack: typeof s.providerPack === 'string' ? s.providerPack : undefined,
                 sourceKind: typeof s.sourceKind === 'string' ? (s.sourceKind as ScreenSourceKind) : undefined,
@@ -507,6 +563,9 @@ export function ScreensWallWidget({ title = 'Screens Wall' }: { title?: string }
                     <span className={`h-2 w-2 shrink-0 rounded-full ${dotClass}`} title={status} aria-label={status} />
                   </div>
                   <div className="flex flex-wrap items-center gap-1 font-mono text-[10px]">
+                    <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg)] px-1.5 py-0.5 text-[var(--text)]">
+                      {modeLabel}
+                    </span>
                     <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg)] px-1.5 py-0.5 text-[var(--accent)]">
                       {providerLabel}
                     </span>

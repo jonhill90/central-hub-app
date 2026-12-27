@@ -1,0 +1,48 @@
+{
+  "schema_version": "1",
+  "id": "argocd",
+  "name": "Argo CD",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "description": "Declarative GitOps continuous delivery controller for Kubernetes applications.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "http",
+      "method": "GET",
+      "path": "/healthz",
+      "expected_status": 200,
+      "env": "ARGOCD_URL"
+    },
+    "auth": {
+      "type": "bearer",
+      "token": "${ARGOCD_AUTH_TOKEN}"
+    },
+    "actions": [
+      {
+        "id": "argocd_applications",
+        "summary": "List Argo CD applications and health status (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "argocd_sync_status",
+        "summary": "Inspect GitOps sync status and drift summary (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "argocd-status",
+      "primitive": "status-list",
+      "title": "Argo CD Application Health"
+    },
+    {
+      "id": "argocd-summary",
+      "primitive": "stat-strip",
+      "title": "GitOps Sync Summary"
+    }
+  ],
+  "skill_path": "SKILL.md"
+}

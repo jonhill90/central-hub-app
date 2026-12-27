@@ -447,8 +447,8 @@ jobs:
           persist-credentials: false
       - name: The scripts parse, and every base image is pinned by digest
         run: |
-          bash -n agent-box-entrypoint.sh && bash -n agent-box-watch.sh && python3 -I -m py_compile fetch-ttyd.py
-          if grep -hE '^FROM ' Dockerfile Dockerfile.watch | grep -vE '@sha256:[0-9a-f]{64}( AS [a-z]+)?$'; then echo "a base image is not pinned by digest"; exit 1; fi
+          bash -n agent-box-entrypoint.sh && bash -n agent-box-watch.sh && python3 -I -m py_compile fetch-ttyd.py agent-box-ui-gate.py
+          if grep -hE '^FROM ' Dockerfile Dockerfile.watch Dockerfile.playwright | grep -vE '@sha256:[0-9a-f]{64}( AS [a-z]+)?$'; then echo "a base image is not pinned by digest"; exit 1; fi
       - name: Build the agent-box image (no push)
         run: docker build -t agent-box:ci -f Dockerfile .
       - name: Its self-check on a read-only root as UID 1000 names git, rg, jq, curl, python3, ssh and bash
@@ -511,6 +511,17 @@ jobs:
           if docker run --rm -e HUB_WATCH_BIND=0.0.0.0 agent-box-watch:ci 2> refused.txt; then exit 1; fi
           grep -q 'loopback only' refused.txt
           docker rm -f watch
+      - name: Build the Playwright agent-box image (no push)
+        run: docker build -t agent-box-playwright:ci -f Dockerfile.playwright .
+      - name: The Playwright agent-box self-check passes read-only as UID 1000
+        run: |
+          out="$(docker run --rm --read-only --tmpfs /tmp --tmpfs /workspace:mode=1777 --cap-drop ALL --security-opt no-new-privileges agent-box-playwright:ci --self-check --expect-read-only)"
+          echo "$out"
+          echo "$out" | grep -qx 'user: uid=1000 gid=1000 (agent)'
+          echo "$out" | grep -qx 'rootfs: read-only'
+          echo "$out" | grep -q '^playwright: ready '
+          echo "$out" | grep -qx 'self-check: ok'
+          docker run --rm --read-only --tmpfs /tmp --tmpfs /workspace:mode=1777 --cap-drop ALL --security-opt no-new-privileges --entrypoint /usr/local/bin/agent-box-ui-gate agent-box-playwright:ci --dry-run | grep -q '"status": "dry_run"'
   hub-mcp:
     needs: changes
     if: needs.changes.outputs.hub_mcp == 'true'

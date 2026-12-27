@@ -13,7 +13,11 @@ from hub_mcp import auth, connector_bridge, loop_control, server
 TOKEN = "stub-loop-token-0123456789abcdef"
 EXPECTED_IDS = [
     "antigravity",
+    "argocd",
+    "caddy",
+    "cilium",
     "claude-code",
+    "cluster-pki-secrets",
     "codex",
     "docker",
     "github",
@@ -23,17 +27,26 @@ EXPECTED_IDS = [
     "kubernetes",
     "local-gpu",
     "memory-providers",
+    "model-router",
     "neko-browser",
     "novnc-desktop",
+    "observability-stack",
     "obsidian-notebook",
     "openbao",
     "openclaw",
+    "opentofu-ansible",
+    "opnsense",
+    "orca",
     "paperclip",
+    "playwright",
+    "postgresql-facts",
     "proxmox",
+    "restic-backups",
     "rex",
     "t3-code",
     "tailscale-dns",
     "ttyd-terminal",
+    "valkey",
 ]
 
 
@@ -62,7 +75,7 @@ def test_hub_mcp_discovers_starter_packs_from_live_loop_engine(monkeypatch, tmp_
     try:
         listed = server.pack_list()
         assert listed["ok"] is True
-        assert listed["result"]["count"] == 22
+        assert listed["result"]["count"] == 35
         assert [p["id"] for p in listed["result"]["packs"]] == EXPECTED_IDS
 
         inspected = server.pack_inspect("docker")

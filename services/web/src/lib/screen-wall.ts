@@ -326,6 +326,7 @@ function defaultTrustZoneForProvider(packId: string): string {
 }
 
 function isActiveSessionRecord(record: Record<string, unknown>): boolean {
+  if (record.session_active === false || record.active === false) return false
   if (record.active === true || record.session_active === true) return true
   const s = typeof record.status === 'string' ? record.status.toLowerCase() : ''
   return s === 'live' || s === 'active' || s === 'running'

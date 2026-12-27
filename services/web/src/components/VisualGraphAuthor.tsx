@@ -4,6 +4,8 @@ import { useMemo, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Play, Plus, Save, Trash2 } from 'lucide-react'
 import {
   DEFAULT_AUTHOR_GRAPH,
+  canonicalGraphFilename,
+  extractSavedGraphFilename,
   validateAuthorGraph,
   type AuthorEdge,
   type AuthorGraph,
@@ -28,6 +30,7 @@ export function VisualGraphAuthor({
   onSaved?: (graph: AuthorGraph) => void
 }) {
   const [graph, setGraph] = useState<AuthorGraph>(initialGraph)
+  const [savedFilename, setSavedFilename] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [launching, setLaunching] = useState(false)
   const [feedback, setFeedback] = useState<ActionFeedback | null>(null)
@@ -119,8 +122,13 @@ export function VisualGraphAuthor({
     setSaving(true)
     setFeedback(null)
     try {
-      const filename = graph.id.trim().endsWith('.json') ? graph.id.trim() : `${graph.id.trim()}.json`
-      const payload: AuthorGraph = { ...graph, id: graph.id.trim(), name: filename }
+      const requestedFilename = canonicalGraphFilename(graph.id)
+      const payload: AuthorGraph & { filename: string } = {
+        ...graph,
+        id: graph.id.trim(),
+        name: requestedFilename,
+        filename: requestedFilename,
+      }
       const res = await fetch('/api/v1/graphs', {
         method: 'POST',
         credentials: 'same-origin',
@@ -134,8 +142,10 @@ export function VisualGraphAuthor({
       })
       const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
       if (res.ok && data.ok === true) {
-        setFeedback({ tone: 'ok', message: `Saved graph "${payload.id}" to loop-engine.` })
-        onSaved?.(payload)
+        const actualFilename = extractSavedGraphFilename(data, requestedFilename)
+        setSavedFilename(actualFilename)
+        setFeedback({ tone: 'ok', message: `Saved graph "${actualFilename}" to loop-engine.` })
+        onSaved?.({ ...graph, id: graph.id.trim(), name: actualFilename })
       } else if (data.status === 'offline') {
         setFeedback({
           tone: 'warn',
@@ -160,7 +170,7 @@ export function VisualGraphAuthor({
     setLaunching(true)
     setLaunchFeedback(null)
     try {
-      const filename = graph.id.trim().endsWith('.json') ? graph.id.trim() : `${graph.id.trim()}.json`
+      const filename = savedFilename ?? canonicalGraphFilename(graph.id)
       const res = await fetch('/api/v1/runs', {
         method: 'POST',
         credentials: 'same-origin',
@@ -278,7 +288,15 @@ export function VisualGraphAuthor({
             aria-label="Graph ID"
             data-testid="graph-id-input"
             value={graph.id}
-            onChange={(e) => setGraph((prev) => ({ ...prev, id: e.target.value, name: `${e.target.value}.json` }))}
+            onChange={(e) => {
+              const nextId = e.target.value
+              setSavedFilename(null)
+              setGraph((prev) => ({
+                ...prev,
+                id: nextId,
+                name: canonicalGraphFilename(nextId),
+              }))
+            }}
             style={{
               padding: '6px 8px',
               borderRadius: 6,

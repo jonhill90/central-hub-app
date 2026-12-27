@@ -17,7 +17,6 @@ import { flattenNav, filterLinks } from '@/lib/palette'
 import { loadCatalog } from '@/lib/catalog'
 import { LivingKnowledgeGraph } from '@/components/LivingKnowledgeGraph'
 import { buildTimeline, timelineCounts } from '@/lib/coordination-timeline'
-import { CoordinationTimeline } from '@/components/CoordinationTimeline'
 import { IMAGE_PRESETS, emptyDraft, previewManifests, toYaml } from '@/lib/box-template-preview'
 import { BoxTemplateBuilder, draftProblems } from '@/components/BoxTemplateBuilder'
 import { AgentsStudioClient } from '@/components/AgentsStudioClient'
@@ -239,13 +238,6 @@ describe('/agents: the Live Coordination Timeline (spec 0050)', () => {
     expect(timelineCounts(items)).toEqual({ handoff: 1, claim: 1, run: 1, box: 1, active: 3 })
     // A box names its argv, not the long image reference.
     expect(items[3].detail).toBe('hub-box-builder-00112233 · sleep 1800')
-  })
-  it('renders the timeline with an Auto-refresh toggle, off at first', () => {
-    const h = renderToStaticMarkup(createElement(CoordinationTimeline, { initial: { tasks, events, runs, boxes }, agents: [AGENT], live: false }))
-    expect(h).toContain('Live Coordination Timeline')
-    expect(h).toMatch(/aria-pressed="false"[^>]*>.*Auto-refresh \(5s\)/)
-    expect(h).toContain('data-brand="kubernetes"')
-    expect(h.match(/class="ct-item /g)).toHaveLength(4)
   })
   it('keeps the box builder off /agents; the builder moved to /systems/sandboxes (IA v4), /agents links there', () => {
     const view: WorkbenchView = { state: 'off', canWrite: false, agents: [AGENT], providers: [], models: [], usage: null, notes: {} } as unknown as WorkbenchView

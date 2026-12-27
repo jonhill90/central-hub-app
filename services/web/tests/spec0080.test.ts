@@ -15,7 +15,6 @@ import { CONNECTOR_TEMPLATES, PINNED_CONNECTOR_ENDPOINTS, pinnedEndpoint, pinned
 import { checkConnector, checkEndpointUrl } from '@/lib/workbench-control'
 import { LOCAL_ONLY, STUDIO_DASHBOARD_ID, SYNC_LABELS, afterLoad, dashboardPath, initialSync } from '@/lib/studio-dashboards'
 import { checkPut, dashboardOut, studioSync } from '@/lib/studio-dashboards-control'
-import { defaultWorkspace } from '@/lib/studio'
 import { GET as listRoute } from '@/app/api/v1/studio/dashboards/route'
 import { DELETE as deleteRoute, GET as getRoute, PUT as putRoute } from '@/app/api/v1/studio/dashboards/[dashboardId]/route'
 
@@ -91,7 +90,7 @@ const session = (groups: string[], name = 'person') => seal({ sub: 'u1', name, g
 const ADMIN = session(['lab-admins'])
 const VIEWER = session(['lab-viewers'])
 const T = '2026-12-08T09:00:00.000000+00:00'
-const WS = { ...defaultWorkspace() } as unknown as Record<string, unknown>
+const WS = { version: 2, activePage: 'p1', pages: [{ id: 'p1', name: 'Command Overview', preset: 'command-ops', cards: [] }] } as unknown as Record<string, unknown>
 const ROW = { id: 'main', name: 'Studio workspace', payload: WS, updated_by: 'web:person', created_at: T, updated_at: T }
 
 type Seen = { method: string; url: string; auth: string | undefined; actor: string | undefined; body: unknown }

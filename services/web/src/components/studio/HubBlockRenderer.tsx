@@ -1033,10 +1033,10 @@ function VerifiedStampWidget({ title, liveData }: { title: string; liveData: Tin
 /* Escalation Meter */
 function EscalationMeterWidget({ title }: { title: string }) {
   const lanes = [
-    { name: 'Deterministic Code / Scripts', conf: 96, route: 'LOCAL CODE', warn: false },
-    { name: 'Schema / CI / Org Check', conf: 92, route: 'LOCAL CODE', warn: false },
-    { name: 'Architecture & Code Build', conf: 74, route: 'BUILDER', warn: false },
-    { name: 'Final Security / Diff Audit', conf: 42, route: 'ESCALATE · VERIFIER', warn: true },
+    { name: 'Deterministic Code / Scripts', route: 'LOCAL CODE' },
+    { name: 'Schema / CI / Org Check', route: 'LOCAL CODE' },
+    { name: 'Architecture & Code Build', route: 'BUILDER' },
+    { name: 'Final Security / Diff Audit', route: 'ESCALATE · VERIFIER' },
   ]
   return (
     <div className="hub-card">
@@ -1045,26 +1045,15 @@ function EscalationMeterWidget({ title }: { title: string }) {
           <Activity size={14} className="text-[var(--accent)]" />
           {title}
         </span>
-        <span className="font-mono text-[11px] text-[var(--muted)]">Escalation Bar</span>
+        <span className="font-mono text-[11px] text-[var(--muted)]">Unmeasured</span>
       </div>
       <div className="flex flex-col gap-2.5 p-4">
         {lanes.map((lane) => (
-          <div key={lane.name} className="flex flex-col gap-1">
-            <div className="flex items-center justify-between text-[11.5px]">
-              <span className="text-[var(--text)]">{lane.name}</span>
-              <span className={`font-mono text-[10px] ${lane.warn ? 'text-[var(--warn)]' : 'text-[var(--accent)]'}`}>
-                {lane.route} · {lane.conf}%
-              </span>
-            </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-              <div
-                className="h-full rounded-full"
-                style={{
-                  width: `${lane.conf}%`,
-                  background: lane.warn ? 'var(--warn)' : 'var(--accent)',
-                }}
-              />
-            </div>
+          <div key={lane.name} className="flex items-center justify-between text-[11.5px]">
+            <span className="text-[var(--text)]">{lane.name}</span>
+            <span className="font-mono text-[10px] text-[var(--muted)]">
+              {lane.route} · Unmeasured
+            </span>
           </div>
         ))}
       </div>
@@ -1306,9 +1295,10 @@ function MetricChartWidget({ title, chartType, seriesCsv }: { title: string; cha
       .split(',')
       .map((pair) => {
         const [label, rawVal] = pair.split(':').map((x) => x.trim())
-        return { label: label || 'Item', value: Math.max(0, Number(rawVal) || 0) }
+        if (!label) return null
+        return { label, value: Math.max(0, Number(rawVal) || 0) }
       })
-      .filter((x) => x.label)
+      .filter((x): x is { label: string; value: number } => x !== null)
     if (!active) return parsed
     return parsed.filter((item) => matchesHubFilters(item.label, filters))
   }, [seriesCsv, active, filters])
@@ -1326,7 +1316,9 @@ function MetricChartWidget({ title, chartType, seriesCsv }: { title: string; cha
       </div>
       <div className="p-4">
         {items.length === 0 ? (
-          <div className="text-xs text-[var(--muted)]">No series match active slicer filters.</div>
+          <div className="text-xs text-[var(--muted)]">
+            {active ? 'No series match active slicer filters.' : 'Unmeasured — no live series configured.'}
+          </div>
         ) : chartType === 'progress' ? (
           <div className="flex flex-col gap-3">
             {items.map((item) => (
@@ -1399,9 +1391,9 @@ function LiveStageWidget({ title, agentName }: { title: string; agentName: strin
         )}
         {tab === 'terminal' && (
           <>
-            <div className="text-[var(--info)]">● PTY READY · {agentName}</div>
-            <div className="mt-1">vps-host: 7/7 services active · pass (OpenClaw · Paperclip · Hermes · OmniRoute)</div>
-            <div>c1: Synced · Healthy · hub-mcp 37 tools · 19 loop playbooks</div>
+            <div className="text-[var(--info)]">● PTY STANDBY · {agentName}</div>
+            <div className="mt-1">Live host and service status load from /api/v1/trust/ledger and /systems.</div>
+            <div>Open /screens to attach a live terminal session.</div>
           </>
         )}
         {tab === 'diff' && (
@@ -1927,7 +1919,7 @@ export function HubBlockRenderer({
         <MetricChartWidget
           title={String(p.title || 'Metrics')}
           chartType={String(p.chartType || 'bars')}
-          seriesCsv={String(p.seriesCsv || 'c1:14, VPS:7, Proxmox:5, Edge:3')}
+          seriesCsv={String(p.seriesCsv || '')}
         />,
       )
 

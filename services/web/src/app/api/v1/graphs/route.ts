@@ -1,6 +1,12 @@
 import { NextResponse } from 'next/server'
 import { ACTION_HEADER, readBearerToken } from '@/lib/loop-control'
-import { toLoopEngineGraphV1, validateAuthorGraph, type AuthorGraph } from '@/lib/graph-author'
+import {
+  canonicalGraphFilename,
+  extractSavedGraphFilename,
+  toLoopEngineGraphV1,
+  validateAuthorGraph,
+  type AuthorGraph,
+} from '@/lib/graph-author'
 
 export const dynamic = 'force-dynamic'
 
@@ -123,10 +129,19 @@ export async function POST(req: Request) {
 
   try {
     const rawRecord = body as unknown as Record<string, unknown>
-    const payload =
+    const compiled =
       rawRecord.format === 'loop-engine-graph/v1'
         ? rawRecord
         : toLoopEngineGraphV1(body)
+    const requestedFilename = canonicalGraphFilename(
+      typeof rawRecord.filename === 'string' && rawRecord.filename.trim()
+        ? rawRecord.filename
+        : body.id || body.name || 'authored-graph',
+    )
+    const payload =
+      rawRecord.format === 'loop-engine-graph/v1'
+        ? { filename: requestedFilename, graph: compiled }
+        : { filename: requestedFilename, graph: compiled }
     const res = await fetch(`${baseUrl}/api/v1/graphs`, {
       method: 'POST',
       headers: authHeaders(true),
@@ -148,7 +163,11 @@ export async function POST(req: Request) {
         { status: 200 },
       )
     }
-    return NextResponse.json({ ok: true, status: 'saved', graph: data, validation }, { status: 200 })
+    const savedFilename = extractSavedGraphFilename(data, requestedFilename)
+    return NextResponse.json(
+      { ok: true, status: 'saved', filename: savedFilename, file: savedFilename, graph: data, validation },
+      { status: 200 },
+    )
   } catch {
     return NextResponse.json(
       {

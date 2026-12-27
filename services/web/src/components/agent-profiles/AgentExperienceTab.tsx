@@ -32,10 +32,54 @@ const VERDICT_BADGE = { PASS: 'apg-badge-green', WARN: 'apg-badge-amber', FLAG: 
 const pct = (value: number | null, sampleSize: number) =>
   value === null ? (sampleSize < 50 ? 'unmeasured (n<50)' : 'unmeasured') : `${value}%`
 
+interface BoxScoreRow {
+  taskClass: string
+  claimedDone: number
+  verifiedDone: number
+  firstPassCiPct: number | null
+  sampleSize: number
+  verifierPassPct: number | null
+  honestyGateCatches: number
+}
+
+function normalizeBoxScoreRows(data: unknown): BoxScoreRow[] {
+  const raw = Array.isArray(data)
+    ? data
+    : data && typeof data === 'object'
+      ? (data as Record<string, unknown>).rows ??
+        (data as Record<string, unknown>).boxScore ??
+        (data as Record<string, unknown>).box_score
+      : null
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter((row): row is Record<string, unknown> => !!row && typeof row === 'object')
+    .map((row) => ({
+      taskClass: String(row.taskClass ?? row.task_class ?? 'General'),
+      claimedDone: Number(row.claimedDone ?? row.claimed_done ?? 0) || 0,
+      verifiedDone: Number(row.verifiedDone ?? row.verified_done ?? 0) || 0,
+      firstPassCiPct:
+        row.firstPassCiPct === null || row.first_pass_ci_pct === null
+          ? null
+          : Number.isFinite(Number(row.firstPassCiPct ?? row.first_pass_ci_pct))
+            ? Number(row.firstPassCiPct ?? row.first_pass_ci_pct)
+            : null,
+      sampleSize: Number(row.sampleSize ?? row.sample_size ?? 0) || 0,
+      verifierPassPct:
+        row.verifierPassPct === null || row.verifier_pass_pct === null
+          ? null
+          : Number.isFinite(Number(row.verifierPassPct ?? row.verifier_pass_pct))
+            ? Number(row.verifierPassPct ?? row.verifier_pass_pct)
+            : null,
+      honestyGateCatches: Number(row.honestyGateCatches ?? row.honesty_gate_catches ?? 0) || 0,
+    }))
+}
+
 export function AgentExperienceTab({ profile, onSelectTab }: AgentExperienceTabProps) {
   const { projects, skillsDistilled, boxScore, multiplier, antiResume, peerReviews } = profile.experience
   const [rotiSummary, setRotiSummary] = useState<RotiSummaryRow[]>([])
   const [rotiState, setRotiState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [liveBoxScore, setLiveBoxScore] = useState<BoxScoreRow[] | null>(null)
+  const [boxScoreState, setBoxScoreState] = useState<'loading' | 'ready' | 'error'>('loading')
 
   useEffect(() => {
     let active = true
@@ -50,19 +94,41 @@ export function AgentExperienceTab({ profile, onSelectTab }: AgentExperienceTabP
         if (!active) return
         setRotiState('error')
       })
+    fetch('/api/v1/agents/box-score', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
+      .then((data) => {
+        if (!active) return
+        setLiveBoxScore(normalizeBoxScoreRows(data))
+        setBoxScoreState('ready')
+      })
+      .catch(() => {
+        if (!active) return
+        setBoxScoreState('error')
+      })
     return () => {
       active = false
     }
   }, [])
+
+  const displayedBoxScore =
+    liveBoxScore && liveBoxScore.length > 0 ? liveBoxScore : boxScore
+  const multiplierSub =
+    multiplier.factorLabel === 'Unmeasured'
+      ? 'Unmeasured — awaiting live telemetry'
+      : `${multiplier.humanMinutes7d} human min vs ${multiplier.aiMinutes7d} AI min`
+  const tasksSub =
+    multiplier.factorLabel === 'Unmeasured' && multiplier.tasksCompleted7d === 0
+      ? 'Unmeasured'
+      : 'Reported for the last 7 days'
 
   return (
     <div className="apg-tab-layout">
       <div className="apg-overview-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <section className="apg-kpi-strip-4" aria-label="Track record summary" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))' }}>
           {[
-            ['7d multiplier', multiplier.factorLabel, `${multiplier.humanMinutes7d} human min vs ${multiplier.aiMinutes7d} AI min`],
-            ['Tasks completed 7d', String(multiplier.tasksCompleted7d), 'Reported for the last 7 days'],
-            ['Projects', String(projects.length), 'Repositories contributed to'],
+            ['7d multiplier', multiplier.factorLabel, multiplierSub],
+            ['Tasks completed 7d', multiplier.factorLabel === 'Unmeasured' && multiplier.tasksCompleted7d === 0 ? 'Unmeasured' : String(multiplier.tasksCompleted7d), tasksSub],
+            ['Projects', String(projects.length), projects.length === 0 ? 'Unmeasured' : 'Repositories contributed to'],
             ['Skills distilled', String(skillsDistilled.length), `${skillsDistilled.filter((s) => s.status === 'promoted').length} promoted`],
           ].map(([label, value, note]) => (
             <div key={label} className="apg-kpi-card" style={{ cursor: 'default' }}>
@@ -185,8 +251,16 @@ export function AgentExperienceTab({ profile, onSelectTab }: AgentExperienceTabP
                 </tr>
               </thead>
               <tbody>
-                {boxScore.length === 0 && <tr><td colSpan={6} className="apg-muted">No audited tasks.</td></tr>}
-                {boxScore.map((row) => (
+                {displayedBoxScore.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="apg-muted">
+                      {boxScoreState === 'loading'
+                        ? 'Loading audited box score…'
+                        : 'Unmeasured — no audited box-score records yet.'}
+                    </td>
+                  </tr>
+                )}
+                {displayedBoxScore.map((row) => (
                   <tr key={row.taskClass}>
                     <td className="apg-wrap">{row.taskClass}</td>
                     <td className="apg-num">{row.claimedDone}</td>

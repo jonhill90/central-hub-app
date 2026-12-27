@@ -22,7 +22,6 @@ import { hopOrder, hopOverlaps, placeHop, placeLabels, topologyLayout } from '@/
 import { BUNDLED_GRAPHS } from '@/lib/bundled-graphs'
 import { systemsMapModel } from '@/lib/systems-map'
 import { HUB_MCP_ADMIN_TOOL_COUNT, HUB_MCP_TOOL_COUNT } from '@/lib/workbench-catalog'
-import { BacklogSummaryCard } from '@/components/BacklogSummaryCard'
 import { FactsXrDock } from '@/components/FactsXrDock'
 import { LivingKnowledgeGraph } from '@/components/LivingKnowledgeGraph'
 import { SystemsAgentsMap } from '@/components/SystemsAgentsMap'
@@ -112,22 +111,7 @@ describe('/work: the Program Backlog told honestly and first on the page', () =>
 
 // --- /: the Command Center ------------------------------------------------------------------------------------------------
 
-describe('/: the Program Backlog card, an uncut map line and a phone\'s wrapping cards', () => {
-  it('shows Verified done of the total with its bar and the open counts, each linking to /work', () => {
-    const h = html(createElement(BacklogSummaryCard, { read: READ }))
-    expect(h).toContain('data-testid="home-backlog" data-connected="true" data-total="8" data-done="2"')
-    expect(h).toContain('<strong>2</strong> / 8 verified done')
-    expect(h).toContain('aria-label="2 of 8 verified done"><i style="width:25%"></i>')
-    for (const t of ['<b>3</b> open', '<b>1</b> waiting on owner', '<b>2</b> merged, awaiting proof']) expect(h).toContain(t)
-    expect((h.match(/href="\/work"/g) ?? []).length).toBe(4)
-  })
-  it('says why when the backlog cannot be read, and never invents a count', () => {
-    const h = html(createElement(BacklogSummaryCard, { read: { connected: false, reason: 'the notebook has no program backlog file' } }))
-    expect(h).toContain('data-connected="false"')
-    expect(h).toContain('Not connected: the notebook has no program backlog file.')
-    expect(h).not.toContain('verified done')
-    expect(html(createElement(BacklogSummaryCard, { read: null }))).toContain('Not connected: the program backlog cannot be read.')
-  })
+describe('/: the Command Center', () => {
   it('the home page renders the native HubPageView (spec 0081)', () => {
     expect(src('src/app/page.tsx')).toContain('<HubPageView pageId="home"')
   })
@@ -363,7 +347,7 @@ describe('the real-data gate checks spec 0070 in Chromium', () => {
 
 describe('public-repo hygiene of every file spec 0070 touched', () => {
   it('names no private path, host, address or person', () => {
-    for (const f of ['src/lib/backlog.ts', 'src/components/BacklogSummaryCard.tsx', 'src/app/work/page.tsx', 'src/app/page.tsx',
+    for (const f of ['src/lib/backlog.ts', 'src/app/work/page.tsx', 'src/app/page.tsx',
       'src/components/SystemsAgentsMap.tsx', 'src/components/LivingKnowledgeGraph.tsx', 'src/components/FactsXrDock.tsx',
       'src/lib/facts-xr-dock.ts', 'src/lib/facts-graph-3d.ts', 'src/components/Graph3DStage.tsx', 'src/components/interactions/decks.tsx',
       'src/components/interactions/AgentInteractions.tsx', 'src/components/harness/C4ArchitectureDiagram.tsx',

@@ -30,6 +30,7 @@ _orig_list_tools = mcp.list_tools
 
 
 async def _profiled_list_tools():
+    profile.register_active_session_from_mcp(mcp)
     tools = await _orig_list_tools()
     return profile.filter_tools(tools)
 
@@ -37,6 +38,9 @@ async def _profiled_list_tools():
 mcp.list_tools = _profiled_list_tools  # type: ignore[method-assign]
 
 notify_tools_list_changed = profile.notify_tools_list_changed
+notify_tools_list_changed_async = profile.notify_tools_list_changed_async
+register_mcp_session = profile.register_mcp_session
+unregister_mcp_session = profile.unregister_mcp_session
 register_tools_changed_listener = profile.register_tools_changed_listener
 
 TRANSPORTS = ("stdio", "streamable-http")

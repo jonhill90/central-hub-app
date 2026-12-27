@@ -817,7 +817,7 @@ export function AgentBentoTabs({
           onOpenModal={onOpenModal}
           kpis={[
             { label: 'Total Runs', value: profile.profileStats.prsShipped.value, sub: profile.profileStats.prsShipped.delta, modal: 'runs', good: true },
-            { label: 'CI Pass Rate', value: `${profile.profileStats.ciPassRate.value}%`, sub: profile.profileStats.ciPassRate.sub, modal: 'runs' },
+            { label: 'CI Pass Rate', value: profile.profileStats.ciPassRate.value === null ? 'Unmeasured' : `${profile.profileStats.ciPassRate.value}%`, sub: profile.profileStats.ciPassRate.sub, modal: 'runs' },
             { label: 'Active Slice', value: `${active.progressPct}%`, sub: `${stepCount} steps`, modal: 'active' },
             { label: 'Ready / Blocked', value: `${ready.length} / ${blocked.length}`, sub: `${work.queue.length} queued`, modal: 'queue' },
           ]}

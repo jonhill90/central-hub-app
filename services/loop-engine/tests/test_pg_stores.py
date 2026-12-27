@@ -372,3 +372,113 @@ def test_postgres_16_live_round_trip_all_stores(pg_db: str) -> None:
     assert em["event_id"]
     assert tb.list_recent(event_type="gate.passed")["count"] >= 1
     tb.close()
+
+
+def test_pg_and_sqlite_store_signature_parity() -> None:
+    """Prevent PG/SQLite store method signature drift (W57-S1a)."""
+    from loop_engine.preferences import PreferencesStore
+
+    pairs = (
+        (PgHarnessEventsStore, HarnessEventsStore, ("record_event", "list_events", "ack_thread")),
+        (PgPreferencesStore, PreferencesStore, ("get_payload", "get_ontology_projection", "upsert_item", "retire", "restore")),
+    )
+    for pg_cls, sqlite_cls, methods in pairs:
+        for method in methods:
+            pg_sig = inspect.signature(getattr(pg_cls, method))
+            sq_sig = inspect.signature(getattr(sqlite_cls, method))
+            assert list(pg_sig.parameters.keys()) == list(sq_sig.parameters.keys()), (
+                f"{pg_cls.__name__}.{method} signature {pg_sig} != "
+                f"{sqlite_cls.__name__}.{method} signature {sq_sig}"
+            )
+            for name, pg_param in pg_sig.parameters.items():
+                sq_param = sq_sig.parameters[name]
+                assert pg_param.kind == sq_param.kind, (
+                    f"{pg_cls.__name__}.{method} param {name!r} kind {pg_param.kind} != {sq_param.kind}"
+                )
+
+
+def test_pg_harness_events_list_events_after_id_cursor() -> None:
+    """PgHarnessEventsStore.list_events enforces strict monotonic id > after_id cursor."""
+    from loop_engine.harness_events import HarnessEventInvalid
+
+    recorded_queries: list[tuple[str, tuple]] = []
+    fake_rows = [
+        {
+            "id": 11,
+            "event_id": "ev-11",
+            "harness": "claude",
+            "session_id": "s-1",
+            "event_type": "tool_call",
+            "tool_name": "read_file",
+            "summary": "read",
+            "message": None,
+            "metadata_json": None,
+            "actor": "agent",
+            "occurred_at": "2026-12-27T00:00:00Z",
+            "recorded_at": "2026-12-27T00:00:01Z",
+        },
+        {
+            "id": 12,
+            "event_id": "ev-12",
+            "harness": "claude",
+            "session_id": "s-1",
+            "event_type": "tool_call",
+            "tool_name": "edit_file",
+            "summary": "edit",
+            "message": None,
+            "metadata_json": None,
+            "actor": "agent",
+            "occurred_at": "2026-12-27T00:00:02Z",
+            "recorded_at": "2026-12-27T00:00:03Z",
+        },
+    ]
+
+    class _FakeCursor:
+        def fetchall(self):
+            return fake_rows
+
+    store = object.__new__(PgHarnessEventsStore)
+
+    def _fake_exec(sql: str, params: tuple = ()):
+        recorded_queries.append((sql, params))
+        return _FakeCursor()
+
+    store._exec = _fake_exec  # type: ignore[method-assign]
+
+    res = store.list_events(harness="claude", session_id="s-1", after_id=10, limit=25)
+    assert len(recorded_queries) == 1
+    sql, params = recorded_queries[0]
+    assert "id > %s" in sql
+    assert "ORDER BY id ASC" in sql
+    assert params == ("claude", "s-1", 10, 25)
+    assert res["count"] == 2
+    assert res["next_after_id"] == 12
+    assert res["filters"]["after_id"] == 10
+    assert [ev["id"] for ev in res["events"]] == [11, 12]
+
+    for bad in (-1, True, 1 << 63):
+        with pytest.raises(HarnessEventInvalid):
+            store.list_events(after_id=bad)  # type: ignore[arg-type]
+
+
+def test_pg_preferences_get_ontology_projection() -> None:
+    """PgPreferencesStore.get_ontology_projection projects postgres payload into graph shape."""
+    store = object.__new__(PgPreferencesStore)
+    store.get_payload = lambda: {  # type: ignore[method-assign]
+        "source": "postgres",
+        "schema_version": 1,
+        "likes": [{"id": "pref-1", "bucket": "likes", "text": "Concise Mermaid diagrams", "scope": "global"}],
+        "dislikes": [],
+        "active_constraints": [],
+        "retired_constraints": [],
+        "compiled_slice": "",
+        "compiled_slice_bytes": 0,
+        "stale_count": 0,
+        "total": 1,
+    }
+    proj = store.get_ontology_projection(actor="owner", default_recorded_at="2026-12-27T00:00:00Z")
+    assert proj["source"] == "postgres"
+    assert proj["schema_version"] == 1
+    assert isinstance(proj.get("facts"), list)
+    assert proj["counts"]["nodes"] >= 1
+    assert proj["counts"]["edges"] >= 1

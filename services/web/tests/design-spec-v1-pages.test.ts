@@ -15,7 +15,6 @@ import { LoopsExplorer } from '@/components/LoopsExplorer'
 import { blueprintSummary } from '@/lib/loop-explorer-helpers'
 import { agentRuns, graphAgents, rosterEntries } from '@/lib/agent-roster'
 import { AgentsStudioClient } from '@/components/AgentsStudioClient'
-import { AgentRosterSheet, SHEET_TABS } from '@/components/AgentRosterSheet'
 import type { WbAgent, WorkbenchView } from '@/lib/workbench-catalog'
 import { parseDeveloperView } from '@/lib/page-views'
 import { API_SURFACE } from '@/lib/api-surface'
@@ -202,33 +201,12 @@ describe('6A: /agents master-detail, compact roster + tabbed sheet', () => {
     expect(graphAgents(BUNDLED_GRAPHS).length).toBeGreaterThan(0)
   })
 
-  it('renders only the roster card grid on /agents, and the sheet component still draws Overview | Tools | Memory | Runs', () => {
-    expect(SHEET_TABS.map((t) => t.label)).toEqual(DESIGN_SPEC.spec.agents.sheetTabs)
+  it('renders only the roster card grid on /agents', () => {
     const cards = html(createElement(AgentsStudioClient, { view: OFF, sheets: SHEETS, sheetsNote: null, roster: createElement('p', null, 'deck') }))
     expect(cards).toContain('data-testid="agents-roster-pane"')
     expect(cards).toContain('data-testid="agents-cards-pane"')
     expect(cards).toContain('<p>deck</p>')
     for (const gone of ['agents-roster-layout', 'agents-master-detail', 'agents-view-switcher']) expect(cards).not.toContain(gone)
-
-    const h = html(createElement(AgentRosterSheet, { entries: rosterEntries(null, SHEETS), workbench: null, runs: [], map: [], onEdit: () => {} }))
-    expect(h).toMatch(/class="ag-md hub-sf-split" data-testid="agents-master-detail"/)
-    expect(h.indexOf('data-testid="agents-roster-list"')).toBeLessThan(h.indexOf('data-testid="agents-sheet-panel"'))
-    expect(h.match(/data-roster-agent="/g)).toHaveLength(2)
-    expect(h).toMatch(/aria-current="true" data-roster-agent="builder"/)
-    for (const t of ['overview', 'tools', 'memory', 'runs']) expect(h).toContain(`data-sheet-tab="${t}"`)
-    expect(h).toMatch(/role="tab" id="ag-md-tab-overview" aria-selected="true"/)
-    expect(h).toContain('data-testid="agents-sheet-link" href="/agents/builder"')
-    expect(h).toContain('Meant to build')
-  })
-
-  it('shows a workbench agent with its ceilings, and an agent without a sheet links to the studio, not a 404', () => {
-    const h = html(createElement(AgentRosterSheet, { entries: rosterEntries(ON.agents, SHEETS), workbench: ON.agents, runs: [], map: [], onEdit: () => {} }))
-    expect(h).toContain('30 req/min · 100,000 tokens/day')
-    expect(h).toContain('k8s-job on c1')
-    const solo = html(createElement(AgentRosterSheet, { entries: rosterEntries([wbAgent({ agent_id: 'solo', display_name: 'Solo' })], []), workbench: [wbAgent({ agent_id: 'solo', display_name: 'Solo' })], runs: [], map: [], onEdit: () => {} }))
-    expect(solo).not.toContain('href="/agents/solo"')
-    expect(solo).toContain('No catalog sheet')
-    expect(solo).toContain('Edit in studio')
   })
 
   it('keeps the /agents/[agent] route and the /agents roster Screenfit', () => {
@@ -341,7 +319,7 @@ describe('8A: /systems 4-KPI host ribbon + full-height fleet table', () => {
 describe('guardrails for the changed files', () => {
   const files = [
     'src/components/RunsBoard.tsx', 'src/components/RunLogDrawer.tsx', 'src/components/LoopsExplorer.tsx', 'src/lib/loop-explorer-helpers.ts', 'src/components/AgentsStudioClient.tsx',
-    'src/components/AgentRosterSheet.tsx', 'src/lib/agent-roster.ts', 'src/app/agents/page.tsx', 'src/components/DeveloperApiClient.tsx', 'src/app/developer/api/page.tsx', 'src/lib/page-views.ts',
+    'src/lib/agent-roster.ts', 'src/app/agents/page.tsx', 'src/components/DeveloperApiClient.tsx', 'src/app/developer/api/page.tsx', 'src/lib/page-views.ts',
     'src/components/SystemsCommandView.tsx', 'src/lib/systems-view-helpers.ts', 'src/styles/workspace-v2.css',
   ]
   it('names no hex colour and leaks nothing private', () => {

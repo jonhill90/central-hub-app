@@ -15,7 +15,6 @@ import { WB_REASONS, isWorkbenchPath } from '@/lib/workbench-control'
 import { factDraftFrom, factReady, firstLine, taskBody, taskDraftFrom, threadHistory, threadsQuery, type WbChatThreadMessage } from '@/lib/chat-threads'
 import { BUNDLED_ONTOLOGY } from '@/lib/ontology'
 import type { WbAgent, WorkbenchView } from '@/lib/workbench-catalog'
-import { AssertFactDrawer, CreateTaskDrawer } from '@/components/ChatActionDrawers'
 
 // Spec 0043: /chat's threads. /api/v1/workbench/chat/threads and the thread a turn names, against a loopback mock of
 // `loop-engine serve`; the helpers that turn kept messages into history and replies into drafts; and the page.
@@ -231,23 +230,3 @@ const VIEW: WorkbenchView = {
   models: [{ model_id: 'gpt-6-sol', provider_id: 'openai', display_name: 'GPT', context_window: null, capabilities: [], enabled: true, updated_at: T, input_cost_per_mtok: null, output_cost_per_mtok: null }] as never,
   usage: null, notes: {},
 }
-
-describe('the /chat action drawers (spec 0043)', () => {
-  it('the drawers open prefilled from a reply: Create Task with the agent as assignee, Assert Fact reading the ontology', () => {
-    const ref = { content: MESSAGES[1].content, message_id: A1, agent: VIEW.agents![0], thread: THREAD }
-    const task = renderToStaticMarkup(createElement(CreateTaskDrawer, { reply: ref, agents: VIEW.agents!, onClose: () => {}, onLinked: () => {} }))
-    expect(task).toContain('Create a task from this reply')
-    expect(task).toContain('value="Ship spec 0043"')
-    expect(task).toContain('<option value="builder-core" selected="">Builder Core (builder-core)</option>')
-    expect(task).toContain(`Links to <code>${TID}</code>`)
-    const fact = renderToStaticMarkup(createElement(AssertFactDrawer, { reply: ref, onClose: () => {} }))
-    expect(fact).toContain('Assert a fact from this reply')
-    expect(fact).toContain('Reading the ontology…')
-  })
-  it('the drawers send only through the app\'s routes', () => {
-    const drawers = readFileSync('src/components/ChatActionDrawers.tsx', 'utf8')
-    expect(drawers.startsWith("'use client'")).toBe(true)
-    expect(drawers).not.toMatch(/fetch\(/)
-    for (const route of ["'/api/v1/workbench/tasks'", "'/api/v1/workbench/facts'", "'/api/v1/workbench/ontology'", 'threadPath(']) expect(drawers).toContain(route)
-  })
-})

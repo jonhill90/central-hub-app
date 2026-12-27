@@ -62,6 +62,26 @@ def unregister_mcp_session(session: Any) -> None:
         _active_sessions.remove(session)
 
 
+def register_active_session_from_mcp(mcp_server: Any) -> bool:
+    """Best-effort registration of the active request context's MCP session.
+
+    Safe to call outside a live MCP request (e.g. unit tests invoking ``list_tools()`` directly).
+    Returns True when a live session was found and tracked.
+    """
+    low_level = getattr(mcp_server, "_mcp_server", None)
+    if low_level is None:
+        return False
+    try:
+        ctx = low_level.request_context
+    except LookupError:
+        return False
+    session = getattr(ctx, "session", None)
+    if session is None:
+        return False
+    register_mcp_session(session)
+    return True
+
+
 def resolve_profile(query_profile: str | None = None, env: dict[str, str] | None = None) -> str:
     """Resolve effective profile from request query param, ContextVar, or env var."""
     if query_profile:

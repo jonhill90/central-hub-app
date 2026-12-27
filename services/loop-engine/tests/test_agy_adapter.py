@@ -282,6 +282,19 @@ def test_verifier_regressions_extra_flags_validation():
         agy_adapter.build_agy_command(extra_flags={"--cwd": "/tmp/../etc"})
 
 
+def test_build_agy_command_rejects_sandbox_with_skip_permissions_rb0317():
+    with pytest.raises(ValueError, match="RB-0317"):
+        agy_adapter.build_agy_command(
+            extra_flags={"--sandbox": "true", "--dangerously-skip-permissions": "true"}
+        )
+    with pytest.raises(ValueError, match="RB-0317"):
+        agy_adapter.validate_no_sandbox_skip_permissions(
+            ["--sandbox", "--dangerously-skip-permissions"]
+        )
+    # Single flag alone does not trigger the combo guard
+    agy_adapter.validate_no_sandbox_skip_permissions(["--sandbox"])
+
+
 def test_http_routes_status_and_conversations(monkeypatch):
     stub = _StubConversationsServer({
         "conversations": [{"id": "c-1", "title": "Loop check", "status": "idle"}]

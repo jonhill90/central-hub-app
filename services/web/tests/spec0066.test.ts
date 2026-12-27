@@ -19,15 +19,10 @@ import { BUNDLED_GRAPHS } from '@/lib/bundled-graphs'
 import {
   MAP_AGENTS, MAP_H, MAP_SYSTEMS, MAP_W, NODE_H, NODE_W, PULSE_WINDOW_MS, eventAgent, eventSystem, mapLayout, mapPulse, systemsMapModel, toolSystem,
 } from '@/lib/systems-map'
-import {
-  HEIGHTS, MAX_CARDS, PRESETS, STUDIO_KEY, WIDGETS, WIDGET_IDS, WIDTHS, addCard, duplicateCard, exportBrief, gridRows, moveCard, nudgeCard, parseLayout,
-  presetLayout, removeCard, updateCard,
-} from '@/lib/studio'
 import { PINS_KEY, SEVERITIES, addPin, cssIdent, describe as describePin, parsePins, pinsBrief, pinsJson, removePin } from '@/lib/feedback-pins'
 import { buildNav, widePage } from '@/lib/nav'
 import { SystemsAgentsMap } from '@/components/SystemsAgentsMap'
 import { NotebookGraph3D } from '@/components/NotebookGraph3D'
-import { PinFeedbackOverlay } from '@/components/PinFeedbackOverlay'
 import { HUB_MCP_TOOL_COUNT } from '@/lib/workbench-catalog'
 import Notebook from '@/app/notebook/page'
 import Studio from '@/app/studio/page'
@@ -244,64 +239,6 @@ describe('the Systems × Agents map (spec 0066)', () => {
   })
 })
 
-// --- the studio -----------------------------------------------------------------------------------------------------------
-
-describe('the dashboard studio\'s layouts (spec 0066)', () => {
-  it('has five presets and twelve widgets, the prompt box among them', () => {
-    // Spec 0076 puts its three starter pages before these presets and adds nine data widgets (tests/spec0076-studio.test.ts).
-    expect(PRESETS.slice(3).map((p) => `${p.name} (${p.inspiration})`)).toEqual(['Command Ops (Grafana Night)', 'Focus Desk (Linear)', 'SRE Systems (Datadog)', 'Morning Briefing (Briefing)', 'Blank Canvas (Your own)'])
-    expect(WIDGET_IDS.slice(0, 12)).toHaveLength(12)
-    expect(WIDGETS.custom_box.title).toBe('Custom Wireframe / Prompt Box')
-    expect([...WIDTHS]).toEqual([3, 4, 6, 8, 9, 12])  // spec 0076: 9 for its 3-col span; expect([...HEIGHTS]).toEqual(['sm', 'md', 'lg'])
-    expect(STUDIO_KEY).toBe('central-hub-studio-v1')
-    expect(presetLayout('blank').cards).toEqual([])
-    const sre = presetLayout('sre-systems')
-    expect(sre.cards.map((c) => c.widget)).toEqual(['systems_map', 'guardrails', 'c4', 'fact_summary', 'loop_topology'])
-    expect(new Set(sre.cards.map((c) => c.id)).size).toBe(sre.cards.length)
-  })
-  it('adds, moves, nudges, resizes, retitles, duplicates and deletes, never changing the layout passed in', () => {
-    const l0 = presetLayout('blank')
-    const l1 = addCard(addCard(addCard(l0, 'asks'), 'custom_box'), 'c4')
-    expect(l0.cards).toEqual([])
-    expect(l1.cards.map((c) => c.id)).toEqual(['asks-1', 'custom_box-1', 'c4-1'])
-    expect(addCard(l1, 'live_runs', 0).cards[0].widget).toBe('live_runs')
-    expect(moveCard(l1, 'c4-1', 'asks-1').cards.map((c) => c.id)).toEqual(['c4-1', 'asks-1', 'custom_box-1'])
-    expect(moveCard(l1, 'asks-1', null).cards.map((c) => c.id)).toEqual(['custom_box-1', 'c4-1', 'asks-1'])
-    expect(nudgeCard(l1, 'custom_box-1', 1).cards.map((c) => c.id)).toEqual(['asks-1', 'c4-1', 'custom_box-1'])
-    expect(nudgeCard(l1, 'asks-1', -1)).toBe(l1)
-    const l2 = updateCard(l1, 'custom_box-1', { w: 12, h: 'lg', title: 'Agents on Proxmox', prompt: 'Show live agents hitting Proxmox and OpenBao here' })
-    expect(l2.cards[1]).toMatchObject({ w: 12, h: 'lg', title: 'Agents on Proxmox' })
-    expect(updateCard(l1, 'asks-1', { w: 5 as 4 }).cards[0].w).toBe(4)  // off the scale: the widget's default
-    const l3 = duplicateCard(l2, 'custom_box-1')
-    expect(l3.cards.map((c) => c.id)).toEqual(['asks-1', 'custom_box-1', 'custom_box-2', 'c4-1'])
-    expect(l3.cards[2].title).toBe('Agents on Proxmox (copy)')
-    expect(removeCard(l3, 'asks-1').cards).toHaveLength(3)
-    let full = presetLayout('blank')
-    for (let i = 0; i < MAX_CARDS + 5; i++) full = addCard(full, 'custom_box')
-    expect(full.cards).toHaveLength(MAX_CARDS)
-    expect(gridRows(presetLayout('command-ops').cards).map((r) => r.map((c) => c.w))).toEqual([[12], [8, 4], [12], [4, 4, 4]])
-  })
-  it('checks a layout read back from storage card by card', () => {
-    expect(parseLayout(null)).toBeNull(); expect(parseLayout('{')).toBeNull(); expect(parseLayout('{"version":2,"cards":[]}')).toBeNull()
-    const l = parseLayout(JSON.stringify({ version: 1, name: 'Mine', preset: 'evil', cards: [
-      { id: 'asks-1', widget: 'asks', w: 6, h: 'md' }, { id: 'x', widget: 'rm -rf', w: 6, h: 'md' }, { id: 'asks-1', widget: 'asks', w: 99, h: 'huge', title: 'T'.repeat(500), prompt: 'p\u0007' },
-    ] }))!
-    expect(l.preset).toBe('blank')
-    expect(l.cards.map((c) => `${c.id} ${c.w} ${c.h} ${c.title.length}`)).toEqual(['asks-1 6 md 18', 'asks-2 4 md 80'])
-    expect(l.cards[1].prompt).toBe('p')
-  })
-  it('exports a Markdown brief with every prompt box and the layout JSON', () => {
-    const l = updateCard(addCard(presetLayout('focus-desk'), 'custom_box'), 'custom_box-1', { title: 'Proxmox watch', prompt: 'Show live agents hitting Proxmox and OpenBao here' })
-    const { markdown, json } = exportBrief(l)
-    expect(markdown).toMatch(/^# Dashboard brief: Focus Desk\n/)
-    expect(markdown).toContain('## Layout, row by row')
-    expect(markdown).toContain('1. **Asks & Escalations** (Asks & Escalations, 6/12 wide, md) | **Agent Fleet Status** (Agent Fleet Status, 6/12 wide, md)')
-    expect(markdown).toContain('### 1. Proxmox watch (4/12 wide, md)\n\n> Show live agents hitting Proxmox and OpenBao here')
-    expect(markdown).toContain('```json\n' + json + '\n```')
-    expect(JSON.parse(json)).toEqual(l)
-  })
-})
-
 describe('the /studio page (spec 0066 / spec 0081)', () => {
   it('the page reads the hub on the server and is in the side menu under Build (IA v6; native Studio since spec 0081)', async () => {
     const h = html(await Studio({}))
@@ -351,12 +288,6 @@ describe('the top bar\'s feedback pins (spec 0066)', () => {
   it('starts off and stays isolated (spec 0081 replaced the top-bar pin launcher with Studio + theme preset switcher)', () => {
     expect(src('src/components/Shell.tsx')).toContain('onClick={launchStudioForCurrentRoute}')
     expect(src('src/components/Shell.tsx')).toContain('onClick={cycleTheme}')
-    const h = html(createElement(PinFeedbackOverlay))
-    expect(h).toContain('data-testid="pin-toggle" aria-pressed="false"')
-    expect(h).toContain('<span class="pin-word">Pin</span>')
-    expect(h).toContain('data-testid="pin-drawer-toggle" aria-expanded="false"')
-    // Spec 0067: its one request is Send to /work, through workbench-api's send, on a click; it never fetches by itself.
-    expect(src('src/components/PinFeedbackOverlay.tsx')).not.toMatch(/fetch\(|XMLHttpRequest|sendBeacon/)
   })
 })
 
@@ -375,8 +306,8 @@ describe('what spec 0066 took out, and its rules', () => {
   it('adds no package and names no hex colour, private host or person in its files', () => {
     const pkg = JSON.parse(src('package.json'))
     expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'react-grid-layout', 'yaml'])
-    const files = ['src/lib/notebook-graph.ts', 'src/lib/notebook-graph-3d.ts', 'src/lib/systems-map.ts', 'src/lib/studio.ts', 'src/lib/feedback-pins.ts', 'src/components/SystemsAgentsMap.tsx',
-      'src/components/NotebookGraph3D.tsx', 'src/components/PinFeedbackOverlay.tsx', 'src/app/studio/page.tsx', 'src/app/api/v1/notebook/graph/route.ts']
+    const files = ['src/lib/notebook-graph.ts', 'src/lib/notebook-graph-3d.ts', 'src/lib/systems-map.ts', 'src/lib/feedback-pins.ts', 'src/components/SystemsAgentsMap.tsx',
+      'src/components/NotebookGraph3D.tsx', 'src/app/studio/page.tsx', 'src/app/api/v1/notebook/graph/route.ts']
     const bad = new RegExp(['#[0-9a-fA-F]{3,8}\\b', '/' + 'Users/', 'agent-' + 'notebook', '\\.' + 'gemini', 'ts' + '\\.net', '\\b10\\.\\d+\\.\\d+\\.\\d+', '\\b100\\.\\d+\\.\\d+\\.\\d+'].join('|'))
     for (const f of files) expect(src(f), f).not.toMatch(bad)
   })

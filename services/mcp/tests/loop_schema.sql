@@ -1073,6 +1073,7 @@ CREATE INDEX IF NOT EXISTS idx_capability_gaps_last_seen ON loop.capability_gaps
 CREATE INDEX IF NOT EXISTS idx_capability_gaps_promoted ON loop.capability_gaps (promoted_to_intake, last_seen_at DESC);
 
 CREATE TABLE IF NOT EXISTS loop.harness_events (
+  id            BIGINT GENERATED ALWAYS AS IDENTITY,
   event_id      TEXT PRIMARY KEY,
   harness       TEXT NOT NULL,
   session_id    TEXT,
@@ -1085,6 +1086,8 @@ CREATE TABLE IF NOT EXISTS loop.harness_events (
   occurred_at   TEXT NOT NULL,
   recorded_at   TEXT NOT NULL
 );
+ALTER TABLE loop.harness_events ADD COLUMN IF NOT EXISTS id BIGINT GENERATED ALWAYS AS IDENTITY;
+CREATE INDEX IF NOT EXISTS idx_harness_events_id ON loop.harness_events (id);
 CREATE INDEX IF NOT EXISTS idx_harness_events_harness ON loop.harness_events (harness);
 CREATE INDEX IF NOT EXISTS idx_harness_events_session ON loop.harness_events (session_id);
 CREATE INDEX IF NOT EXISTS idx_harness_events_recorded ON loop.harness_events (recorded_at DESC);

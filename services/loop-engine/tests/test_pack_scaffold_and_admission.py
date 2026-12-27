@@ -158,6 +158,32 @@ def test_admission_rejects_direct_infra_mutation_and_digest_mismatch(tmp_path: P
     assert len(compute_pack_digest(pack_dir)) == 64
 
 
+def test_pack_digest_covers_py_and_wasm_files(tmp_path: Path) -> None:
+    pack_dir = _write_pack(tmp_path, "exec-pack", _base_manifest())
+    py_file = pack_dir / "helper.py"
+    wasm_file = pack_dir / "mod.wasm"
+    py_file.write_text("VALUE = 1\n", encoding="utf-8")
+    wasm_file.write_bytes(b"\x00asm\x01\x00\x00\x00")
+
+    pinned = compute_pack_digest(pack_dir)
+    manifest = _base_manifest(digest_sha256=pinned)
+    (pack_dir / "pack.json").write_text(json.dumps(manifest), encoding="utf-8")
+    # Re-pin after updating pack.json itself
+    pinned = compute_pack_digest(pack_dir)
+
+    py_file.write_text("VALUE = 2\n", encoding="utf-8")
+    assert compute_pack_digest(pack_dir) != pinned
+
+    # Check admission fails with digest_mismatch when .wasm is mutated
+    wasm_pinned = compute_pack_digest(pack_dir)
+    (pack_dir / "pack.json").write_text(
+        json.dumps(_base_manifest(digest_sha256=wasm_pinned)), encoding="utf-8"
+    )
+    wasm_file.write_bytes(b"\x00asm\x01\x00\x00\x01")
+    res = evaluate_pack_admission(pack_dir)
+    assert "digest_mismatch" in {v["code"] for v in res["violations"]}
+
+
 def test_probe_drift_fixes(tmp_path: Path, monkeypatch) -> None:
     # obsidian-notebook prefers OBSIDIAN_VAULT_PATH
     (tmp_path / "one.md").write_text("# One\n", encoding="utf-8")

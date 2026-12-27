@@ -81,3 +81,29 @@ def test_tools_list_changed_awaits_async_mcp_session() -> None:
         assert session.send_tool_list_changed.await_count == 2
     finally:
         profile.unregister_mcp_session(session)
+
+
+def test_list_tools_auto_registers_active_mcp_session_and_notifies() -> None:
+    from unittest.mock import AsyncMock
+
+    session = AsyncMock()
+
+    class _FakeCtx:
+        def __init__(self, sess):
+            self.session = sess
+
+    class _FakeLowLevel:
+        request_context = _FakeCtx(session)
+
+    class _FakeServer:
+        _mcp_server = _FakeLowLevel()
+
+    registered = profile.register_active_session_from_mcp(_FakeServer())
+    assert registered is True
+    try:
+        server.notify_tools_list_changed("catalog_updated")
+        assert session.send_tool_list_changed.await_count == 1
+    finally:
+        server.unregister_mcp_session(session)
+    server.notify_tools_list_changed("after_unregister")
+    assert session.send_tool_list_changed.await_count == 1

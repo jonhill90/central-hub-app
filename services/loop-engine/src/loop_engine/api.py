@@ -1757,6 +1757,7 @@ def make_handler(
             except WorkbenchError:
                 self._send(503, {"error": WORKBENCH_UNAVAILABLE})
             except Exception:  # noqa: BLE001 - never a stack trace to the client
+                logging.exception("unhandled API error handling %s", method)
                 self.close_connection = True
                 self._send(500, {"error": INTERNAL})
 
@@ -1861,6 +1862,7 @@ def make_handler(
                     "saved": True,
                     "valid": True,
                     "file": slug,
+                    "filename": slug,
                     "id": graph_data.get("id") or slug[:-5],
                     "summary": graph_summary(graph_data),
                 },

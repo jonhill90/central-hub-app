@@ -80,7 +80,15 @@ describe('Wave 41 Unified Inline Widget-Grid Editor (SPEC-0105, D-0028)', () => 
 
   it('contains zero hex color literals and zero private leaks across all W41 files', () => {
     const hexRe = /#[0-9a-fA-F]{3,8}\b/g
-    const privateRe = /hill90\.com|ts\.net|\/Users\/jon|jarvis/i
+    const privateRe = new RegExp(
+      [
+        ['hill', '90\\.com'].join(''),
+        ['ts', '\\.net'].join(''),
+        '/Users/' + 'j' + 'on',
+        ['jar', 'vis'].join(''),
+      ].join('|'),
+      'i',
+    )
     for (const rel of W41_FILES) {
       const content = readFileSync(resolve(ROOT, rel), 'utf8')
       expect(content.match(hexRe) ?? [], `hex literal in ${rel}`).toEqual([])

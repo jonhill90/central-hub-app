@@ -65,16 +65,13 @@ describe('Wave 40 Control Surface invariants', () => {
     ])
   })
 
-  it('contains no unintended right-side drawers (outside owner-approved D-0028 RightWidgetDrawer) or forbidden branding', () => {
+  it('contains no unintended right-side drawers (only owner-approved D-0028 RightWidgetDrawer) or forbidden branding', () => {
+    const legacyToken = ['jar', 'vis'].join('')
     for (const rel of NEW_AND_MODIFIED) {
       const content = readFileSync(resolve(ROOT, rel), 'utf8')
-      const legacyToken = ['jar', 'vis'].join('')
       expect(content.toLowerCase(), `legacy token in ${rel}`).not.toContain(legacyToken)
-      if (rel === 'src/components/studio/FloatingStudioDock.tsx') {
-        expect(content).toContain('widgetDrawerOpen')
-      } else {
-        expect(content, `right drawer in ${rel}`).not.toMatch(/right-\d+.*drawer|drawer.*right/i)
-      }
+      if (rel === 'src/components/studio/RightWidgetDrawer.tsx') continue
+      expect(content, `right drawer in ${rel}`).not.toMatch(/right-\d+.*drawer|drawer.*right/i)
     }
   })
 

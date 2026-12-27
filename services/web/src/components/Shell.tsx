@@ -117,7 +117,7 @@ export function Shell({
 }) {
   const path = usePathname()
   const router = useRouter()
-  const { doc, setDoc, studioOpen, studioPageId, studioSuspended, widgetDrawerOpen, closeWidgetDrawer, openStudioDock, closeStudio } = useHubWorkspace()
+  const { doc, setDoc, studioOpen, studioPageId, setStudioPageId, studioSuspended, widgetDrawerOpen, closeWidgetDrawer, openStudioDock, closeStudio } = useHubWorkspace()
 
   const [js, setJs] = useState(false)
   const [drawer, setDrawer] = useState(false)
@@ -224,6 +224,23 @@ export function Shell({
     if (wasStudioOpen.current && !studioOpen) setDoc(pruneEmptyRoutePages, { history: false })
     wasStudioOpen.current = studioOpen
   }, [studioOpen, setDoc])
+
+  // Rebind active Studio page (or close on fixed Meta-Platform pages) when navigating while Studio is open.
+  useEffect(() => {
+    if (!studioOpen) return
+    if (isFixedMetaPlatformPath(path)) {
+      closeStudio()
+      return
+    }
+    if (isNativeStudioPath(path)) {
+      const nextId = resolveStudioPageIdForPath(path, doc, studioPageId)
+      if (nextId !== studioPageId) setStudioPageId(nextId)
+      return
+    }
+    const { doc: withRoute, page } = ensureRoutePageDoc(doc, path)
+    if (withRoute !== doc) setDoc((prev) => ensureRoutePageDoc(prev, path).doc, { history: false })
+    if (page.id !== studioPageId) setStudioPageId(page.id)
+  }, [path, studioOpen, doc, studioPageId, setDoc, setStudioPageId, closeStudio])
 
   const nativeRoute = isNativeStudioPath(path)
   const routePage = !fixedMetaPage && !nativeRoute ? (studioOpen ? doc.pages.find((p) => p.routePath === path) : findRoutePageDoc(doc, path)) : undefined

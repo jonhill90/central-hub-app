@@ -57,3 +57,7 @@ Operators asked to collapse both into ONE clean inline visual workspace builder 
 - `RightWidgetDrawer.tsx` is closed by default, docks on the right (`right: 0`, `z-index: 60`), and closes on `X` and `Escape`.
 - All 11 live feature widget types are registered in `BLOCK_CATALOG` and rendered by `HubBlockRenderer.tsx`.
 - Zero new runtime npm dependencies, zero hex color literals in touched/new files, and `tsc`, `vitest`, `next build`, `check_docs.py`, and `check_adr_guards.py` pass.
+
+## Exit Path
+
+All workspace pages and widget layouts serialize to plain JSON `HubWorkspaceDoc` records (`gridX`, `gridY`, `gridW`, `gridH`, `colSpan`, `routeSlotMode`) independent of `react-grid-layout`. Any replacement grid engine can consume the same JSON document directly with zero migration loss.

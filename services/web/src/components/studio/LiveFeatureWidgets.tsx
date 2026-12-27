@@ -100,24 +100,27 @@ function WidgetHeader({
 export function OpsBriefWidget({ title = 'Ops Brief' }: { title?: string }) {
   const [tick, setTick] = useState(0)
   const state = useJsonWidget<Record<string, unknown>>('/api/v1/ops/brief', tick)
+  const brief =
+    state.data?.brief && typeof state.data.brief === 'object'
+      ? (state.data.brief as Record<string, unknown>)
+      : null
+  const resultText = typeof state.data?.result === 'string' ? state.data.result : null
+  const decisionNeeded =
+    typeof state.data?.decision_needed === 'string' && state.data.decision_needed.trim()
+      ? state.data.decision_needed
+      : null
+  const pendingCount = Number(brief?.quarantine_count ?? brief?.pending_asks ?? 0)
+  const health = typeof brief?.health === 'string' ? brief.health : null
   const items = Array.isArray(state.data?.items)
     ? (state.data.items as Array<Record<string, unknown>>)
-    : Array.isArray(state.data?.sections)
-      ? (state.data.sections as Array<Record<string, unknown>>)
-      : []
-  const summary =
-    typeof state.data?.summary === 'string'
-      ? state.data.summary
-      : typeof state.data?.headline === 'string'
-        ? state.data.headline
-        : null
+    : []
 
   return (
     <div className="hub-card" data-testid="widget-ops-brief">
       <WidgetHeader
         title={title}
         icon={<Activity size={14} className="text-[var(--accent)]" aria-hidden="true" />}
-        href="/ops"
+        href="/operations/approvals"
         onReload={() => setTick((t) => t + 1)}
       />
       <div className="p-3 text-xs">
@@ -129,8 +132,30 @@ export function OpsBriefWidget({ title = 'Ops Brief' }: { title?: string }) {
           </span>
         ) : (
           <div className="flex flex-col gap-2">
-            {summary && <p className="m-0 leading-relaxed text-[var(--text)]">{summary}</p>}
-            {items.length > 0 ? (
+            {resultText && <p className="m-0 leading-relaxed text-[var(--text)]">{resultText}</p>}
+            {brief && (
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-2">
+                  <div className="text-[10.5px] uppercase text-[var(--muted)]">Health</div>
+                  <div className="mt-0.5 text-sm font-semibold text-[var(--text)]">{health ?? 'unknown'}</div>
+                </div>
+                <div className="rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-2">
+                  <div className="text-[10.5px] uppercase text-[var(--muted)]">Pending Quarantine</div>
+                  <div className="mt-0.5 text-sm font-semibold text-[var(--text)]">
+                    {Number.isFinite(pendingCount) ? pendingCount : 0}
+                  </div>
+                </div>
+              </div>
+            )}
+            {decisionNeeded && (
+              <div className="rounded border border-[var(--warn)] bg-[var(--warn-bg)] px-2.5 py-1.5 text-[var(--text)]">
+                {decisionNeeded}
+              </div>
+            )}
+            {!resultText && !brief && !decisionNeeded && items.length === 0 && (
+              <span className="text-[var(--muted)]">Ops brief connected — awaiting triage data.</span>
+            )}
+            {items.length > 0 && (
               <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
                 {items.slice(0, 5).map((item, idx) => (
                   <li
@@ -140,14 +165,9 @@ export function OpsBriefWidget({ title = 'Ops Brief' }: { title?: string }) {
                     <span className="font-medium text-[var(--text)]">
                       {String(item.title ?? item.label ?? item.name ?? `Brief item ${idx + 1}`)}
                     </span>
-                    {item.detail ? (
-                      <span className="ml-2 text-[var(--muted)]">{String(item.detail)}</span>
-                    ) : null}
                   </li>
                 ))}
               </ul>
-            ) : (
-              !summary && <span className="text-[var(--muted)]">Ops brief connected — no active alerts.</span>
             )}
           </div>
         )}
@@ -206,13 +226,14 @@ export function TechTreeWidget({ title = 'Tech Tree' }: { title?: string }) {
     : Array.isArray(state.data?.tracks)
       ? (state.data.tracks as Array<Record<string, unknown>>)
       : []
+  const unlockedCount = nodes.filter((n) => n.unlocked === true || n.status === 'unlocked').length
 
   return (
     <div className="hub-card" data-testid="widget-tech-tree">
       <WidgetHeader
         title={title}
         icon={<GitBranch size={14} className="text-[var(--accent)]" aria-hidden="true" />}
-        href="/tech-tree"
+        href="/harness"
         onReload={() => setTick((t) => t + 1)}
       />
       <div className="p-3 text-xs">
@@ -223,22 +244,33 @@ export function TechTreeWidget({ title = 'Tech Tree' }: { title?: string }) {
             Standby ({state.error})
           </span>
         ) : nodes.length === 0 ? (
-          <span className="text-[var(--muted)]">Tech tree connected — no unlocked milestones reported yet.</span>
+          <span className="text-[var(--muted)]">Tech tree connected — no nodes reported yet.</span>
         ) : (
           <div className="flex flex-col gap-1.5">
-            {nodes.slice(0, 6).map((n, idx) => (
-              <div
-                key={String(n.id ?? idx)}
-                className="flex items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 py-1.5"
-              >
-                <span className="truncate font-medium text-[var(--text)]">
-                  {String(n.title ?? n.name ?? n.label ?? `Node ${idx + 1}`)}
-                </span>
-                <span className="shrink-0 font-mono text-[10px] uppercase text-[var(--accent)]">
-                  {String(n.status ?? n.tier ?? 'active')}
-                </span>
-              </div>
-            ))}
+            <div className="text-[10.5px] font-mono text-[var(--muted)]">
+              {unlockedCount} / {nodes.length} unlocked
+            </div>
+            {nodes.slice(0, 6).map((n, idx) => {
+              const isUnlocked = n.unlocked === true || n.status === 'unlocked'
+              const statusLabel = isUnlocked ? 'unlocked' : String(n.status ?? 'locked')
+              return (
+                <div
+                  key={String(n.id ?? idx)}
+                  className="flex items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 py-1.5"
+                >
+                  <span className="truncate font-medium text-[var(--text)]">
+                    {String(n.title ?? n.name ?? n.label ?? n.pack_id ?? `Node ${idx + 1}`)}
+                  </span>
+                  <span
+                    className={`shrink-0 font-mono text-[10px] uppercase ${
+                      isUnlocked ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                    }`}
+                  >
+                    {statusLabel}
+                  </span>
+                </div>
+              )
+            })}
           </div>
         )}
       </div>
@@ -273,13 +305,11 @@ export function DecisionCardsWidget() {
 export function SubagentChatWidget({ title = 'Subagent Chat' }: { title?: string }) {
   const [tick, setTick] = useState(0)
   const state = useJsonWidget<Record<string, unknown>>('/api/v1/chat/subagents', tick)
-  const threads = Array.isArray(state.data?.threads)
-    ? (state.data.threads as Array<Record<string, unknown>>)
-    : Array.isArray(state.data?.messages)
-      ? (state.data.messages as Array<Record<string, unknown>>)
-      : Array.isArray(state.data?.items)
-        ? (state.data.items as Array<Record<string, unknown>>)
-        : []
+  const streams = Array.isArray(state.data?.streams)
+    ? (state.data.streams as Array<Record<string, unknown>>)
+    : Array.isArray(state.data?.threads)
+      ? (state.data.threads as Array<Record<string, unknown>>)
+      : []
 
   return (
     <div className="hub-card" data-testid="widget-subagent-chat">
@@ -296,23 +326,41 @@ export function SubagentChatWidget({ title = 'Subagent Chat' }: { title?: string
           <span className="text-[var(--muted)]" data-status={state.status ?? 'offline'}>
             Standby ({state.error})
           </span>
-        ) : threads.length === 0 ? (
-          <span className="text-[var(--muted)]">Subagent feed live — no active subagent messages yet.</span>
+        ) : streams.length === 0 ? (
+          <span className="text-[var(--muted)]">Subagent feed live — no active streams yet.</span>
         ) : (
           <div className="flex flex-col gap-1.5">
-            {threads.slice(0, 5).map((m, idx) => (
-              <div
-                key={String(m.id ?? idx)}
-                className="flex flex-col gap-0.5 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 py-1.5"
-              >
-                <span className="font-mono text-[10.5px] font-semibold text-[var(--accent)]">
-                  {String(m.agent ?? m.sender ?? m.title ?? `subagent-${idx + 1}`)}
-                </span>
-                <span className="truncate text-[var(--text)]">
-                  {String(m.text ?? m.summary ?? m.preview ?? 'Connected')}
-                </span>
-              </div>
-            ))}
+            {streams.slice(0, 5).map((stream, idx) => {
+              const messages = Array.isArray(stream.messages)
+                ? (stream.messages as Array<Record<string, unknown>>)
+                : []
+              const latest = messages.length > 0 ? messages[messages.length - 1] : null
+              const agentLabel = String(
+                stream.subagentName ?? stream.parentAgentName ?? stream.agent ?? `subagent-${idx + 1}`,
+              )
+              const statusLabel = String(stream.status ?? 'unmeasured')
+              const previewText = latest?.text
+                ? String(latest.text)
+                : typeof stream.reason === 'string' && stream.reason
+                  ? stream.reason
+                  : `${messages.length} messages`
+              return (
+                <div
+                  key={String(stream.id ?? idx)}
+                  className="flex flex-col gap-0.5 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 py-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-mono text-[10.5px] font-semibold text-[var(--accent)]">
+                      {agentLabel}
+                    </span>
+                    <span className="shrink-0 font-mono text-[10px] uppercase text-[var(--muted)]">
+                      {statusLabel}
+                    </span>
+                  </div>
+                  <span className="truncate text-[var(--text)]">{previewText}</span>
+                </div>
+              )
+            })}
           </div>
         )}
       </div>
@@ -323,10 +371,10 @@ export function SubagentChatWidget({ title = 'Subagent Chat' }: { title?: string
 export function ScreensWallWidget({ title = 'Screens Wall' }: { title?: string }) {
   const [tick, setTick] = useState(0)
   const state = useJsonWidget<Record<string, unknown>>('/api/v1/screens/wall', tick)
-  const screens = Array.isArray(state.data?.screens)
-    ? (state.data.screens as Array<Record<string, unknown>>)
-    : Array.isArray(state.data?.tiles)
-      ? (state.data.tiles as Array<Record<string, unknown>>)
+  const screens = Array.isArray(state.data?.tiles)
+    ? (state.data.tiles as Array<Record<string, unknown>>)
+    : Array.isArray(state.data?.screens)
+      ? (state.data.screens as Array<Record<string, unknown>>)
       : []
 
   return (
@@ -348,17 +396,27 @@ export function ScreensWallWidget({ title = 'Screens Wall' }: { title?: string }
           <span className="text-[var(--muted)]">Screen wall online — 0 active remote displays attached.</span>
         ) : (
           <div className="grid grid-cols-2 gap-2">
-            {screens.slice(0, 6).map((s, idx) => (
-              <div
-                key={String(s.id ?? idx)}
-                className="flex items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 py-2"
-              >
-                <span className="truncate font-medium text-[var(--text)]">
-                  {String(s.title ?? s.label ?? s.id ?? `Screen ${idx + 1}`)}
-                </span>
-                <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]" />
-              </div>
-            ))}
+            {screens.slice(0, 6).map((s, idx) => {
+              const status = String(s.status ?? 'unmeasured')
+              const dotClass =
+                status === 'live'
+                  ? 'bg-[var(--live)]'
+                  : status === 'idle'
+                    ? 'bg-[var(--warn)]'
+                    : 'bg-[var(--muted)] opacity-60'
+              return (
+                <div
+                  key={String(s.id ?? idx)}
+                  data-screen-status={status}
+                  className="flex items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 py-2"
+                >
+                  <span className="truncate font-medium text-[var(--text)]">
+                    {String(s.laneLabel ?? s.agentName ?? s.title ?? s.label ?? s.id ?? `Screen ${idx + 1}`)}
+                  </span>
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${dotClass}`} title={status} aria-label={status} />
+                </div>
+              )
+            })}
           </div>
         )}
       </div>
@@ -370,8 +428,12 @@ export function DictionaryWidget({ title = 'Dictionary' }: { title?: string }) {
   const [query, setQuery] = useState('')
   const [tick, setTick] = useState(0)
   const url = `/api/v1/dictionary?page=1${query.trim() ? `&q=${encodeURIComponent(query.trim())}` : ''}`
-  const state = useJsonWidget<{ items?: Array<Record<string, unknown>>; total?: number }>(url, tick)
-  const items = Array.isArray(state.data?.items) ? state.data.items : []
+  const state = useJsonWidget<{ cards?: Array<Record<string, unknown>>; items?: Array<Record<string, unknown>>; total?: number }>(url, tick)
+  const items = Array.isArray(state.data?.cards)
+    ? state.data.cards
+    : Array.isArray(state.data?.items)
+      ? state.data.items
+      : []
 
   return (
     <div className="hub-card" data-testid="widget-dictionary">

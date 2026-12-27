@@ -97,18 +97,22 @@ _PIPE_SHELL_RE = re.compile(
 
 _METADATA_HOSTS: frozenset[str] = frozenset({
     "169.254.169.254",
+    "fd00:ec2::254",
     "metadata.google.internal",
     "metadata.goog",
 })
 
 
 def is_safe_probe_url(url: str) -> bool:
-    """Reject cloud metadata endpoints and link-local addresses (SSRF guard)."""
+    """Reject cloud metadata endpoints, obfuscated numeric IPs, and link-local addresses (SSRF guard)."""
     parsed = urllib.parse.urlsplit(url)
     host = (parsed.hostname or "").strip().lower().rstrip(".")
     if not host:
         return False
     if host in _METADATA_HOSTS:
+        return False
+    # Reject integer/hex/octal obfuscated IPv4 hostnames (e.g. 2852039166 or 0xa9fea9fe).
+    if host.isdigit() or host.startswith("0x"):
         return False
     try:
         ip = ipaddress.ip_address(host)

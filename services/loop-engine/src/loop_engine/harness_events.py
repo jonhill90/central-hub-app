@@ -468,15 +468,20 @@ class HarnessEventsStore:
 
             if ack is None:
                 needs_ack = True
-            elif last_external is None:
-                needs_ack = False
-            elif ack["last_event_id"] and last_external["event_id"] == ack["last_event_id"]:
+            elif not external_events:
                 needs_ack = False
             else:
-                needs_ack = (
-                    last_external["recorded_at"] > ack["acked_at"]
-                    or last_external["occurred_at"] > ack["acked_at"]
+                has_newer_arrival = any(
+                    ev["event_id"] != ack["last_event_id"]
+                    and (ev["recorded_at"] > ack["acked_at"] or ev["occurred_at"] > ack["acked_at"])
+                    for ev in external_events
                 )
+                if has_newer_arrival:
+                    needs_ack = True
+                elif ack["last_event_id"] and last_external is not None and last_external["event_id"] == ack["last_event_id"]:
+                    needs_ack = False
+                else:
+                    needs_ack = False
 
             if needs_ack:
                 needs_ack_count += 1

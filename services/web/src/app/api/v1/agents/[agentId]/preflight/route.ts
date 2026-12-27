@@ -1,0 +1,42 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { REASONS, Refused, call, callDeps, configured } from '@/lib/loop-control'
+
+export const dynamic = 'force-dynamic'
+
+function refusalResponse(e: unknown): NextResponse {
+  if (e instanceof Refused) {
+    return NextResponse.json(
+      { error: e.detail ?? REASONS[e.reason], reason: e.reason },
+      { status: e.status, headers: { 'cache-control': 'no-store' } },
+    )
+  }
+  return NextResponse.json(
+    { error: REASONS.loop_api_error, reason: 'loop_api_error' },
+    { status: 502, headers: { 'cache-control': 'no-store' } },
+  )
+}
+
+export async function POST(
+  _req: NextRequest,
+  context: { params: Promise<{ agentId: string }> },
+): Promise<NextResponse> {
+  const { agentId } = await context.params
+  const env = process.env
+  if (!configured(env)) {
+    return NextResponse.json(
+      { error: 'loop-engine is not configured', configured: false },
+      { status: 503, headers: { 'cache-control': 'no-store' } },
+    )
+  }
+  try {
+    const a = await call(
+      `/api/v1/agents/${encodeURIComponent(agentId)}/preflight`,
+      {},
+      callDeps(env, {}),
+      'POST',
+    )
+    return NextResponse.json(a.body, { status: a.status, headers: { 'cache-control': 'no-store' } })
+  } catch (e) {
+    return refusalResponse(e)
+  }
+}

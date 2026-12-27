@@ -64,8 +64,42 @@ export function AgentAccessTab(props: AgentAccessTabProps) {
   return <AccessConsole key={props.profile.id} {...props} />
 }
 
+interface PreflightCheckItem {
+  id: string
+  label: string
+  status: 'pass' | 'warn' | 'untested'
+  detail: string
+  latencyMs: number | null
+}
+
+interface ChannelBinding {
+  channel_type: string
+  target: string
+  mode: 'read_only' | 'approval_gated' | 'notify' | 'full'
+  enabled: boolean
+  updated_at?: string
+}
+
+interface StopReceipt {
+  state: string
+  halted_boxes: number
+  audit_id?: string | null
+  recorded_at?: string | null
+  error?: string | null
+}
+
 function AccessConsole({ profile, stopState, onChangeStopState }: AgentAccessTabProps) {
   const [checkedAt, setCheckedAt] = useState<string | null>(null)
+  const [liveChecks, setLiveChecks] = useState<PreflightCheckItem[] | null>(null)
+  const [preflightBusy, setPreflightBusy] = useState(false)
+  const [preflightError, setPreflightError] = useState<string | null>(null)
+  const [stopBusy, setStopBusy] = useState(false)
+  const [stopReceipt, setStopReceipt] = useState<StopReceipt | null>(null)
+  const [channels, setChannels] = useState<ChannelBinding[]>([])
+  const [newChannelType, setNewChannelType] = useState('github')
+  const [newChannelTarget, setNewChannelTarget] = useState('')
+  const [newChannelMode, setNewChannelMode] = useState<ChannelBinding['mode']>('read_only')
+  const [channelStatus, setChannelStatus] = useState<string | null>(null)
   const [rolledBack, setRolledBack] = useState<string[]>([])
   const [agyStatus, setAgyStatus] = useState<AgyStatusResponse>(AGY_STATUS_OFFLINE)
   const [refreshingAgy, setRefreshingAgy] = useState(false)
@@ -75,10 +109,28 @@ function AccessConsole({ profile, stopState, onChangeStopState }: AgentAccessTab
     void fetchAgyStatus().then((status) => {
       if (active) setAgyStatus(status)
     })
+    fetch(`/api/v1/agents/${encodeURIComponent(profile.id)}/emergency-stop`, { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data || typeof data.state !== 'string') return
+        setStopReceipt({
+          state: data.state,
+          halted_boxes: Number(data.halted_boxes ?? 0),
+          recorded_at: data.updated_at ?? null,
+        })
+      })
+      .catch(() => {})
+    fetch(`/api/v1/agents/${encodeURIComponent(profile.id)}/channels`, { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data || !Array.isArray(data.channels)) return
+        setChannels(data.channels)
+      })
+      .catch(() => {})
     return () => {
       active = false
     }
-  }, [])
+  }, [profile.id])
 
   async function refreshAgy() {
     setRefreshingAgy(true)
@@ -87,6 +139,87 @@ function AccessConsole({ profile, stopState, onChangeStopState }: AgentAccessTab
     } finally {
       setRefreshingAgy(false)
     }
+  }
+
+  async function handleStopState(next: StopState) {
+    onChangeStopState(next)
+    setStopBusy(true)
+    setStopReceipt(null)
+    try {
+      const res = await fetch(`/api/v1/agents/${encodeURIComponent(profile.id)}/emergency-stop`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ state: next }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setStopReceipt({ state: next, halted_boxes: 0, error: data.error ?? `HTTP ${res.status}` })
+        return
+      }
+      setStopReceipt({
+        state: String(data.state ?? next),
+        halted_boxes: Number(data.halted_boxes ?? 0),
+        audit_id: data.audit_id ?? null,
+        recorded_at: data.recorded_at ?? null,
+      })
+    } catch {
+      setStopReceipt({ state: next, halted_boxes: 0, error: 'Request failed' })
+    } finally {
+      setStopBusy(false)
+    }
+  }
+
+  async function handlePreflight() {
+    setPreflightBusy(true)
+    setPreflightError(null)
+    try {
+      const res = await fetch(`/api/v1/agents/${encodeURIComponent(profile.id)}/preflight`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setPreflightError(data.error ?? `HTTP ${res.status}`)
+        return
+      }
+      if (Array.isArray(data.checks)) {
+        setLiveChecks(data.checks)
+      }
+      setCheckedAt(data.checked_at ? String(data.checked_at) : new Date().toISOString())
+    } catch {
+      setPreflightError('Preflight request failed')
+    } finally {
+      setPreflightBusy(false)
+    }
+  }
+
+  async function saveChannels(next: ChannelBinding[]) {
+    setChannelStatus('Saving…')
+    try {
+      const res = await fetch(`/api/v1/agents/${encodeURIComponent(profile.id)}/channels`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ channels: next }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setChannelStatus(data.error ?? `Error HTTP ${res.status}`)
+        return
+      }
+      setChannels(Array.isArray(data.channels) ? data.channels : next)
+      setChannelStatus('Saved')
+    } catch {
+      setChannelStatus('Failed to save channel bindings')
+    }
+  }
+
+  async function addChannelBinding() {
+    const target = newChannelTarget.trim()
+    if (!target) return
+    const next = [...channels, { channel_type: newChannelType.trim().toLowerCase(), target, mode: newChannelMode, enabled: true }]
+    setNewChannelTarget('')
+    await saveChannels(next)
   }
 
   const { identity, governance } = profile
@@ -112,17 +245,29 @@ function AccessConsole({ profile, stopState, onChangeStopState }: AgentAccessTab
           </div>
         )}
 
-        <Panel title="Emergency stop" meta={`Current: ${stopState}`}>
+        <Panel title="Emergency stop" meta={`Current: ${stopReceipt?.state ?? stopState}`}>
           <div className="apg-pad">
             <div className="apg-stop-controls" role="group" aria-label="Stop state">
               {STOP_BUTTONS.map((b) => (
-                <button key={b.id} type="button" className="apg-btn apg-btn-sm" aria-pressed={b.id === stopState} onClick={() => onChangeStopState(b.id)}>
+                <button
+                  key={b.id}
+                  type="button"
+                  className="apg-btn apg-btn-sm"
+                  aria-pressed={b.id === stopState}
+                  disabled={stopBusy}
+                  onClick={() => void handleStopState(b.id)}
+                >
                   {b.label}
                 </button>
               ))}
             </div>
             <span className="apg-muted">
-              {STOP_BUTTONS.find((b) => b.id === stopState)?.effect} This changes the profile view only. No runtime is signalled.
+              {STOP_BUTTONS.find((b) => b.id === stopState)?.effect}
+              {stopReceipt?.error
+                ? ` Backend error: ${stopReceipt.error}`
+                : stopReceipt?.audit_id
+                  ? ` Persisted (${stopReceipt.audit_id}, halted boxes: ${stopReceipt.halted_boxes}${stopReceipt.recorded_at ? ` at ${stopReceipt.recorded_at}` : ''}).`
+                  : ' Persisted via /api/v1/agents/:id/emergency-stop.'}
             </span>
           </div>
         </Panel>
@@ -153,14 +298,14 @@ function AccessConsole({ profile, stopState, onChangeStopState }: AgentAccessTab
 
         <Panel
           title="Preflight self-test"
-          meta={checkedAt ? `Simulated run at ${checkedAt}` : 'Not run in this view'}
+          meta={checkedAt ? `Live run at ${checkedAt}` : 'Not run yet'}
           tools={
-            <button type="button" className="apg-btn apg-btn-sm" onClick={() => setCheckedAt(new Date().toLocaleTimeString())}>
-              Run self-test
+            <button type="button" className="apg-btn apg-btn-sm" disabled={preflightBusy} onClick={() => void handlePreflight()}>
+              {preflightBusy ? 'Running…' : 'Run self-test'}
             </button>
           }
         >
-          {governance.preflightChecks.map((check) => (
+          {(liveChecks ?? governance.preflightChecks).map((check) => (
             <div key={check.id} className="apg-list-row">
               <span className="apg-state"><span className={`apg-dot ${CHECK_DOT[check.status]}`} />{check.label}</span>
               <span className="apg-grow apg-muted">{check.detail}</span>
@@ -172,7 +317,62 @@ function AccessConsole({ profile, stopState, onChangeStopState }: AgentAccessTab
               </span>
             </div>
           ))}
-          <div className="apg-card-foot">Simulated and non-mutating. It repeats the recorded results and probes nothing.</div>
+          <div className="apg-card-foot">
+            {preflightError
+              ? `Preflight error: ${preflightError}`
+              : liveChecks
+                ? 'Measured live against governance store, stop state, box tokens, and channel bindings.'
+                : 'Click Run self-test to execute live governance readiness checks and record an audit event.'}
+          </div>
+        </Panel>
+
+        <Panel title="Channel bindings" meta={channelStatus ?? `${channels.length} bound`}>
+          {channels.length === 0 && <div className="apg-list-row apg-muted">No channel bindings configured.</div>}
+          {channels.map((ch, idx) => (
+            <div key={`${ch.channel_type}:${ch.target}:${idx}`} className="apg-list-row">
+              <span className="apg-mono">{ch.channel_type}</span>
+              <span className="apg-grow">{ch.target}</span>
+              <span className="apg-badge">{ch.mode}</span>
+              <button
+                type="button"
+                className="apg-btn apg-btn-sm"
+                onClick={() => void saveChannels(channels.filter((_, i) => i !== idx))}
+              >
+                Remove
+              </button>
+            </div>
+          ))}
+          <div className="apg-pad" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            <input
+              type="text"
+              aria-label="Channel type"
+              value={newChannelType}
+              onChange={(e) => setNewChannelType(e.target.value)}
+              placeholder="github"
+              style={{ width: 120 }}
+            />
+            <input
+              type="text"
+              aria-label="Channel target"
+              value={newChannelTarget}
+              onChange={(e) => setNewChannelTarget(e.target.value)}
+              placeholder="#ops-alerts or repo"
+              style={{ flex: 1, minWidth: 160 }}
+            />
+            <select
+              aria-label="Channel mode"
+              value={newChannelMode}
+              onChange={(e) => setNewChannelMode(e.target.value as ChannelBinding['mode'])}
+            >
+              <option value="read_only">read_only</option>
+              <option value="approval_gated">approval_gated</option>
+              <option value="notify">notify</option>
+              <option value="full">full</option>
+            </select>
+            <button type="button" className="apg-btn apg-btn-sm" onClick={() => void addChannelBinding()}>
+              Add binding
+            </button>
+          </div>
         </Panel>
 
         <div style={twoColumns}>

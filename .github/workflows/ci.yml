@@ -97,6 +97,9 @@ jobs:
         run: python3 -I scripts/sync_bundled_graphs.py --check
       - name: 6-layer strict-FOSS pack admission gate (RB-0315)
         run: python3 scripts/check_pack_admission.py
+      - name: Passive real-PR ROTI telemetry collector (offline-safe no-op without HUB_API_URL)
+        continue-on-error: true
+        run: python3 scripts/record_pr_roti.py --base-ref HEAD~1 --head-ref HEAD
       - name: The web app's visual dictionary data is whole, 1,453 words and 996 PDF terms (spec 0055)
         run: python3 -I scripts/import_dictionary_data.py --check
       - name: The dictionary's ported notebook drawings are whole and hold nothing private, 13 packs (spec 0060)

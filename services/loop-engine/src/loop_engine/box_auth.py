@@ -90,11 +90,47 @@ def derive_key(bearer_token: str) -> bytes:
     return hmac.new(bearer_token.encode("utf-8"), DERIVE_LABEL, hashlib.sha256).digest()
 
 
+class BoxScopeEscalation(ValueError):
+    """Raised when a child token requests scopes outside its parent's scope set."""
+
+    def __init__(self, escalated: list[str], parent_scopes: list[str], requested_scopes: list[str]) -> None:
+        self.escalated = list(escalated)
+        self.parent_scopes = list(parent_scopes)
+        self.requested_scopes = list(requested_scopes)
+        super().__init__(
+            f"scope escalation denied: requested {', '.join(self.escalated)} "
+            f"not in parent scopes ({', '.join(self.parent_scopes)})"
+        )
+
+
 def check_scopes(scopes: Any) -> list[str]:
     if not isinstance(scopes, (list, tuple)) or not scopes or len(set(scopes)) != len(scopes) \
             or any(s not in SCOPES for s in scopes):
         raise ValueError(f"a box token's scopes are 1 or more of {', '.join(SCOPES)}, each once")
     return list(scopes)
+
+
+def attenuate_scopes(parent_scopes: Any, requested_scopes: Any) -> list[str]:
+    """Return strict intersection of requested_scopes within parent_scopes.
+
+    Raises BoxScopeEscalation if requested_scopes contains any scope absent from parent_scopes,
+    or ValueError if either list is invalid or the intersection is empty.
+    """
+    parent = check_scopes(parent_scopes)
+    if not isinstance(requested_scopes, (list, tuple)) or not requested_scopes:
+        raise ValueError("requested_scopes must be a non-empty list of scopes")
+    if len(set(requested_scopes)) != len(requested_scopes):
+        raise ValueError("requested_scopes must not contain duplicates")
+    if any(not isinstance(s, str) for s in requested_scopes):
+        raise ValueError("requested_scopes entries must be strings")
+    parent_set = set(parent)
+    escalated = [s for s in requested_scopes if s not in parent_set]
+    if escalated:
+        raise BoxScopeEscalation(escalated=escalated, parent_scopes=parent, requested_scopes=list(requested_scopes))
+    child = [s for s in requested_scopes if s in parent_set]
+    if not child:
+        raise ValueError("attenuated child scopes cannot be empty")
+    return child
 
 
 class BoxTokens:
@@ -156,6 +192,39 @@ class BoxTokens:
         with self._lock:
             self._by_box.setdefault(box_id, set()).add(claims["jti"])
         return f"{PREFIX}.{body}.{self._sign(body)}", claims
+
+    def mint_child(
+        self,
+        parent: str | Mapping[str, Any],
+        box_id: str,
+        *,
+        agent_id: str | None = None,
+        run_id: str | None = None,
+        requested_scopes: tuple[str, ...] | list[str] | None = None,
+        ttl: int | None = None,
+    ) -> tuple[str, dict]:
+        """Mint an attenuated child box token from a parent token string or verified claims dict.
+
+        Raises BoxScopeEscalation if requested_scopes includes any scope outside the parent's scopes.
+        """
+        parent_claims = self.verify(parent) if isinstance(parent, str) else dict(parent)
+        parent_scopes = parent_claims.get("scopes")
+        child_agent = agent_id if agent_id is not None else parent_claims.get("agent_id")
+        if not isinstance(child_agent, str):
+            raise ValueError("agent_id is required when parent claims omit it")
+        child_run = run_id if run_id is not None else parent_claims.get("run_id")
+        req = parent_scopes if requested_scopes is None else requested_scopes
+        child_scopes = attenuate_scopes(parent_scopes, req)
+        life = self.ttl if ttl is None else ttl
+        if type(life) is not int or not TTL_MIN <= life <= TTL_MAX:
+            raise ValueError(f"a box token lives {TTL_MIN} to {TTL_MAX} seconds")
+        parent_exp = parent_claims.get("exp")
+        if isinstance(parent_exp, int):
+            remaining = parent_exp - int(self._clock())
+            if remaining < TTL_MIN:
+                raise BoxTokenInvalid("expired")
+            life = min(life, remaining)
+        return self.mint(box_id, child_agent, run_id=child_run, scopes=child_scopes, ttl=life)
 
     def verify(self, token: str) -> dict:
         """The claims of a sound, current, unrevoked token, or BoxTokenInvalid."""

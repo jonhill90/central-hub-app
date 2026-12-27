@@ -306,6 +306,7 @@ import shlex
 import sys
 import tempfile
 import threading
+import time
 import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -367,7 +368,14 @@ from .box_templates import BoxTemplates, check_template_id
 from .box_live import EVENTS_DEFAULT, EVENTS_MAX, LIST_DEFAULT as BOXES_DEFAULT, LIST_MAX as BOXES_MAX
 from .box_live import ACTIVE as BOX_ACTIVE
 from .box_live import BoxController, BoxRefused, check_box_id
-from .box_auth import BoxTokenInvalid
+from .agent_governance import (
+    AgentGovernanceInvalid,
+    AgentGovernanceStore,
+    is_halting_state,
+    validate_agent_id as validate_gov_agent_id,
+    validate_stop_state_payload,
+)
+from .box_auth import BoxScopeEscalation, BoxTokenInvalid, BoxTokens, attenuate_scopes
 from .box_tty import TtySessions, check_session_id
 from .box_watch import WatchRelay
 from . import ws
@@ -895,6 +903,7 @@ def make_handler(
     pack_telemetry: PackTelemetryStore | None = None,
     pack_actions: PackActionExecutor | None = None,
     box_exec_runner: Callable[..., Any] | None = None,
+    agent_governance_factory: Callable[[], AgentGovernanceStore] | None = None,
     pg_dsn: str | None = None,
     pg_dsn_env: str | None = None,
 ) -> type:
@@ -1623,6 +1632,15 @@ def make_handler(
                 return self._receipt_run(method)
             if parts == ["api", "v1", "agents", "box-score"]:
                 return self._agent_box_score(method, url.query)
+            if parts == ["api", "v1", "boxes", "delegate"]:
+                return self._box_delegate(method)
+            if (
+                len(parts) == 5
+                and parts[:3] == ["api", "v1", "agents"]
+                and parts[3]
+                and parts[4] in ("anti-resume", "peer-reviews", "channels", "emergency-stop", "preflight", "governance-events")
+            ):
+                return self._agent_governance(method, urllib.parse.unquote(parts[3]), parts[4], url.query)
             if parts == ["api", "v1", "timings", "span"]:
                 return self._timing_span(method)
             if parts == ["api", "v1", "timings", "summary"]:
@@ -3123,6 +3141,309 @@ def make_handler(
                 )
             return self._send(200, result)
 
+        # --- W58-S1a: parent->child chbx1 scope attenuation & A11 governance -----------------------------------------
+
+        def _box_delegate(self, method: str) -> None:
+            if method != "POST":
+                raise _Refused(405, "method not allowed")
+            actor = self._verified_actor() or "operator"
+            body = self._body(limit=MAX_BODY)
+            parent_token = body.get("parent_token")
+            parent_scopes = body.get("parent_scopes")
+            requested_scopes = body.get("requested_scopes")
+            box_id = body.get("box_id")
+            agent_id = body.get("agent_id")
+            run_id = body.get("run_id")
+            ttl = body.get("ttl")
+
+            tokens = boxes.tokens
+            if tokens is None and isinstance(parent_scopes, list):
+                # Allow scope attenuation checks even when box token minting is off if parent_scopes given.
+                try:
+                    child_scopes = attenuate_scopes(parent_scopes, requested_scopes)
+                except BoxScopeEscalation as exc:
+                    audit_id = None
+                    if agent_governance_factory is not None and isinstance(agent_id, str) and agent_id.strip():
+                        with contextlib.closing(agent_governance_factory()) as store:
+                            ev = store.record_event(
+                                agent_id.strip(),
+                                "scope_escalation_denied",
+                                {
+                                    "box_id": box_id,
+                                    "escalated_scopes": exc.escalated,
+                                    "parent_scopes": exc.parent_scopes,
+                                    "requested_scopes": exc.requested_scopes,
+                                },
+                                actor=actor,
+                            )
+                            audit_id = ev["event_id"]
+                    return self._send(
+                        403,
+                        {
+                            "error": "scope_escalation",
+                            "detail": str(exc),
+                            "escalated_scopes": exc.escalated,
+                            "parent_scopes": exc.parent_scopes,
+                            "audit_id": audit_id,
+                        },
+                    )
+                except ValueError as exc:
+                    raise _Refused(400, str(exc)) from None
+                return self._send(
+                    200,
+                    {
+                        "box_id": box_id,
+                        "agent_id": agent_id,
+                        "scopes": child_scopes,
+                        "token": None,
+                        "attenuated": True,
+                    },
+                )
+
+            if tokens is None:
+                raise _Refused(503, "box tokens are disabled: start serve with LOOP_ENGINE_BOX_TOKENS=1")
+            if not isinstance(box_id, str) or not box_id:
+                raise _Refused(400, "box_id is required")
+            try:
+                if isinstance(parent_token, str) and parent_token:
+                    token, claims = tokens.mint_child(
+                        parent_token,
+                        box_id,
+                        agent_id=agent_id if isinstance(agent_id, str) else None,
+                        run_id=run_id if isinstance(run_id, str) else None,
+                        requested_scopes=requested_scopes,
+                        ttl=ttl if isinstance(ttl, int) else None,
+                    )
+                else:
+                    if not isinstance(parent_scopes, list):
+                        raise _Refused(400, "parent_token or parent_scopes is required")
+                    child_scopes = attenuate_scopes(parent_scopes, requested_scopes)
+                    if not isinstance(agent_id, str) or not agent_id:
+                        raise _Refused(400, "agent_id is required when using parent_scopes")
+                    token, claims = tokens.mint(
+                        box_id,
+                        agent_id,
+                        run_id=run_id if isinstance(run_id, str) else None,
+                        scopes=child_scopes,
+                        ttl=ttl if isinstance(ttl, int) else None,
+                    )
+            except BoxScopeEscalation as exc:
+                audit_id = None
+                if agent_governance_factory is not None and isinstance(agent_id, str) and agent_id.strip():
+                    with contextlib.closing(agent_governance_factory()) as store:
+                        ev = store.record_event(
+                            agent_id.strip(),
+                            "scope_escalation_denied",
+                            {
+                                "box_id": box_id,
+                                "escalated_scopes": exc.escalated,
+                                "parent_scopes": exc.parent_scopes,
+                                "requested_scopes": exc.requested_scopes,
+                            },
+                            actor=actor,
+                        )
+                        audit_id = ev["event_id"]
+                return self._send(
+                    403,
+                    {
+                        "error": "scope_escalation",
+                        "detail": str(exc),
+                        "escalated_scopes": exc.escalated,
+                        "parent_scopes": exc.parent_scopes,
+                        "audit_id": audit_id,
+                    },
+                )
+            except BoxTokenInvalid as exc:
+                return self._send(401, {"error": f"box_token_{exc.code}"})
+            except ValueError as exc:
+                raise _Refused(400, str(exc)) from None
+            return self._send(
+                201,
+                {
+                    "token": token,
+                    "claims": claims,
+                    "scopes": claims["scopes"],
+                    "attenuated": True,
+                },
+            )
+
+        def _agent_governance(self, method: str, raw_agent_id: str, sub: str, query: str) -> None:
+            if agent_governance_factory is None:
+                raise _Refused(503, "agent governance store is off: serve was started without agent_governance_factory")
+            try:
+                agent_id = validate_gov_agent_id(raw_agent_id)
+            except AgentGovernanceInvalid as exc:
+                raise _Refused(400, str(exc)) from None
+            actor = self._verified_actor() or "operator"
+
+            if sub == "anti-resume":
+                if method == "GET":
+                    with contextlib.closing(agent_governance_factory()) as store:
+                        items = store.list_anti_resume(agent_id)
+                    return self._send(200, {"agent_id": agent_id, "items": items, "count": len(items)})
+                if method == "POST":
+                    body = self._body(limit=MAX_BODY)
+                    try:
+                        with contextlib.closing(agent_governance_factory()) as store:
+                            item = store.add_anti_resume(agent_id, body, actor=actor)
+                    except AgentGovernanceInvalid as exc:
+                        raise _Refused(422, str(exc)) from None
+                    return self._send(201, {"item": item})
+                raise _Refused(405, "method not allowed")
+
+            if sub == "peer-reviews":
+                if method == "GET":
+                    with contextlib.closing(agent_governance_factory()) as store:
+                        items = store.list_peer_reviews(agent_id)
+                    return self._send(200, {"agent_id": agent_id, "reviews": items, "count": len(items)})
+                if method == "POST":
+                    body = self._body(limit=MAX_BODY)
+                    try:
+                        with contextlib.closing(agent_governance_factory()) as store:
+                            review = store.add_peer_review(agent_id, body, actor=actor)
+                    except AgentGovernanceInvalid as exc:
+                        raise _Refused(422, str(exc)) from None
+                    return self._send(201, {"review": review})
+                raise _Refused(405, "method not allowed")
+
+            if sub == "channels":
+                if method == "GET":
+                    with contextlib.closing(agent_governance_factory()) as store:
+                        channels = store.list_channels(agent_id)
+                    return self._send(200, {"agent_id": agent_id, "channels": channels, "count": len(channels)})
+                if method == "PUT":
+                    body = self._body(limit=MAX_BODY)
+                    try:
+                        with contextlib.closing(agent_governance_factory()) as store:
+                            channels = store.replace_channels(agent_id, body, actor=actor)
+                    except AgentGovernanceInvalid as exc:
+                        raise _Refused(422, str(exc)) from None
+                    return self._send(200, {"agent_id": agent_id, "channels": channels, "count": len(channels)})
+                raise _Refused(405, "method not allowed")
+
+            if sub == "emergency-stop":
+                if method == "GET":
+                    with contextlib.closing(agent_governance_factory()) as store:
+                        state = store.get_stop_state(agent_id)
+                    return self._send(200, state)
+                if method == "POST":
+                    body = self._body(limit=MAX_BODY)
+                    try:
+                        next_state = validate_stop_state_payload(body)
+                    except AgentGovernanceInvalid as exc:
+                        raise _Refused(422, str(exc)) from None
+                    halted_boxes = 0
+                    if is_halting_state(next_state) and workbench_factory is not None:
+                        try:
+                            with contextlib.closing(workbench_factory()) as wb:
+                                active = boxes.list_boxes(wb, agent_id=agent_id, limit=50).get("boxes", [])
+                                for bx in active:
+                                    if bx.get("status") in BOX_ACTIVE:
+                                        try:
+                                            boxes.stop(wb, bx["box_id"], actor=actor)
+                                            ttys.close_box(bx["box_id"])
+                                            halted_boxes += 1
+                                        except Exception:
+                                            pass
+                        except Exception:
+                            pass
+                    with contextlib.closing(agent_governance_factory()) as store:
+                        result = store.set_stop_state(agent_id, next_state, halted_boxes=halted_boxes, actor=actor)
+                    return self._send(200, result)
+                raise _Refused(405, "method not allowed")
+
+            if sub == "preflight":
+                if method != "POST":
+                    raise _Refused(405, "method not allowed")
+                # Drain any optional JSON body so HTTP/1.1 keep-alive sockets stay synchronized.
+                if int(self.headers.get("Content-Length") or 0) > 0:
+                    self._body()
+                checks: list[dict[str, Any]] = []
+
+                t0 = time.monotonic()
+                gov_ok = True
+                stop_info: dict[str, Any] = {"state": "running"}
+                channels: list[dict[str, Any]] = []
+                anti_resume: list[dict[str, Any]] = []
+                with contextlib.closing(agent_governance_factory()) as store:
+                    stop_info = store.get_stop_state(agent_id)
+                    channels = store.list_channels(agent_id)
+                    anti_resume = store.list_anti_resume(agent_id)
+                checks.append(
+                    {
+                        "id": "governance_store",
+                        "label": "Governance store reachable",
+                        "status": "pass" if gov_ok else "warn",
+                        "detail": f"stop_state={stop_info['state']}, exclusions={len(anti_resume)}",
+                        "latencyMs": round((time.monotonic() - t0) * 1000, 2),
+                    }
+                )
+
+                t1 = time.monotonic()
+                stop_ok = not is_halting_state(stop_info["state"])
+                checks.append(
+                    {
+                        "id": "emergency_stop",
+                        "label": "Emergency stop clear",
+                        "status": "pass" if stop_ok else "warn",
+                        "detail": f"Current state: {stop_info['state']}",
+                        "latencyMs": round((time.monotonic() - t1) * 1000, 2),
+                    }
+                )
+
+                t2 = time.monotonic()
+                box_status = "pass" if boxes.tokens is not None else "warn"
+                box_detail = "chbx1 tokens enabled" if boxes.tokens is not None else "chbx1 tokens disabled"
+                checks.append(
+                    {
+                        "id": "scope_tokens",
+                        "label": "Box token attenuation",
+                        "status": box_status,
+                        "detail": box_detail,
+                        "latencyMs": round((time.monotonic() - t2) * 1000, 2),
+                    }
+                )
+
+                t3 = time.monotonic()
+                enabled_channels = sum(1 for c in channels if c.get("enabled"))
+                checks.append(
+                    {
+                        "id": "channel_bindings",
+                        "label": "Channel bindings",
+                        "status": "pass" if enabled_channels > 0 else "untested",
+                        "detail": f"{enabled_channels} enabled / {len(channels)} total",
+                        "latencyMs": round((time.monotonic() - t3) * 1000, 2),
+                    }
+                )
+
+                all_ok = all(c["status"] == "pass" for c in checks if c["id"] in ("governance_store", "emergency_stop"))
+                with contextlib.closing(agent_governance_factory()) as store:
+                    ev = store.record_event(
+                        agent_id,
+                        "preflight_run",
+                        {"ok": all_ok, "check_count": len(checks)},
+                        actor=actor,
+                    )
+                return self._send(
+                    200,
+                    {
+                        "agent_id": agent_id,
+                        "checked_at": ev["recorded_at"],
+                        "audit_id": ev["event_id"],
+                        "ok": all_ok,
+                        "checks": checks,
+                    },
+                )
+
+            if sub == "governance-events":
+                if method != "GET":
+                    raise _Refused(405, "method not allowed")
+                with contextlib.closing(agent_governance_factory()) as store:
+                    events = store.list_events(agent_id=agent_id, limit=50)
+                return self._send(200, {"agent_id": agent_id, "events": events, "count": len(events)})
+
+            raise _Refused(404, "not found")
+
         # --- end-to-end step timing & bottleneck detection (W28-S2) ---------------------------------------------------
 
         def _timing_span(self, method: str) -> None:
@@ -4610,6 +4931,7 @@ def make_server(
     pack_telemetry: PackTelemetryStore | None = None,
     pack_actions: PackActionExecutor | None = None,
     box_exec_runner: Callable[..., Any] | None = None,
+    agent_governance_factory: Callable[[], AgentGovernanceStore] | None = None,
     pg_dsn: str | None = None,
     pg_dsn_env: str | None = None,
 ) -> ThreadingHTTPServer:
@@ -4649,6 +4971,7 @@ def make_server(
                      pack_telemetry=pack_telemetry,
                      pack_actions=pack_actions,
                      box_exec_runner=box_exec_runner,
+                     agent_governance_factory=agent_governance_factory,
                      pg_dsn=pg_dsn,
                      pg_dsn_env=pg_dsn_env),
     )

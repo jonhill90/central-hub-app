@@ -1218,6 +1218,73 @@ CREATE TABLE IF NOT EXISTS loop.run_receipts (
 CREATE INDEX IF NOT EXISTS idx_run_receipts_bucket ON loop.run_receipts (agent_id, task_class, config_hash, id);
 CREATE INDEX IF NOT EXISTS idx_run_receipts_agent_task ON loop.run_receipts (agent_id, task_class, id DESC);
 
+-- W58-S1a: A11 Agent Governance & automatic canary calibration runs (mirroring pg_stores.py).
+CREATE TABLE IF NOT EXISTS loop.canary_runs (
+  id                   BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  canary_id            TEXT NOT NULL UNIQUE,
+  agent_id             TEXT NOT NULL,
+  task_class           TEXT NOT NULL,
+  previous_config_hash TEXT,
+  config_hash          TEXT NOT NULL,
+  trigger_reason       TEXT NOT NULL,
+  status               TEXT NOT NULL,
+  sample_size          INTEGER NOT NULL DEFAULT 0,
+  recorded_at          TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_canary_runs_agent ON loop.canary_runs (agent_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS loop.agent_anti_resume (
+  id             TEXT PRIMARY KEY,
+  agent_id       TEXT NOT NULL,
+  domain         TEXT NOT NULL,
+  reason         TEXT NOT NULL,
+  counter_check  TEXT NOT NULL DEFAULT '',
+  hard_exclusion INTEGER NOT NULL DEFAULT 0,
+  created_by     TEXT NOT NULL,
+  created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_anti_resume_agent ON loop.agent_anti_resume (agent_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS loop.agent_peer_reviews (
+  id              TEXT PRIMARY KEY,
+  agent_id        TEXT NOT NULL,
+  reviewer_id     TEXT NOT NULL,
+  reviewer_family TEXT NOT NULL DEFAULT 'unknown',
+  artifact_hash   TEXT NOT NULL,
+  verdict         TEXT NOT NULL,
+  summary         TEXT NOT NULL,
+  created_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_peer_reviews_agent ON loop.agent_peer_reviews (agent_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS loop.agent_channel_bindings (
+  agent_id     TEXT NOT NULL,
+  channel_type TEXT NOT NULL,
+  target       TEXT NOT NULL,
+  mode         TEXT NOT NULL,
+  enabled      INTEGER NOT NULL DEFAULT 1,
+  updated_at   TEXT NOT NULL,
+  PRIMARY KEY (agent_id, channel_type, target)
+);
+
+CREATE TABLE IF NOT EXISTS loop.agent_stop_states (
+  agent_id     TEXT PRIMARY KEY,
+  state        TEXT NOT NULL,
+  halted_boxes INTEGER NOT NULL DEFAULT 0,
+  updated_by   TEXT NOT NULL,
+  updated_at   TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS loop.agent_governance_events (
+  event_id    TEXT PRIMARY KEY,
+  agent_id    TEXT NOT NULL,
+  event_type  TEXT NOT NULL,
+  detail_json TEXT NOT NULL,
+  actor       TEXT NOT NULL,
+  recorded_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gov_events_agent ON loop.agent_governance_events (agent_id, recorded_at DESC);
+
 CREATE TABLE IF NOT EXISTS loop.studio_room_layouts (
   room_id      TEXT PRIMARY KEY,
   revision     INTEGER NOT NULL,
@@ -1488,7 +1555,8 @@ BEGIN
     GRANT SELECT ON loop.loop_preferences, loop.loop_decision_cards, loop.intake_items, loop.intake_events,
       loop.capability_gaps, loop.step_timing_spans, loop.pr_roti_records, loop.ops_brief_nodes,
       loop.ops_brief_edges, loop.ops_brief_candidates, loop.run_receipts, loop.tool_mastery_cards,
-      loop.trigger_events TO facts_reader;
+      loop.trigger_events, loop.canary_runs, loop.agent_anti_resume, loop.agent_peer_reviews,
+      loop.agent_channel_bindings, loop.agent_stop_states, loop.agent_governance_events TO facts_reader;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_loader') THEN
     GRANT SELECT, INSERT, UPDATE ON loop.work_tasks TO facts_loader;
@@ -1523,9 +1591,11 @@ BEGIN
       loop.intake_events, loop.capability_gaps, loop.harness_events, loop.harness_thread_acks, loop.box_exec_audit,
       loop.step_timing_spans, loop.pr_roti_records, loop.ops_brief_nodes, loop.ops_brief_edges,
       loop.ops_brief_candidates, loop.run_receipts, loop.studio_room_layouts, loop.studio_room_history,
-      loop.tool_mastery_cards, loop.trigger_events TO facts_loader;
+      loop.tool_mastery_cards, loop.trigger_events, loop.canary_runs, loop.agent_anti_resume,
+      loop.agent_peer_reviews, loop.agent_channel_bindings, loop.agent_stop_states,
+      loop.agent_governance_events TO facts_loader;
     GRANT USAGE, SELECT ON SEQUENCE loop.pr_roti_records_id_seq, loop.run_receipts_id_seq,
-      loop.studio_room_history_id_seq TO facts_loader;
+      loop.studio_room_history_id_seq, loop.canary_runs_id_seq TO facts_loader;
   END IF;
 END
 $$;

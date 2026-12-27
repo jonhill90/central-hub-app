@@ -27,7 +27,28 @@ export interface AgentExperienceTabProps {
   onSelectTab: (tab: ProfileTab) => void
 }
 
-const VERDICT_BADGE = { PASS: 'apg-badge-green', WARN: 'apg-badge-amber', FLAG: 'apg-badge-red' } as const
+const VERDICT_BADGE = { PASS: 'apg-badge-green', WARN: 'apg-badge-amber', FLAG: 'apg-badge-red', FAIL: 'apg-badge-red' } as const
+
+interface PersistedAntiResume {
+  id: string
+  domain: string
+  failure_mode?: string
+  reason: string
+  counter_check?: string
+  hard_exclusion: boolean
+  created_by?: string
+  created_at?: string
+}
+
+interface PersistedPeerReview {
+  id: string
+  reviewer_id: string
+  reviewer_family: string
+  artifact_hash: string
+  verdict: 'PASS' | 'WARN' | 'FLAG' | 'FAIL'
+  summary: string
+  created_at?: string
+}
 
 const pct = (value: number | null, sampleSize: number) =>
   value === null ? (sampleSize < 50 ? 'unmeasured (n<50)' : 'unmeasured') : `${value}%`
@@ -81,6 +102,17 @@ export function AgentExperienceTab({ profile, onSelectTab }: AgentExperienceTabP
   const [rotiState, setRotiState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [liveBoxScore, setLiveBoxScore] = useState<BoxScoreRow[] | null>(null)
   const [boxScoreState, setBoxScoreState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [liveAntiResume, setLiveAntiResume] = useState<PersistedAntiResume[]>([])
+  const [arDomain, setArDomain] = useState('')
+  const [arReason, setArReason] = useState('')
+  const [arHard, setArHard] = useState(false)
+  const [arError, setArError] = useState<string | null>(null)
+  const [livePeerReviews, setLivePeerReviews] = useState<PersistedPeerReview[]>([])
+  const [prReviewer, setPrReviewer] = useState('')
+  const [prHash, setPrHash] = useState('')
+  const [prVerdict, setPrVerdict] = useState<'PASS' | 'WARN' | 'FLAG' | 'FAIL'>('PASS')
+  const [prSummary, setPrSummary] = useState('')
+  const [prError, setPrError] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
@@ -107,10 +139,86 @@ export function AgentExperienceTab({ profile, onSelectTab }: AgentExperienceTabP
         if (!active) return
         setBoxScoreState('error')
       })
+    fetch(`/api/v1/agents/${encodeURIComponent(profile.id)}/anti-resume`, { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data || !Array.isArray(data.items)) return
+        setLiveAntiResume(data.items)
+      })
+      .catch(() => {})
+    fetch(`/api/v1/agents/${encodeURIComponent(profile.id)}/peer-reviews`, { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data || !Array.isArray(data.reviews)) return
+        setLivePeerReviews(data.reviews)
+      })
+      .catch(() => {})
     return () => {
       active = false
     }
   }, [profile.id])
+
+  async function submitAntiResume() {
+    setArError(null)
+    if (!arDomain.trim()) {
+      setArError('Domain / failure mode is required.')
+      return
+    }
+    try {
+      const res = await fetch(`/api/v1/agents/${encodeURIComponent(profile.id)}/anti-resume`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          domain: arDomain.trim(),
+          reason: arReason.trim() || arDomain.trim(),
+          counter_check: arReason.trim(),
+          hard_exclusion: arHard,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setArError(data.error ?? `HTTP ${res.status}`)
+        return
+      }
+      if (data.item) setLiveAntiResume((prev) => [data.item, ...prev])
+      setArDomain('')
+      setArReason('')
+      setArHard(false)
+    } catch {
+      setArError('Failed to save exclusion.')
+    }
+  }
+
+  async function submitPeerReview() {
+    setPrError(null)
+    if (!prReviewer.trim() || !prHash.trim() || !prSummary.trim()) {
+      setPrError('Reviewer, artifact hash, and summary are required.')
+      return
+    }
+    try {
+      const res = await fetch(`/api/v1/agents/${encodeURIComponent(profile.id)}/peer-reviews`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          reviewer_id: prReviewer.trim(),
+          artifact_hash: prHash.trim(),
+          verdict: prVerdict,
+          summary: prSummary.trim(),
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setPrError(data.error ?? `HTTP ${res.status}`)
+        return
+      }
+      if (data.review) setLivePeerReviews((prev) => [data.review, ...prev])
+      setPrReviewer('')
+      setPrHash('')
+      setPrSummary('')
+    } catch {
+      setPrError('Failed to save peer review.')
+    }
+  }
 
   const displayedBoxScore =
     liveBoxScore && liveBoxScore.length > 0 ? liveBoxScore : boxScore
@@ -283,7 +391,20 @@ export function AgentExperienceTab({ profile, onSelectTab }: AgentExperienceTabP
               <h3 className="apg-panel-title">Known failure modes and hard exclusions</h3>
               <span className="apg-panel-meta">Anti-resume</span>
             </div>
-            {antiResume.length === 0 && <div className="apg-list-row apg-muted">None recorded. This is not proof of none.</div>}
+            {liveAntiResume.length === 0 && antiResume.length === 0 && (
+              <div className="apg-list-row apg-muted">None recorded. This is not proof of none.</div>
+            )}
+            {liveAntiResume.map((item) => (
+              <div key={item.id} className="apg-list-row" style={{ alignItems: 'flex-start' }}>
+                <div className="apg-grow">
+                  <strong>{item.domain}</strong>
+                  <div className="apg-muted">{item.reason}</div>
+                </div>
+                <span className={`apg-badge ${item.hard_exclusion ? 'apg-badge-red' : 'apg-badge-amber'}`}>
+                  {item.hard_exclusion ? 'Hard exclusion' : 'Known failure'}
+                </span>
+              </div>
+            ))}
             {antiResume.map((item) => (
               <div key={item.id} className="apg-list-row" style={{ alignItems: 'flex-start' }}>
                 <div className="apg-grow">
@@ -295,14 +416,56 @@ export function AgentExperienceTab({ profile, onSelectTab }: AgentExperienceTabP
                 </span>
               </div>
             ))}
+            <div className="apg-pad" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                <input
+                  type="text"
+                  aria-label="Exclusion domain"
+                  placeholder="Domain or failure mode"
+                  value={arDomain}
+                  onChange={(e) => setArDomain(e.target.value)}
+                  style={{ flex: 1, minWidth: 140 }}
+                />
+                <input
+                  type="text"
+                  aria-label="Exclusion reason"
+                  placeholder="Reason / counter-check"
+                  value={arReason}
+                  onChange={(e) => setArReason(e.target.value)}
+                  style={{ flex: 1, minWidth: 140 }}
+                />
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <label className="apg-muted" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <input type="checkbox" checked={arHard} onChange={(e) => setArHard(e.target.checked)} />
+                  Hard exclusion
+                </label>
+                <button type="button" className="apg-btn apg-btn-sm" onClick={() => void submitAntiResume()}>
+                  Add exclusion
+                </button>
+                {arError && <span style={{ color: 'var(--danger)', fontSize: 12 }}>{arError}</span>}
+              </div>
+            </div>
           </section>
 
           <section className="apg-panel is-static" aria-label="Artifact-backed peer reviews">
             <div className="apg-panel-head">
               <h3 className="apg-panel-title">Artifact-backed peer reviews</h3>
-              <span className="apg-panel-meta">Presentation only</span>
+              <span className="apg-panel-meta">Hash-verified</span>
             </div>
-            {peerReviews.length === 0 && <div className="apg-list-row apg-muted">No peer reviews.</div>}
+            {livePeerReviews.length === 0 && peerReviews.length === 0 && (
+              <div className="apg-list-row apg-muted">No peer reviews.</div>
+            )}
+            {livePeerReviews.map((r) => (
+              <div key={r.id} className="apg-list-row" style={{ alignItems: 'flex-start' }}>
+                <div className="apg-grow" style={{ overflowWrap: 'anywhere' }}>
+                  <strong>{r.reviewer_id}</strong> <span className="apg-muted">{r.reviewer_family} · {r.created_at ?? 'recorded'}</span>
+                  <div>{r.summary}</div>
+                  <span className="apg-mono apg-muted">{r.artifact_hash}</span>
+                </div>
+                <span className={`apg-badge ${VERDICT_BADGE[r.verdict]}`}>{r.verdict}</span>
+              </div>
+            ))}
             {peerReviews.map((r) => (
               <div key={r.id} className="apg-list-row" style={{ alignItems: 'flex-start' }}>
                 <div className="apg-grow" style={{ overflowWrap: 'anywhere' }}>
@@ -315,7 +478,51 @@ export function AgentExperienceTab({ profile, onSelectTab }: AgentExperienceTabP
                 <span className={`apg-badge ${VERDICT_BADGE[r.verdict]}`}>{r.verdict}</span>
               </div>
             ))}
-            <div className="apg-card-foot">Reviews are shown for reading. They do not grant access or change routing.</div>
+            <div className="apg-pad" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                <input
+                  type="text"
+                  aria-label="Reviewer ID"
+                  placeholder="Reviewer ID"
+                  value={prReviewer}
+                  onChange={(e) => setPrReviewer(e.target.value)}
+                  style={{ flex: 1, minWidth: 110 }}
+                />
+                <input
+                  type="text"
+                  aria-label="Artifact hash"
+                  placeholder="PR/commit/incident hash"
+                  value={prHash}
+                  onChange={(e) => setPrHash(e.target.value)}
+                  style={{ flex: 1, minWidth: 140 }}
+                />
+                <select
+                  aria-label="Review verdict"
+                  value={prVerdict}
+                  onChange={(e) => setPrVerdict(e.target.value as 'PASS' | 'WARN' | 'FLAG' | 'FAIL')}
+                >
+                  <option value="PASS">PASS</option>
+                  <option value="WARN">WARN</option>
+                  <option value="FLAG">FLAG</option>
+                  <option value="FAIL">FAIL</option>
+                </select>
+              </div>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <input
+                  type="text"
+                  aria-label="Review summary"
+                  placeholder="Summary of verified artifact"
+                  value={prSummary}
+                  onChange={(e) => setPrSummary(e.target.value)}
+                  style={{ flex: 1 }}
+                />
+                <button type="button" className="apg-btn apg-btn-sm" onClick={() => void submitPeerReview()}>
+                  Add review
+                </button>
+              </div>
+              {prError && <span style={{ color: 'var(--danger)', fontSize: 12 }}>{prError}</span>}
+            </div>
+            <div className="apg-card-foot">Reviews require a non-empty artifact hash and persist to /api/v1/agents/:id/peer-reviews.</div>
           </section>
         </div>
       </div>

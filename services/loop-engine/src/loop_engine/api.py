@@ -381,9 +381,11 @@ from .reachability import c1_egress, provider_c1_egress
 from .chat_threads import check_thread_id, create_thread, list_threads, thread_detail, thread_filters, update_thread
 from .marketplace import catalog as skills_catalog, marketplace
 from .agy_adapter import _MODEL_RE as AGY_MODEL_RE, get_conversations as agy_get_conversations, get_status as agy_get_status
+from .pack_actions import PackActionError, PackActionExecutor, list_pack_actions
 from .pack_telemetry import PackTelemetryError, PackTelemetryStore
 from .preferences import PreferencesStore
 from .packs import PackNotFoundError, PackValidationError, get_pack, list_pack_widgets, list_packs
+from .validator import summary as graph_summary, validate_graph
 from .tech_tree import TechTreeError, evaluate_tech_tree
 from .workbench import HARNESSES, SLUG as WORKBENCH_SLUG
 from .harness_dispatch import (
@@ -446,6 +448,7 @@ from .prompt_compiler import PromptCompilerInvalid, compile_prompt
 from .pg_stores import PgStoreFactory
 from .studio_api import StudioLayoutInvalid, StudioLayoutStore, StudioWidgetNotFound
 from .trigger_bus import TriggerBus, TriggerBusInvalid
+from .trigger_subscribers import TriggerSubscriberManager, register_production_subscribers
 from .leases import LIST_MAX as LEASES_MAX
 from .leases import SynergyRefused
 from .synergy import SynergyStore
@@ -853,16 +856,29 @@ def make_handler(
     intake_factory: Callable[[], IntakeStore] | None = None,
     mastery_factory: Callable[[], ToolMasteryStore] | None = None,
     trigger_bus: TriggerBus | None = None,
+    trigger_subscribers: TriggerSubscriberManager | None = None,
     box_score_factory: Callable[[], BoxScoreStore] | None = None,
     step_timing_factory: Callable[[], StepTimingStore] | None = None,
     pr_roti_factory: Callable[[], PrRotiStore] | None = None,
     pack_telemetry: PackTelemetryStore | None = None,
+    pack_actions: PackActionExecutor | None = None,
     box_exec_runner: Callable[..., Any] | None = None,
     pg_dsn: str | None = None,
     pg_dsn_env: str | None = None,
 ) -> type:
     boxes = box_controller if box_controller is not None else BoxController()
     telemetry = pack_telemetry if pack_telemetry is not None else PackTelemetryStore()
+    action_executor = pack_actions if pack_actions is not None else PackActionExecutor()
+    if trigger_subscribers is not None:
+        subscribers: TriggerSubscriberManager | None = trigger_subscribers
+    elif trigger_bus is not None:
+        subscribers = register_production_subscribers(
+            trigger_bus,
+            dispatcher=dispatcher,
+            timing_factory=step_timing_factory,
+        )
+    else:
+        subscribers = None
     _pg_env_name = pg_dsn_env or "LOOP_ENGINE_PG_DSN"
     pg_stores = (
         PgStoreFactory(pg_dsn=pg_dsn, env_name=_pg_env_name)
@@ -1092,12 +1108,14 @@ def make_handler(
             if self._worker_only:
                 self.close_connection = True
                 return self._send(403, {"error": "the worker token reaches the harness worker routes only"})
-            if url.path == "/graphs":
-                if method != "GET":
-                    raise _Refused(405, "method not allowed")
+            if url.path in ("/graphs", "/api/v1/graphs"):
                 if url.query:
-                    raise _Refused(400, "GET /graphs takes no query")
-                return self._graphs()
+                    raise _Refused(400, f"{method} {url.path} takes no query")
+                if method == "GET":
+                    return self._graphs()
+                if method == "POST" and url.path == "/api/v1/graphs":
+                    return self._save_graph(self._body())
+                raise _Refused(405, "method not allowed")
             if parts == ["graphs", "compose"] and method == "POST":
                 return self._compose(self._body())
             if parts[:1] == ["graphs"] and len(parts) >= 2:
@@ -1109,6 +1127,19 @@ def make_handler(
                     raise _Refused(404, "no such graph: serve was started without --graphs-dir")
                 # The whole rest of the path is the name, so a '/' in it is refused (400) as '%2F' is.
                 return self._send(200, dispatcher.topology(urllib.parse.unquote("/".join(parts[1:]))))
+            if parts in (["triggers", "subscriptions"], ["api", "v1", "triggers", "subscriptions"]):
+                return self._triggers_subscriptions(method, url.query)
+            if parts in (["triggers", "test-fire"], ["api", "v1", "triggers", "test-fire"]):
+                return self._triggers_test_fire(method)
+            if parts[:1] == ["packs"] and len(parts) >= 2:
+                if len(parts) == 2 and parts[1] == "actions":
+                    return self._pack_actions_list(method, None, url.query)
+                if len(parts) == 3 and parts[2] == "actions":
+                    return self._pack_actions_list(method, urllib.parse.unquote(parts[1]), url.query)
+                if len(parts) == 4 and parts[2] == "actions":
+                    return self._pack_action_exec(
+                        method, urllib.parse.unquote(parts[1]), urllib.parse.unquote(parts[3]), url.query
+                    )
             if url.path == "/pressure":
                 if method != "GET":
                     raise _Refused(405, "method not allowed")
@@ -1116,6 +1147,14 @@ def make_handler(
                     raise _Refused(400, "GET /pressure takes no query")
                 return self._send(200, PRESSURE_OFF if dispatcher is None else dispatcher.pressure_status())
             if parts[:3] == ["api", "v1", "packs"]:
+                if len(parts) == 4 and parts[3] == "actions":
+                    return self._pack_actions_list(method, None, url.query)
+                if len(parts) == 5 and parts[4] == "actions":
+                    return self._pack_actions_list(method, urllib.parse.unquote(parts[3]), url.query)
+                if len(parts) == 6 and parts[4] == "actions":
+                    return self._pack_action_exec(
+                        method, urllib.parse.unquote(parts[3]), urllib.parse.unquote(parts[5]), url.query
+                    )
                 if method != "GET":
                     raise _Refused(405, "method not allowed")
                 if url.query:
@@ -1712,6 +1751,134 @@ def make_handler(
             if dispatcher is None:
                 return self._send(200, {"graphs": [], "graphs_dir_configured": False, "live_enabled": False})
             self._send(200, {"graphs": dispatcher.catalog(), "graphs_dir_configured": True, "live_enabled": live_enabled})
+
+        def _save_graph(self, body: Any) -> None:
+            if dispatcher is None:
+                raise _Refused(503, "graphs directory is not configured: serve was started without --graphs-dir")
+            if not isinstance(body, dict):
+                raise _Refused(400, "body must be a JSON object")
+            raw_filename = body.get("filename")
+            graph_data = body.get("graph") if isinstance(body.get("graph"), dict) and "nodes" in body["graph"] else body
+            if not isinstance(graph_data, dict):
+                raise _Refused(400, "graph definition must be a JSON object")
+            errors = validate_graph(graph_data)
+            if errors:
+                return self._send(
+                    400,
+                    {
+                        "error": "graph validation failed",
+                        "valid": False,
+                        "errors": [e.to_dict() for e in errors[:50]],
+                    },
+                )
+            base_name = raw_filename if isinstance(raw_filename, str) and raw_filename.strip() else None
+            if base_name is None:
+                for key in ("id", "name", "graph"):
+                    val = graph_data.get(key)
+                    if isinstance(val, str) and val.strip():
+                        base_name = val.strip()
+                        break
+            if not base_name:
+                raise _Refused(400, "graph must include a non-empty 'filename', 'id', or 'name'")
+            slug = re.sub(r"[^a-z0-9._-]+", "-", base_name.lower()).strip("-._")
+            if not slug:
+                raise _Refused(400, "invalid graph filename")
+            if not slug.endswith(".json"):
+                slug = f"{slug}.json"
+            if "/" in slug or "\\" in slug or ".." in slug or len(slug) > 128:
+                raise _Refused(400, "invalid graph filename")
+            target = (dispatcher.root / slug).resolve()
+            if target.parent != dispatcher.root:
+                raise _Refused(400, "graph filename escapes graphs_dir")
+            tmp_path = target.with_suffix(".json.tmp")
+            tmp_path.write_text(json.dumps(graph_data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            os.replace(tmp_path, target)
+            return self._send(
+                201,
+                {
+                    "saved": True,
+                    "valid": True,
+                    "file": slug,
+                    "id": graph_data.get("id") or slug[:-5],
+                    "summary": graph_summary(graph_data),
+                },
+            )
+
+        def _pack_actions_list(self, method: str, pack_id: str | None, query: str) -> None:
+            if method != "GET":
+                raise _Refused(405, "method not allowed")
+            if query:
+                raise _Refused(400, "GET packs actions takes no query")
+            try:
+                result = list_pack_actions(pack_id)
+            except PackActionError as exc:
+                return self._send(exc.status_code, exc.to_dict())
+            return self._send(200, result)
+
+        def _pack_action_exec(self, method: str, pack_id: str, action: str, query: str) -> None:
+            if method != "POST":
+                raise _Refused(405, "method not allowed")
+            if query:
+                raise _Refused(400, "POST pack action takes no query")
+            body = self._body(limit=MAX_BODY) if self.headers.get("Content-Length", "0") not in ("", "0") else {}
+            if not isinstance(body, dict):
+                raise _Refused(400, "body must be a JSON object")
+            if "params" in body and set(body) <= {"params"}:
+                params = body["params"]
+            else:
+                params = body
+            if params is None:
+                params = {}
+            if not isinstance(params, dict):
+                raise _Refused(400, "params must be a JSON object")
+            actor = self.headers.get(ACTOR_HEADER) or None
+            try:
+                receipt = action_executor.execute(pack_id, action, params, actor=actor)
+            except PackActionError as exc:
+                return self._send(exc.status_code, exc.to_dict())
+            return self._send(200, receipt)
+
+        def _triggers_subscriptions(self, method: str, query: str) -> None:
+            if self.headers.get("Content-Length", "0") not in ("", "0"):
+                self.close_connection = True
+            if method != "GET":
+                raise _Refused(405, "method not allowed")
+            if subscribers is None:
+                raise _Refused(503, "trigger subscribers are off: serve was started without a trigger bus")
+            params = urllib.parse.parse_qs(query, keep_blank_values=True)
+            unknown = set(params) - {"event_type", "recent_limit"}
+            if unknown or any(len(v) != 1 for v in params.values()):
+                raise _Refused(400, "the query takes event_type and recent_limit, once each")
+            event_type = params.get("event_type", [None])[0]
+            recent_limit = _int(params["recent_limit"][0], "recent_limit", 1, 200) if "recent_limit" in params else 25
+            try:
+                result = subscribers.list_subscriptions(event_type=event_type, recent_limit=recent_limit)
+            except TriggerBusInvalid as exc:
+                raise _Refused(400, str(exc)) from None
+            return self._send(200, result)
+
+        def _triggers_test_fire(self, method: str) -> None:
+            if method != "POST":
+                raise _Refused(405, "method not allowed")
+            if subscribers is None:
+                raise _Refused(503, "trigger subscribers are off: serve was started without a trigger bus")
+            actor = self._verified_actor()
+            body = self._body(limit=MAX_BODY)
+            if not isinstance(body, dict):
+                raise _Refused(400, "body must be a JSON object")
+            extra = set(body) - {"event_type", "payload", "idempotency_key"}
+            if extra:
+                raise _Refused(400, "unknown fields are not allowed")
+            try:
+                result = subscribers.test_fire(
+                    body.get("event_type"),  # type: ignore[arg-type]
+                    body.get("payload"),
+                    actor=actor,
+                    idempotency_key=body.get("idempotency_key"),
+                )
+            except TriggerBusInvalid as exc:
+                raise _Refused(400, str(exc)) from None
+            return self._send(200, result)
 
         def _detail(self, run_id: str) -> None:
             with contextlib.closing(store_factory()) as store:
@@ -4128,9 +4295,12 @@ def make_server(
     intake_factory: Callable[[], IntakeStore] | None = None,
     mastery_factory: Callable[[], ToolMasteryStore] | None = None,
     trigger_bus: TriggerBus | None = None,
+    trigger_subscribers: TriggerSubscriberManager | None = None,
     box_score_factory: Callable[[], BoxScoreStore] | None = None,
     step_timing_factory: Callable[[], StepTimingStore] | None = None,
     pr_roti_factory: Callable[[], PrRotiStore] | None = None,
+    pack_telemetry: PackTelemetryStore | None = None,
+    pack_actions: PackActionExecutor | None = None,
     box_exec_runner: Callable[..., Any] | None = None,
     pg_dsn: str | None = None,
     pg_dsn_env: str | None = None,
@@ -4165,7 +4335,11 @@ def make_server(
                      connector_executor, scheduler, tty_sessions, watch_relay, marketplace_import,
                      signals_factory, signal_transport, signal_system1, synergy_factory, mcp_token, intake_factory,
                      mastery_factory, trigger_bus,
-                     box_score_factory, step_timing_factory, pr_roti_factory,
+                     trigger_subscribers=trigger_subscribers,
+                     box_score_factory=box_score_factory, step_timing_factory=step_timing_factory,
+                     pr_roti_factory=pr_roti_factory,
+                     pack_telemetry=pack_telemetry,
+                     pack_actions=pack_actions,
                      box_exec_runner=box_exec_runner,
                      pg_dsn=pg_dsn,
                      pg_dsn_env=pg_dsn_env),

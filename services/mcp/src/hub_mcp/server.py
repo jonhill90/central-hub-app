@@ -581,12 +581,22 @@ def pack_inspect(pack_id: str) -> dict:
     return connector_bridge.inspect_pack(pack_id)
 
 
+def pack_action(pack_id: str, action: str, params: dict | None = None) -> dict:
+    """Execute one allowlisted callable action for a core integration pack
+    (POST /api/v1/packs/<pack_id>/actions/<action>) and return its scrubbed audit receipt.
+
+    Registered only when HUB_MCP_CONNECTORS_ENABLED=1.
+    """
+    return connector_bridge.run_pack_action(pack_id, action, params)
+
+
 if connector_bridge.enabled():
     mcp.tool()(connector_list)
     mcp.tool()(connector_catalog)
     mcp.tool()(connector_read)
     mcp.tool()(pack_list)
     mcp.tool()(pack_inspect)
+    mcp.tool()(pack_action)
 
 
 # Opt-in Research & Signal Radar tools, registered only with HUB_MCP_SIGNALS_ENABLED=1 (signals.py), preserving the

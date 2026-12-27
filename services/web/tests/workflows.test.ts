@@ -3,12 +3,32 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { parse } from 'yaml'
 
-// Spec 0004 requirements 5 and 6: workflow files grant no package writes and
-// read no secret; every action is pinned by full sha; every base image by digest.
+// Spec 0004 requirements 5 and 6 + Spec 0117 (D-0040): workflow files read no
+// secret, pin every action by full sha and every base image by digest, and grant
+// packages: write ONLY inside a job strictly gated on push to refs/heads/main
+// (never top-level, never on pull_request).
 
 export function workflowProblems(text: string): string[] {
   const out: string[] = []
-  if (/packages:\s*write/.test(text)) out.push('grants packages: write')
+  if (/packages:\s*write/.test(text)) {
+    const doc = parse(text) as {
+      permissions?: Record<string, unknown>
+      jobs?: Record<string, { if?: unknown; permissions?: Record<string, unknown> }>
+    } | null
+    const topHasPkgWrite = doc?.permissions?.packages === 'write'
+    const jobs = doc?.jobs && typeof doc.jobs === 'object' ? Object.values(doc.jobs) : []
+    const pkgWriteJobs = jobs.filter((j) => j?.permissions?.packages === 'write')
+    const allMainPushOnly =
+      !topHasPkgWrite &&
+      pkgWriteJobs.length > 0 &&
+      pkgWriteJobs.every(
+        (j) =>
+          typeof j.if === 'string' &&
+          j.if.includes("github.event_name == 'push'") &&
+          j.if.includes("github.ref == 'refs/heads/main'"),
+      )
+    if (!allMainPushOnly) out.push('grants packages: write')
+  }
   if (/secrets\./.test(text)) out.push('reads a secret')
   for (const m of text.matchAll(/^\s*-?\s*uses:\s*(\S+)/gm)) {
     if (!/@[0-9a-f]{40}(\s|$)/.test(m[1] + ' ')) out.push(`action not pinned by sha: ${m[1]}`)

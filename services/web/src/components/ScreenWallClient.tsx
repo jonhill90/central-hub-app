@@ -2,7 +2,8 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { Maximize2, Monitor, Shield } from 'lucide-react'
+import { Hand, Maximize2, Monitor, Shield, TerminalSquare } from 'lucide-react'
+import { BoxTerminal } from '@/components/BoxTerminal'
 import { DevMockBadge, useDevMock } from '@/components/control/DevMockContext'
 import { Modal } from '@/components/ui/Modal'
 import {
@@ -58,6 +59,23 @@ function summarizeTiles(tiles: ScreenTile[]) {
   )
 }
 
+function extractBoxId(tile: ScreenTile): string | null {
+  if (tile.id.startsWith('tile-box-')) {
+    const id = tile.id.slice('tile-box-'.length).trim()
+    return id || null
+  }
+  return null
+}
+
+function isTileVerifiedLive(tile: ScreenTile): boolean {
+  return tile.provenance === 'measured_live' && tile.session_active !== false
+}
+
+function getVerifiedEmbedUrl(tile: ScreenTile): string | null {
+  if (!isTileVerifiedLive(tile)) return null
+  return isSafeEmbedUrl(tile.embedUrl ?? tile.embed_url)
+}
+
 export function ScreenWallClient({ initialData }: ScreenWallClientProps) {
   const { devMock, fixtures } = useDevMock()
   const [data, setData] = useState<ScreenWallResponse>(initialData)
@@ -65,6 +83,16 @@ export function ScreenWallClient({ initialData }: ScreenWallClientProps) {
   const [selectedId, setSelectedId] = useState<string | null>(initialData.tiles[0]?.id ?? null)
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
+  const [openTerminals, setOpenTerminals] = useState<Record<string, boolean>>({})
+  const [takeovers, setTakeovers] = useState<Record<string, boolean>>({})
+
+  function toggleTerminal(id: string) {
+    setOpenTerminals((prev) => ({ ...prev, [id]: !prev[id] }))
+  }
+
+  function toggleTakeover(id: string) {
+    setTakeovers((prev) => ({ ...prev, [id]: !prev[id] }))
+  }
 
   const activeTiles: ScreenTile[] = devMock ? fixtures.screensWall.tiles : data.tiles
   const summary = devMock ? summarizeTiles(activeTiles) : data.provenance_summary
@@ -80,7 +108,7 @@ export function ScreenWallClient({ initialData }: ScreenWallClientProps) {
     modeFilter === 'all' ? activeTiles : activeTiles.filter((tile) => inferScreenMode(tile) === modeFilter)
   const selectedTile = visibleTiles.find((t) => t.id === selectedId) ?? visibleTiles[0] ?? null
   const expandedTile = expandedId ? activeTiles.find((t) => t.id === expandedId) ?? null : null
-  const expandedEmbedUrl = expandedTile ? isSafeEmbedUrl(expandedTile.embedUrl ?? expandedTile.embed_url) : null
+  const expandedEmbedUrl = expandedTile ? getVerifiedEmbedUrl(expandedTile) : null
 
   async function refreshWall() {
     if (refreshing) return
@@ -300,21 +328,103 @@ export function ScreenWallClient({ initialData }: ScreenWallClientProps) {
                     {tile.previewLines.slice(-4).join('\n') || 'No preview lines available.'}
                   </pre>
                 </button>
-                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                  <button
-                    type="button"
-                    className="apg-btn apg-btn-sm"
-                    data-testid={`screen-expand-${tile.id}`}
-                    onClick={() => {
-                      setSelectedId(tile.id)
-                      setExpandedId(tile.id)
-                    }}
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                  >
-                    <Maximize2 size={12} aria-hidden="true" />
-                    <span>Expand</span>
-                  </button>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                    <span
+                      data-testid={`screen-readiness-${tile.id}`}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        padding: '2px 6px',
+                        borderRadius: 999,
+                        fontSize: 10.5,
+                        fontWeight: 600,
+                        border: `1px solid ${isTileVerifiedLive(tile) ? 'var(--accent)' : 'var(--warn)'}`,
+                        color: isTileVerifiedLive(tile) ? 'var(--accent)' : 'var(--warn)',
+                        background: isTileVerifiedLive(tile) ? 'var(--accent-soft)' : 'var(--warn-bg)',
+                      }}
+                    >
+                      {isTileVerifiedLive(tile) ? 'Verified Live' : 'Offline / Unreachable'}
+                    </span>
+                    {takeovers[tile.id] && (
+                      <span
+                        data-testid={`screen-takeover-badge-${tile.id}`}
+                        style={{
+                          padding: '2px 6px',
+                          borderRadius: 999,
+                          fontSize: 10.5,
+                          fontWeight: 600,
+                          border: '1px solid var(--info)',
+                          color: 'var(--info)',
+                          background: 'var(--info-bg)',
+                        }}
+                      >
+                        Human Control Active
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {tileMode === 'terminal' && (
+                      <button
+                        type="button"
+                        className="apg-btn apg-btn-sm"
+                        data-testid={`screen-terminal-toggle-${tile.id}`}
+                        aria-pressed={Boolean(openTerminals[tile.id])}
+                        onClick={() => toggleTerminal(tile.id)}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                      >
+                        <TerminalSquare size={12} aria-hidden="true" />
+                        <span>{openTerminals[tile.id] ? 'Close Terminal' : 'Open Terminal'}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="apg-btn apg-btn-sm"
+                      data-testid={`screen-delegate-${tile.id}`}
+                      aria-pressed={Boolean(takeovers[tile.id])}
+                      onClick={() => toggleTakeover(tile.id)}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                    >
+                      <Hand size={12} aria-hidden="true" />
+                      <span>{takeovers[tile.id] ? 'Release takeover' : 'Take over (delegate_human)'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="apg-btn apg-btn-sm"
+                      data-testid={`screen-expand-${tile.id}`}
+                      onClick={() => {
+                        setSelectedId(tile.id)
+                        setExpandedId(tile.id)
+                      }}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                    >
+                      <Maximize2 size={12} aria-hidden="true" />
+                      <span>Expand</span>
+                    </button>
+                  </div>
                 </div>
+                {tileMode === 'terminal' && openTerminals[tile.id] && (
+                  <div data-testid={`screen-terminal-pane-${tile.id}`}>
+                    {extractBoxId(tile) ? (
+                      <BoxTerminal boxId={extractBoxId(tile)!} onClose={() => toggleTerminal(tile.id)} />
+                    ) : (
+                      <p
+                        className="apg-muted"
+                        style={{
+                          margin: 0,
+                          padding: 10,
+                          borderRadius: 6,
+                          border: '1px solid var(--border)',
+                          background: 'var(--bg)',
+                          fontSize: 12,
+                        }}
+                      >
+                        Offline / Unreachable: no active agent-box PTY is attached to this tile. Start a running box or connect ttyd to enable interactive shell input.
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             )
           })}
@@ -396,7 +506,53 @@ export function ScreenWallClient({ initialData }: ScreenWallClientProps) {
               </button>
             </div>
           </div>
-          <div className="apg-pad">
+          <div className="apg-pad" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+              <span
+                style={{
+                  padding: '2px 8px',
+                  borderRadius: 999,
+                  fontSize: 11,
+                  fontWeight: 600,
+                  border: `1px solid ${isTileVerifiedLive(selectedTile) ? 'var(--accent)' : 'var(--warn)'}`,
+                  color: isTileVerifiedLive(selectedTile) ? 'var(--accent)' : 'var(--warn)',
+                  background: isTileVerifiedLive(selectedTile) ? 'var(--accent-soft)' : 'var(--warn-bg)',
+                }}
+              >
+                {isTileVerifiedLive(selectedTile) ? 'Verified Live' : 'Offline / Unreachable'}
+              </span>
+              <button
+                type="button"
+                className="apg-btn apg-btn-sm"
+                aria-pressed={Boolean(takeovers[selectedTile.id])}
+                onClick={() => toggleTakeover(selectedTile.id)}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+              >
+                <Hand size={12} aria-hidden="true" />
+                <span>{takeovers[selectedTile.id] ? 'Release takeover' : 'Take over (delegate_human)'}</span>
+              </button>
+            </div>
+            {inferScreenMode(selectedTile) === 'terminal' && extractBoxId(selectedTile) ? (
+              <BoxTerminal boxId={extractBoxId(selectedTile)!} />
+            ) : getVerifiedEmbedUrl(selectedTile) ? (
+              <iframe
+                title={`${selectedTile.agentName} interactive transport`}
+                src={getVerifiedEmbedUrl(selectedTile)!}
+                sandbox="allow-scripts allow-forms"
+                loading="lazy"
+                style={{
+                  width: '100%',
+                  height: 360,
+                  border: '1px solid var(--border)',
+                  borderRadius: 6,
+                  background: 'var(--bg)',
+                }}
+              />
+            ) : (
+              <p className="apg-muted" style={{ margin: 0, fontSize: 12.5 }}>
+                Transport offline or unverified. Connect a live {inferProviderLabel(selectedTile)} session with a verified HTTPS/loopback embed URL to enable interactive control.
+              </p>
+            )}
             <pre
               style={{
                 margin: 0,

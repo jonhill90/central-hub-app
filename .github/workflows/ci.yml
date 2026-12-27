@@ -536,6 +536,34 @@ jobs:
           echo "$out" | grep -q '^playwright: ready '
           echo "$out" | grep -qx 'self-check: ok'
           docker run --rm --read-only --tmpfs /tmp --tmpfs /workspace:mode=1777 --cap-drop ALL --security-opt no-new-privileges --entrypoint /usr/local/bin/agent-box-ui-gate agent-box-playwright:ci --dry-run | grep -q '"status": "dry_run"'
+  publish-box-watch:
+    needs: [changes, agent-box]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.agent_box == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    defaults:
+      run:
+        working-directory: services/agent-box
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build and push central-hub-box-watch to GHCR (main push only)
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          IMAGE_REPO: ghcr.io/jonhill90/central-hub-box-watch
+        run: |
+          set -euo pipefail
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          sha_tag="${IMAGE_REPO}:${{ github.sha }}"
+          main_tag="${IMAGE_REPO}:main"
+          docker build -f Dockerfile.watch -t "$sha_tag" -t "$main_tag" .
+          docker push "$sha_tag"
+          docker push "$main_tag"
+          digest="$(docker inspect --format='{{index .RepoDigests 0}}' "$sha_tag")"
+          echo "pushed=${digest}" | tee -a "$GITHUB_STEP_SUMMARY"
   hub-mcp:
     needs: changes
     if: needs.changes.outputs.hub_mcp == 'true'

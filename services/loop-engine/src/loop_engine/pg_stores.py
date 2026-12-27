@@ -2362,6 +2362,53 @@ class PgBoxScoreStore(_PgBase):
             for r in rows
         ]
 
+    def update_canary_status(
+        self,
+        canary_id: str,
+        status: str,
+        *,
+        sample_size: int | None = None,
+    ) -> dict[str, Any] | None:
+        """Update a ``loop.canary_runs`` row status (``triggered``, ``running``, ``passed``, ``failed``)."""
+        allowed_statuses = ("triggered", "running", "passed", "failed")
+        norm_status = str(status).strip().lower()
+        if norm_status not in allowed_statuses:
+            raise BoxScoreInvalid(f"canary status must be one of {', '.join(allowed_statuses)}")
+        with self._tx():
+            if sample_size is not None:
+                cur = self._exec(
+                    "UPDATE loop.canary_runs SET status = %s, sample_size = %s WHERE canary_id = %s",
+                    (norm_status, max(0, int(sample_size)), canary_id),
+                )
+            else:
+                cur = self._exec(
+                    "UPDATE loop.canary_runs SET status = %s WHERE canary_id = %s",
+                    (norm_status, canary_id),
+                )
+            if cur.rowcount == 0:
+                return None
+            r = self._exec(
+                """
+                SELECT canary_id, agent_id, task_class, previous_config_hash,
+                       config_hash, trigger_reason, status, sample_size, recorded_at
+                FROM loop.canary_runs WHERE canary_id = %s
+                """,
+                (canary_id,),
+            ).fetchone()
+        if r is None:
+            return None
+        return {
+            "canary_id": r["canary_id"],
+            "agent_id": r["agent_id"],
+            "task_class": r["task_class"],
+            "previous_config_hash": r["previous_config_hash"],
+            "config_hash": r["config_hash"],
+            "trigger_reason": r["trigger_reason"],
+            "status": r["status"],
+            "sample_size": int(r["sample_size"]),
+            "recorded_at": r["recorded_at"],
+        }
+
     def get_box_scores(
         self,
         *,

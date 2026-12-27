@@ -920,6 +920,7 @@ def make_handler(
             trigger_bus,
             dispatcher=dispatcher,
             timing_factory=step_timing_factory,
+            governance_factory=agent_governance_factory,
         )
     else:
         subscribers = None
@@ -2128,12 +2129,34 @@ def make_handler(
             verified = self._verified_actor()
             if dispatcher is None:
                 raise _Refused(403, DISPATCH_OFF)
+            gov_agent = body.get("agent_id")
+            gov_domain = body.get("domain")
+            if not isinstance(gov_agent, str):
+                with contextlib.closing(store_factory()) as store:
+                    existing_run = store.get_run(run_id)
+                if existing_run is not None and isinstance(existing_run.inputs, dict):
+                    gov_agent = existing_run.inputs.get("agent_id")
+                    if not isinstance(gov_domain, str):
+                        gov_domain = existing_run.inputs.get("domain")
+            if not self._check_governance_gate(gov_agent, domain=gov_domain if isinstance(gov_domain, str) else None):
+                return
             started = dispatcher.resume(run_id, body, actor=verified)
             self._send(202, started, {"Location": f"/runs/{run_id}"})
 
         def _fork(self, run_id: str, body: dict) -> None:
             if dispatcher is None:
                 raise _Refused(403, DISPATCH_OFF)
+            gov_agent = body.get("agent_id")
+            gov_domain = body.get("domain")
+            if not isinstance(gov_agent, str):
+                with contextlib.closing(store_factory()) as store:
+                    existing_run = store.get_run(run_id)
+                if existing_run is not None and isinstance(existing_run.inputs, dict):
+                    gov_agent = existing_run.inputs.get("agent_id")
+                    if not isinstance(gov_domain, str):
+                        gov_domain = existing_run.inputs.get("domain")
+            if not self._check_governance_gate(gov_agent, domain=gov_domain if isinstance(gov_domain, str) else None):
+                return
             forked = dispatcher.fork(run_id, body)
             self._send(202 if forked["started"] else 201, forked, {"Location": f"/runs/{forked['run_id']}"})
 
@@ -3242,10 +3265,19 @@ def make_handler(
             ttl = body.get("ttl")
             allowed_hosts = body.get("allowed_hosts")
 
-            if not self._check_governance_gate(agent_id):
-                return
-
             tokens = boxes.tokens
+            effective_agent_id = agent_id
+            if (not isinstance(effective_agent_id, str) or not effective_agent_id.strip()) and tokens is not None and isinstance(parent_token, str) and parent_token:
+                try:
+                    parent_claims = tokens.verify(parent_token)
+                    effective_agent_id = parent_claims.get("agent_id")
+                except BoxTokenInvalid:
+                    pass
+            if not self._check_governance_gate(effective_agent_id):
+                return
+            if isinstance(agent_id, str) and agent_id.strip() and agent_id != effective_agent_id:
+                if not self._check_governance_gate(agent_id):
+                    return
             if tokens is None and isinstance(parent_scopes, list):
                 # Allow scope attenuation checks even when box token minting is off if parent_scopes given.
                 try:

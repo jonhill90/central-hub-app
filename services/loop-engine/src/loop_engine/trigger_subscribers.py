@@ -247,6 +247,7 @@ class TriggerSubscriberManager:
         dispatch_fn: Callable[[dict[str, Any], str | None], dict[str, Any]] | None = None,
         timing_store: StepTimingStoreLike | None = None,
         timing_factory: Callable[[], StepTimingStoreLike] | None = None,
+        governance_factory: Callable[[], Any] | None = None,
         subscriptions: Sequence[SubscriptionSpec] | None = None,
         max_concurrent: int = DEFAULT_MAX_CONCURRENT,
         dedup_max_entries: int = DEFAULT_DEDUP_MAX_ENTRIES,
@@ -268,6 +269,7 @@ class TriggerSubscriberManager:
         self._dispatch_fn = dispatch_fn
         self._timing_store = timing_store
         self._timing_factory = timing_factory
+        self._governance_factory = governance_factory
         self._max_concurrent = max_concurrent
         self._dedup_max_entries = dedup_max_entries
         self._history_limit = history_limit
@@ -391,6 +393,27 @@ class TriggerSubscriberManager:
         return None
 
     def _invoke_dispatch(self, body: dict[str, Any], actor: str | None) -> dict[str, Any]:
+        if self._governance_factory is not None:
+            gov_agent = body.get("agent_id")
+            gov_domain = body.get("domain")
+            if not isinstance(gov_agent, str) and isinstance(body.get("inputs"), Mapping):
+                gov_agent = body["inputs"].get("agent_id")
+            if not isinstance(gov_domain, str) and isinstance(body.get("inputs"), Mapping):
+                gov_domain = body["inputs"].get("domain")
+            if isinstance(gov_agent, str) and gov_agent.strip():
+                from .agent_governance import check_launch_allowed
+
+                gov_store = self._governance_factory()
+                closer = getattr(gov_store, "close", None)
+                ctx = contextlib.closing(gov_store) if callable(closer) else contextlib.nullcontext(gov_store)
+                with ctx:
+                    blocked = check_launch_allowed(
+                        gov_store,
+                        gov_agent.strip(),
+                        domain=gov_domain if isinstance(gov_domain, str) else None,
+                    )
+                if blocked is not None:
+                    raise PermissionError(f"{blocked['error']}: {blocked['detail']}")
         if self._dispatch_fn is not None:
             return self._dispatch_fn(body, actor)
         if self._dispatcher is not None:
@@ -739,6 +762,7 @@ def register_production_subscribers(
     dispatch_fn: Callable[[dict[str, Any], str | None], dict[str, Any]] | None = None,
     timing_store: StepTimingStoreLike | None = None,
     timing_factory: Callable[[], StepTimingStoreLike] | None = None,
+    governance_factory: Callable[[], Any] | None = None,
     subscriptions: Sequence[SubscriptionSpec] | None = None,
     max_concurrent: int = DEFAULT_MAX_CONCURRENT,
     default_dry_run: bool = True,
@@ -750,6 +774,7 @@ def register_production_subscribers(
         dispatch_fn=dispatch_fn,
         timing_store=timing_store,
         timing_factory=timing_factory,
+        governance_factory=governance_factory,
         subscriptions=subscriptions,
         max_concurrent=max_concurrent,
         default_dry_run=default_dry_run,
@@ -805,7 +830,8 @@ def register_canary_subscriber(
                     match = next((b for b in buckets if b.get("config_hash") == config_hash), None)
                     if match is not None:
                         sample_size = int(match.get("sample_size") or 0)
-                        passed = sample_size >= 1
+                        pass_rate = float(match.get("pass_rate") or 0.0)
+                        passed = sample_size >= 1 and pass_rate >= 0.5
                     else:
                         passed = False
 

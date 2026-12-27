@@ -8,8 +8,10 @@ import {
   deleteBlueprint,
   duplicateBlockInPage,
   encodeWorkspaceForC1,
+  isLightThemePreset,
   migrateWorkspaceDoc,
   moveBlockBetweenPages,
+  normalizeThemePreset,
   resetPageBlocksDoc,
   savePageAsBlueprint,
   type HubBlock,
@@ -120,9 +122,10 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const root = document.documentElement
-    root.setAttribute('data-theme-preset', doc.theme)
+    const safeTheme = normalizeThemePreset(doc.theme)
+    root.setAttribute('data-theme-preset', safeTheme)
     root.setAttribute('data-density', doc.density)
-    root.setAttribute('data-theme', doc.theme === 'light' ? 'light' : 'dark')
+    root.setAttribute('data-theme', isLightThemePreset(safeTheme) ? 'light' : 'dark')
   }, [doc.theme, doc.density])
 
   const persist = useCallback((next: HubWorkspaceDoc) => {

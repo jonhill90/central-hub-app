@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { getWorktreeDiff, resolveCodeEditWorktree } from '@/lib/studio-code-edit'
+import { getWorktreeDiff, resolveCodeEditWorktree, scrubSecrets } from '@/lib/studio-code-edit'
 
 export const dynamic = 'force-dynamic'
 
@@ -30,7 +30,7 @@ export async function GET(req: Request) {
         enabled: true,
         worktree: gate.worktree,
         reason: 'git_diff_failed',
-        error: message.slice(0, 300),
+        error: scrubSecrets(message).slice(0, 300),
         files: [],
         diff: '',
       },

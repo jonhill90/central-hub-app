@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Bell, ExternalLink, KeyRound, LogIn, LogOut, Moon, Sun, UserRound } from 'lucide-react'
 import type { PendingAsks, Viewer } from '@/lib/viewer'
-import type { HubThemePreset } from '@/lib/hub-workspace-doc'
+import { isLightThemePreset, type HubThemePreset } from '@/lib/hub-workspace-doc'
 import { DEFAULT_PREFS, PREFS_EVENT, PREFS_KEY, THEME_EVENT, applyMotion, loadPrefs, setTheme, type Prefs } from '@/lib/profile-prefs'
 import { AvatarFace } from './AvatarFace'
 import { when } from './RunParts'
@@ -13,15 +13,20 @@ import { useHubWorkspace } from './studio/HubWorkspaceProvider'
 
 type Theme = 'dark' | 'light'
 
-/** The workspace theme presets, in cycle order, each with its swatch token (tokens.css). Linear Mono is the default
- *  (design spec fnv1a-7e19f85e 10A: crisp monochrome with emerald live dots). */
-export const HUB_THEME_PRESETS: readonly { id: HubThemePreset; label: string; swatch: string }[] = [
-  { id: 'linear-mono', label: 'Linear Mono', swatch: 'var(--swatch-linear-mono)' },
-  { id: 'paperclip', label: 'Paperclip', swatch: 'var(--swatch-paperclip)' },
-  { id: 'hill90', label: 'Hill90', swatch: 'var(--swatch-hill90)' },
-  { id: 'github', label: 'GitHub', swatch: 'var(--swatch-github)' },
-  { id: 'azure', label: 'Azure', swatch: 'var(--swatch-azure)' },
-  { id: 'light', label: 'Light', swatch: 'var(--swatch-light)' },
+/** The workspace theme presets, in cycle order, each with its swatch token (tokens.css).
+ *  Hill90 Dark is the default, paired with Hill90 Light and popular FOSS/community Neovim & VS Code themes. */
+export const HUB_THEME_PRESETS: readonly { id: HubThemePreset; label: string; swatch: string; mode: Theme }[] = [
+  { id: 'hill90', label: 'Hill90 Dark', swatch: 'var(--swatch-hill90)', mode: 'dark' },
+  { id: 'hill90-light', label: 'Hill90 Light', swatch: 'var(--swatch-hill90-light)', mode: 'light' },
+  { id: 'catppuccin-mocha', label: 'Catppuccin Mocha', swatch: 'var(--swatch-catppuccin-mocha)', mode: 'dark' },
+  { id: 'catppuccin-latte', label: 'Catppuccin Latte', swatch: 'var(--swatch-catppuccin-latte)', mode: 'light' },
+  { id: 'gruvbox', label: 'Gruvbox Dark', swatch: 'var(--swatch-gruvbox)', mode: 'dark' },
+  { id: 'tokyo-night', label: 'Tokyo Night', swatch: 'var(--swatch-tokyo-night)', mode: 'dark' },
+  { id: 'nord', label: 'Nord', swatch: 'var(--swatch-nord)', mode: 'dark' },
+  { id: 'dracula', label: 'Dracula', swatch: 'var(--swatch-dracula)', mode: 'dark' },
+  { id: 'rose-pine', label: 'Rosé Pine', swatch: 'var(--swatch-rose-pine)', mode: 'dark' },
+  { id: 'github-dark', label: 'GitHub Dark', swatch: 'var(--swatch-github-dark)', mode: 'dark' },
+  { id: 'github-light', label: 'GitHub Light', swatch: 'var(--swatch-github-light)', mode: 'light' },
 ]
 
 /** The theme the browser is showing: the saved choice, else the system setting. */
@@ -161,7 +166,7 @@ function PresetChoice() {
   const { doc, setDoc } = useHubWorkspace()
   const pick = (id: HubThemePreset) => {
     setDoc((prev) => ({ ...prev, theme: id }))
-    setTheme(id === 'light' ? 'light' : 'dark')
+    setTheme(isLightThemePreset(id) ? 'light' : 'dark')
   }
   return (
     <div className="account-presets" role="group" aria-label="Theme preset">

@@ -90,7 +90,7 @@ export interface DockPromptPayload {
 
 export type ParsedDockChatIntent =
   | { kind: 'undo' }
-  | { kind: 'appearance'; theme?: 'hill90' | 'light'; density?: 'comfortable' | 'compact'; summary: string }
+  | { kind: 'appearance'; theme?: 'hill90' | 'hill90-light'; density?: 'comfortable' | 'compact'; summary: string }
   | { kind: 'ops'; ops: DockLayoutOp[]; roomOps: Record<string, unknown>[]; summary: string }
   | { kind: 'compile_only' }
 
@@ -402,7 +402,7 @@ export function parseChatLayoutIntent(
   const wantsCompact = /\bcompact\b/.test(lower)
   const wantsComfortable = /\bcomfortable\b/.test(lower)
   if ((hasAppearanceVerb || /\b(theme|density|mode)\b/.test(lower)) && (wantsLight || wantsDark || wantsCompact || wantsComfortable)) {
-    const theme = wantsLight ? 'light' : wantsDark ? 'hill90' : undefined
+    const theme = wantsLight ? 'hill90-light' : wantsDark ? 'hill90' : undefined
     const density = wantsCompact ? 'compact' : wantsComfortable ? 'comfortable' : undefined
     const parts = [density, theme === 'hill90' ? 'dark (hill90)' : theme].filter(Boolean)
     return {
@@ -647,24 +647,26 @@ export function FloatingStudioDock({
   // Lazy load live agy status + multi-harness availability once when dock mounts
   useEffect(() => {
     if (initialAgyStatus) return
-    let active = true
-    fetch('/api/v1/harnesses/agy/status', { cache: 'no-store' })
+    const controller = new AbortController()
+    const { signal } = controller
+    fetch('/api/v1/harnesses/agy/status', { cache: 'no-store', signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((res) => {
-        if (!active) return
+        if (signal.aborted) return
         if (isAgyConnectedStatus(res)) {
           setAgyStatus({ available: true, label: res.status === 'connected' ? 'agy: connected' : 'agy: cli_available' })
         } else {
           setAgyStatus({ available: false, label: 'agy: not_connected' })
         }
       })
-      .catch(() => {
-        if (active) setAgyStatus({ available: false, label: 'agy: offline' })
+      .catch((err) => {
+        if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) return
+        setAgyStatus({ available: false, label: 'agy: offline' })
       })
-    fetch('/api/v1/harnesses/status', { cache: 'no-store' })
+    fetch('/api/v1/harnesses/status', { cache: 'no-store', signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((res) => {
-        if (!active || !res || typeof res !== 'object') return
+        if (signal.aborted || !res || typeof res !== 'object') return
         const list = (res as { harnesses?: unknown }).harnesses
         if (!Array.isArray(list)) return
         const parsed: MultiHarnessEntry[] = MULTI_HARNESS_DEFAULTS.map((def) => {
@@ -682,15 +684,24 @@ export function FloatingStudioDock({
           }
         })
         setHarnesses(parsed)
+        const agyEntry = parsed.find((h) => h.id === 'antigravity')
+        if (agyEntry?.available) {
+          setAgyStatus((prev) =>
+            prev.available ? prev : { available: true, label: 'agy: connected' },
+          )
+        }
       })
       .catch(() => {
         /* stay honestly offline */
       })
-    void fetchStudioDiff()
     return () => {
-      active = false
+      controller.abort()
     }
-  }, [initialAgyStatus, fetchStudioDiff])
+  }, [initialAgyStatus])
+
+  useEffect(() => {
+    void fetchStudioDiff()
+  }, [fetchStudioDiff])
 
   // Escape exits pick/draw modes first, then closes diff panel / widget picker, otherwise closes Studio cleanly
   useEffect(() => {
@@ -908,6 +919,7 @@ export function FloatingStudioDock({
     })
 
     if (dockMode === 'code_edit' && diffState.enabled) {
+      const startedAt = Date.now()
       try {
         const res = await fetch('/api/v1/studio/code-edit', {
           method: 'POST',
@@ -923,8 +935,17 @@ export function FloatingStudioDock({
           }),
         })
         const json = (await res.json().catch(() => null)) as
-          | (Partial<StudioDiffState> & { ok?: boolean; reply?: string; error?: string; reason?: string })
+          | (Partial<StudioDiffState> & {
+              ok?: boolean
+              reply?: string
+              error?: string
+              reason?: string
+              elapsed_ms?: number
+            })
           | null
+        const elapsedSec = (
+          typeof json?.elapsed_ms === 'number' ? json.elapsed_ms / 1000 : (Date.now() - startedAt) / 1000
+        ).toFixed(1)
         if (res.ok && json?.ok) {
           const nextFiles = Array.isArray(json.files) ? json.files : []
           setDiffState({
@@ -936,13 +957,14 @@ export function FloatingStudioDock({
             truncated: Boolean(json.truncated),
           })
           if (nextFiles.length > 0) setDiffOpen(true)
-          setNotice(json.reply?.slice(0, 220) || 'Applied local HMR edit.')
+          setNotice(`${json.reply?.slice(0, 200) || 'Applied local HMR edit.'} (⏱️ ${elapsedSec}s)`)
           setPrompt('')
         } else {
-          setNotice(`Code edit failed: ${json?.error || json?.reason || `HTTP ${res.status}`}`)
+          setNotice(`Code edit failed: ${json?.error || json?.reason || `HTTP ${res.status}`} (⏱️ ${elapsedSec}s)`)
         }
       } catch {
-        setNotice('Local code-edit endpoint unreachable.')
+        const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1)
+        setNotice(`Local code-edit endpoint unreachable. (⏱️ ${elapsedSec}s)`)
       }
       setBusy(false)
       return

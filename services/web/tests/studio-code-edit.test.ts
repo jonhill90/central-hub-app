@@ -1,6 +1,5 @@
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -23,9 +22,9 @@ const tempDirs: string[] = []
 const originalEnv = { ...process.env }
 
 function makeTempGitWorktree(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-code-edit-test-'))
+  const dir = fs.mkdtempSync(path.join('/tmp', 'wt-studio-code-edit-test-'))
   tempDirs.push(dir)
-  execFileSync('git', ['init', '-b', 'main'], { cwd: dir, stdio: 'ignore' })
+  execFileSync('git', ['init', '-b', 'fixture'], { cwd: dir, stdio: 'ignore' })
   execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir, stdio: 'ignore' })
   execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: dir, stdio: 'ignore' })
   fs.writeFileSync(path.join(dir, 'hello.txt'), 'line 1\nline 2\n', 'utf8')
@@ -86,7 +85,7 @@ describe('studio-code-edit fail-closed guards', () => {
       reason: 'studio_code_edit_disabled',
     })
 
-    const plainDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-plain-dir-'))
+    const plainDir = fs.mkdtempSync(path.join('/tmp', 'wt-studio-plain-dir-'))
     tempDirs.push(plainDir)
     expect(
       resolveCodeEditWorktree(req, {
@@ -189,7 +188,7 @@ describe('studio diff and revert API routes', () => {
 
     const initial = getWorktreeDiff(wt)
     expect(initial.enabled).toBe(true)
-    expect(initial.branch).toBe('main')
+    expect(initial.branch).toBe('fixture')
     expect(initial.files.map((f) => f.path).sort()).toEqual(['hello.txt', 'other.txt'])
     expect(initial.diff).toContain('+line 2 modified')
     expect(initial.diff).toContain('+beta modified')

@@ -43,7 +43,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     loadTinkerLiveData(),
   ])
   return (
-    <html lang="en" data-theme="dark" data-theme-preset="linear-mono" data-density="comfortable">
+    <html lang="en" data-theme="dark" data-theme-preset="hill90" data-density="comfortable">
       <body>
         {process.env.NODE_ENV === 'development' && <DevReactGrab />}
         <HubWorkspaceProvider>

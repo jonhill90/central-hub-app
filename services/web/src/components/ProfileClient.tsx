@@ -7,7 +7,7 @@ import Link from 'next/link'
 import { useRef, useState, type ChangeEvent } from 'react'
 import { ExternalLink, ImageUp, KeyRound, LogIn, LogOut, RotateCcw, SlidersHorizontal, UserRound } from 'lucide-react'
 import type { Viewer } from '@/lib/viewer'
-import type { HubDensity, HubThemePreset } from '@/lib/hub-workspace-doc'
+import { isLightThemePreset, type HubDensity, type HubThemePreset } from '@/lib/hub-workspace-doc'
 import {
   IMAGE_MAX, IMAGE_SIDE, savePrefs, setTheme, validImage,
   type FactsView, type Motion, type Prefs, type RunsView,
@@ -21,12 +21,17 @@ const UPLOAD_TYPES = ['image/png', 'image/jpeg', 'image/webp']
 const UPLOAD_MAX = 8 * 1024 * 1024
 
 export const PROFILE_THEME_PRESETS: readonly [HubThemePreset, string][] = [
-  ['linear-mono', 'Linear Mono'],
-  ['paperclip', 'Paperclip'],
-  ['hill90', 'Hill90'],
-  ['github', 'GitHub'],
-  ['azure', 'Azure'],
-  ['light', 'Light'],
+  ['hill90', 'Hill90 Dark'],
+  ['hill90-light', 'Hill90 Light'],
+  ['catppuccin-mocha', 'Catppuccin Mocha'],
+  ['catppuccin-latte', 'Catppuccin Latte'],
+  ['gruvbox', 'Gruvbox Dark'],
+  ['tokyo-night', 'Tokyo Night'],
+  ['nord', 'Nord'],
+  ['dracula', 'Dracula'],
+  ['rose-pine', 'Rosé Pine'],
+  ['github-dark', 'GitHub Dark'],
+  ['github-light', 'GitHub Light'],
 ]
 
 /** A picked file as a checked, square, 128-pixel data URL, or a sentence saying why not. */
@@ -80,7 +85,7 @@ export function ProfileClient({ viewer }: { viewer: Viewer }) {
 
   const selectThemePreset = (preset: HubThemePreset) => {
     setDoc((prev) => ({ ...prev, theme: preset }))
-    setTheme(preset === 'light' ? 'light' : 'dark')
+    setTheme(isLightThemePreset(preset) ? 'light' : 'dark')
   }
 
   const selectDensity = (density: HubDensity) => {

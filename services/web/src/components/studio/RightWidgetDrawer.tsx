@@ -1,12 +1,15 @@
 'use client'
 import { useEffect, useMemo, useState } from 'react'
-import { BookmarkPlus, LayoutGrid, Plus, Search, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, BookmarkPlus, Eye, EyeOff, LayoutGrid, Navigation, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react'
 import {
   BLOCK_CATALOG,
+  DEFAULT_WORKSPACE_DOC,
   makeBlock,
   makePackWidgetBlock,
+  moveNavItem,
   type HubBlock,
   type HubBlockType,
+  type HubNavItem,
 } from '@/lib/hub-workspace-doc'
 import { filterPackWidgetGroups } from '@/lib/studio-presets'
 import { usePackWidgetsCatalog } from './PackWidgetBlock'
@@ -34,11 +37,67 @@ export function RightWidgetDrawer({
 }) {
   const { doc, setDoc, savePageBlueprint, applyPageBlueprint, deletePageBlueprint } = useHubWorkspace()
   const { packs, source } = usePackWidgetsCatalog()
+  const [drawerTab, setDrawerTab] = useState<'widgets' | 'nav'>('widgets')
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<CategoryFilter>('All')
   const [addedNotice, setAddedNotice] = useState<string | null>(null)
   const [bpName, setBpName] = useState('')
+  const [newGroupName, setNewGroupName] = useState('')
   const blueprints = doc.blueprints ?? []
+
+  useEffect(() => {
+    const onOpenNav = () => setDrawerTab('nav')
+    window.addEventListener('hub:open-nav-editor', onOpenNav)
+    return () => window.removeEventListener('hub:open-nav-editor', onOpenNav)
+  }, [])
+
+  const updateNavItem = (id: string, patch: Partial<HubNavItem>) => {
+    setDoc((prev) => ({
+      ...prev,
+      navItems: prev.navItems.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+    }))
+  }
+
+  const nudgeNavItem = (id: string, delta: -1 | 1) => {
+    const target = doc.navItems.find((i) => i.id === id)
+    if (!target) return
+    const groupItems = doc.navItems.filter((i) => i.group === target.group)
+    const idx = groupItems.findIndex((i) => i.id === id)
+    const nextIdx = idx + delta
+    if (idx < 0 || nextIdx < 0 || nextIdx >= groupItems.length) return
+    setDoc((prev) => ({
+      ...prev,
+      navItems: moveNavItem(prev.navItems, id, target.group, nextIdx),
+    }))
+  }
+
+  const moveNavToGroup = (id: string, targetGroup: string) => {
+    const groupCount = doc.navItems.filter((i) => i.group === targetGroup).length
+    setDoc((prev) => ({
+      ...prev,
+      navItems: moveNavItem(prev.navItems, id, targetGroup, groupCount),
+    }))
+  }
+
+  const addNavGroup = () => {
+    const label = newGroupName.trim()
+    if (!label) return
+    const id = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `group-${Date.now()}`
+    if (doc.navGroups.some((g) => g.id === id)) return
+    setDoc((prev) => ({
+      ...prev,
+      navGroups: [...prev.navGroups, { id, label, icon: 'Folder' }],
+    }))
+    setNewGroupName('')
+  }
+
+  const resetNavDefaults = () => {
+    setDoc((prev) => ({
+      ...prev,
+      navGroups: DEFAULT_WORKSPACE_DOC.navGroups.map((g) => ({ ...g })),
+      navItems: DEFAULT_WORKSPACE_DOC.navItems.map((i) => ({ ...i })),
+    }))
+  }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -94,9 +153,29 @@ export function RightWidgetDrawer({
       aria-label="Widget Catalog Drawer"
     >
       <div className="hub-rwd-head">
-        <div className="flex items-center gap-2">
-          <LayoutGrid size={15} className="text-[var(--accent)]" aria-hidden="true" />
-          <span className="text-sm font-semibold text-[var(--text)]">Add Widget</span>
+        <div className="flex items-center gap-1.5" role="tablist" aria-label="Drawer mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={drawerTab === 'widgets'}
+            data-testid="right-drawer-tab-widgets"
+            className={`hub-chip-btn${drawerTab === 'widgets' ? ' active' : ''}`}
+            onClick={() => setDrawerTab('widgets')}
+          >
+            <LayoutGrid size={13} aria-hidden="true" />
+            <span>Widgets</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={drawerTab === 'nav'}
+            data-testid="right-drawer-tab-nav"
+            className={`hub-chip-btn${drawerTab === 'nav' ? ' active' : ''}`}
+            onClick={() => setDrawerTab('nav')}
+          >
+            <Navigation size={13} aria-hidden="true" />
+            <span>Nav Bar</span>
+          </button>
         </div>
         <button
           type="button"
@@ -110,6 +189,95 @@ export function RightWidgetDrawer({
         </button>
       </div>
 
+      {drawerTab === 'nav' ? (
+        <div className="hub-rwd-scroll" data-testid="right-nav-editor">
+          <div className="hub-rwd-section">
+            <div className="hub-rwd-section-title">
+              <span>Sidebar Navigation</span>
+              <button type="button" className="hub-chip-btn" onClick={resetNavDefaults} title="Reset sidebar nav to defaults">
+                <RotateCcw size={11} aria-hidden="true" />
+                <span>Reset</span>
+              </button>
+            </div>
+            <div className="mb-2 flex gap-1.5">
+              <input
+                type="text"
+                value={newGroupName}
+                onChange={(e) => setNewGroupName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') addNavGroup()
+                }}
+                placeholder="New drawer name…"
+                aria-label="New sidebar drawer name"
+                className="min-w-0 flex-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-1 text-xs text-[var(--text)]"
+              />
+              <button type="button" className="hub-btn-primary text-xs" onClick={addNavGroup} disabled={!newGroupName.trim()}>
+                <Plus size={12} aria-hidden="true" />
+                <span>Drawer</span>
+              </button>
+            </div>
+
+            {[{ id: 'top', label: 'Pinned (Top)' }, ...doc.navGroups].map((grp) => {
+              const items = doc.navItems.filter((i) => i.group === grp.id)
+              return (
+                <div key={grp.id} className="mb-3">
+                  <div className="mb-1 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                    <span>{grp.label}</span>
+                    <span>{items.length}</span>
+                  </div>
+                  <div className="hub-rwd-list">
+                    {items.map((item, idx) => (
+                      <div key={item.id} className="hub-rwd-item" style={{ alignItems: 'center', gap: '6px' }}>
+                        <div className="min-w-0 flex-1">
+                          <input
+                            type="text"
+                            value={item.label}
+                            aria-label={`Rename ${item.label}`}
+                            onChange={(e) => updateNavItem(item.id, { label: e.target.value })}
+                            className="w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-xs font-medium text-[var(--text)] focus:border-[var(--accent)] focus:bg-[var(--surface-subtle)]"
+                          />
+                          <div className="mt-0.5 flex items-center gap-1.5">
+                            <span className="truncate text-[10px] text-[var(--muted)]">{item.href}</span>
+                            <select
+                              aria-label={`Move ${item.label} to drawer`}
+                              value={item.group}
+                              onChange={(e) => moveNavToGroup(item.id, e.target.value)}
+                              className="rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1 py-0.5 text-[10px] text-[var(--text)]"
+                            >
+                              <option value="top">Pinned</option>
+                              {doc.navGroups.map((g) => (
+                                <option key={g.id} value={g.id}>{g.label}</option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          <button type="button" className="hub-icon-btn" aria-label={`Move ${item.label} up`} disabled={idx === 0} onClick={() => nudgeNavItem(item.id, -1)}>
+                            <ArrowUp size={12} aria-hidden="true" />
+                          </button>
+                          <button type="button" className="hub-icon-btn" aria-label={`Move ${item.label} down`} disabled={idx === items.length - 1} onClick={() => nudgeNavItem(item.id, 1)}>
+                            <ArrowDown size={12} aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            className="hub-icon-btn"
+                            aria-label={item.hidden ? `Show ${item.label}` : `Hide ${item.label}`}
+                            title={item.hidden ? 'Show in sidebar' : 'Hide from sidebar'}
+                            onClick={() => updateNavItem(item.id, { hidden: !item.hidden })}
+                          >
+                            {item.hidden ? <EyeOff size={12} aria-hidden="true" /> : <Eye size={12} aria-hidden="true" />}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      ) : (
+        <>
       <div className="hub-rwd-search">
         <Search size={13} className="shrink-0 text-[var(--muted)]" aria-hidden="true" />
         <input
@@ -296,6 +464,8 @@ export function RightWidgetDrawer({
           </div>
         )}
       </div>
+        </>
+      )}
     </aside>
   )
 }

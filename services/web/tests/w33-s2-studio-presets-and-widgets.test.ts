@@ -263,12 +263,12 @@ describe('GET /api/v1/packs/widgets and StudioPresetsAndWidgets rendering (SPEC-
     expect(parseStudioView('packs')).toBe('presets')
     expect(parseStudioView('widgets')).toBe('presets')
     expect(resolveQuickThemeMode('hill90')).toBe('hill90')
-    expect(resolveQuickThemeMode('light')).toBe('light')
+    expect(resolveQuickThemeMode('hill90-light')).toBe('light')
 
     const attrs = new Map<string, string>()
     const fakeRoot = { setAttribute: (k: string, v: string) => attrs.set(k, v) }
-    applyAppearanceAttributes(fakeRoot, 'light', 'compact')
-    expect(attrs.get('data-theme-preset')).toBe('light')
+    applyAppearanceAttributes(fakeRoot, 'hill90-light', 'compact')
+    expect(attrs.get('data-theme-preset')).toBe('hill90-light')
     expect(attrs.get('data-theme')).toBe('light')
     expect(attrs.get('data-density')).toBe('compact')
 

@@ -656,6 +656,7 @@ export interface AgentBentoTabsProps {
   onSelectTab: (tab: ProfileTab) => void
   dataMode?: DataMode
   liveTelemetry?: LiveTelemetryResponse | null
+  heroBanner?: React.ReactNode
 }
 
 export function AgentBentoTabs({
@@ -676,6 +677,7 @@ export function AgentBentoTabs({
   onSelectTab,
   dataMode,
   liveTelemetry,
+  heroBanner,
 }: AgentBentoTabsProps) {
   const { doc, studioOpen } = useHubWorkspace()
   const open = (modal: BentoModalId) => () => onOpenModal(modal)
@@ -740,6 +742,7 @@ export function AgentBentoTabs({
           liveTelemetry: liveTelemetry ?? null,
           onOpenModal: (m) => onOpenModal(m as BentoModalId),
           onSelectTab,
+          heroBanner,
         }}
       >
         <div className="apw-overview-shell" data-testid="agent-overview-unified-editor">

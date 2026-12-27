@@ -5,7 +5,7 @@
  * Zero hex literals, zero runtime deps, zero private hosts/paths.
  */
 
-import type { HubDensity, HubThemePreset } from './hub-workspace-doc'
+import { isLightThemePreset, type HubDensity, type HubThemePreset } from './hub-workspace-doc'
 
 export const ALLOWED_STUDIO_WIDGET_TYPES = [
   'stat-strip',
@@ -449,7 +449,7 @@ export function buildPackWidget(
 export type QuickThemeMode = 'hill90' | 'light'
 
 export function resolveQuickThemeMode(preset: HubThemePreset): QuickThemeMode {
-  return preset === 'light' ? 'light' : 'hill90'
+  return isLightThemePreset(preset) ? 'light' : 'hill90'
 }
 
 export function applyAppearanceAttributes(
@@ -458,7 +458,7 @@ export function applyAppearanceAttributes(
   density: HubDensity,
 ): void {
   root.setAttribute('data-theme-preset', theme)
-  root.setAttribute('data-theme', theme === 'light' ? 'light' : 'dark')
+  root.setAttribute('data-theme', isLightThemePreset(theme) ? 'light' : 'dark')
   root.setAttribute('data-density', density)
 }
 

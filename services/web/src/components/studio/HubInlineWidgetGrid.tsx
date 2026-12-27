@@ -1,6 +1,6 @@
 'use client'
-import { useEffect, useState } from 'react'
-import { GridLayout, useContainerWidth, type Layout, type LayoutItem } from 'react-grid-layout'
+import { useEffect, useRef, useState } from 'react'
+import { GridLayout, type Layout, type LayoutItem } from 'react-grid-layout'
 import 'react-grid-layout/css/styles.css'
 import {
   ArrowDown,
@@ -102,7 +102,27 @@ export function HubInlineWidgetGrid({
   const [blueprintName, setBlueprintName] = useState('')
   const [blueprintDesc, setBlueprintDesc] = useState('')
   const [confirmClear, setConfirmClear] = useState(false)
-  const { width, containerRef, mounted } = useContainerWidth({ measureBeforeMount: true })
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  const [width, setWidth] = useState(0)
+
+  useEffect(() => {
+    if (!editable) return
+    const el = containerRef.current
+    if (!el) return
+    const sync = () => {
+      const next = Math.floor(el.getBoundingClientRect().width)
+      if (next > 0) setWidth(next)
+    }
+    sync()
+    const raf = window.requestAnimationFrame(sync)
+    if (typeof ResizeObserver === 'undefined') return () => window.cancelAnimationFrame(raf)
+    const ro = new ResizeObserver(sync)
+    ro.observe(el)
+    return () => {
+      window.cancelAnimationFrame(raf)
+      ro.disconnect()
+    }
+  }, [editable])
 
   // One-way migration from legacy hub.overviewGrid.v1.<agent> into HubWorkspaceProvider page blocks.
   useEffect(() => {
@@ -190,10 +210,16 @@ export function HubInlineWidgetGrid({
 
   if (!editable) {
     return (
-      <div className="flex flex-col gap-3" data-testid="hub-inline-view">
-        {page.blocks.map((block) => (
-          <HubBlockRenderer key={block.id} block={block} liveData={liveData} />
-        ))}
+      <div className="hub-inline-view-grid" data-testid="hub-inline-view">
+        {page.blocks.map((block) => {
+          const rawSpan = Number(block.props.gridW ?? block.props.colSpan ?? 12)
+          const span = Number.isFinite(rawSpan) ? Math.min(12, Math.max(1, Math.round(rawSpan))) : 12
+          return (
+            <div key={block.id} className="hub-inline-view-item" style={{ '--hub-span': span } as React.CSSProperties}>
+              <HubBlockRenderer block={block} liveData={liveData} />
+            </div>
+          )
+        })}
       </div>
     )
   }
@@ -364,7 +390,7 @@ export function HubInlineWidgetGrid({
             </button>
           </div>
         ) : (
-          mounted && width > 0 && (
+          width > 0 && (
             <GridLayout
               width={width}
               layout={layout}

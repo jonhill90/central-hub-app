@@ -17,7 +17,7 @@ export default async function Dictionary({ searchParams }: { searchParams: Searc
     <>
       <div className="wb-page-head">
         <h1><BookA size={24} aria-hidden="true" /> Visual Dictionary</h1>
-        <p className="muted">Every word in the owner&apos;s words inbox and every term of the paper <em>{m.source_pdf_title}</em> (arXiv:{m.source_pdf_arxiv}), each drawn as its own live picture. Search any word of the paper to see every page it is on; open a card for the whole entry.</p>
+        <p className="muted">Visual database of terms and concepts — filter by category, tags, and visual family.</p>
       </div>
       <DictionaryExplorer
         initial={initial}

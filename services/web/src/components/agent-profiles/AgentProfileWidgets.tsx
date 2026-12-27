@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { createContext, useContext, useMemo } from 'react'
+import { createContext, useContext, useMemo, type ReactNode } from 'react'
 import {
   BookOpen,
   CheckCircle2,
@@ -33,6 +33,7 @@ export interface AgentProfileWidgetContextValue {
   liveTelemetry: LiveTelemetryResponse | null
   onOpenModal?: (modal: string) => void
   onSelectTab?: (tab: ProfileTab) => void
+  heroBanner?: ReactNode
   profilesById?: Record<string, NormalizedAgentProfile>
 }
 
@@ -141,6 +142,9 @@ export interface AgentWidgetProps {
 export function AgentProfileHeaderWidget({ agentId, title }: AgentWidgetProps) {
   const ctx = useAgentProfileData()
   const target = resolveTargetLabel(agentId, ctx)
+  if (ctx?.heroBanner && target.profile && ctx.profile.id === target.profile.id) {
+    return <div data-testid="widget-agent-profile-header">{ctx.heroBanner}</div>
+  }
   const stopState = ctx?.stopState ?? 'running'
   const sigState: AgentSignalState =
     stopState === 'running' ? 'working' : stopState === 'quarantined' ? 'blocked' : 'paused'

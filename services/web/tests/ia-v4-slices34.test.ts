@@ -261,8 +261,8 @@ describe('IA v4 Slices 3 & 4 — Architecture, Runs/Loops, Memories/Signals/Prof
     expect(sourcesHtml).toContain('data-testid="add-source-form"')
   })
 
-  it('/profile syncs all 6 HubWorkspaceDoc theme presets (Linear Mono first) and links to /connect/identity', () => {
-    expect(PROFILE_THEME_PRESETS.map(([id]) => id)).toEqual(['linear-mono', 'paperclip', 'hill90', 'github', 'azure', 'light'])
+  it('/profile syncs all 11 current theme presets (Hill90 Dark first) and links to /connect/identity', () => {
+    expect(PROFILE_THEME_PRESETS.map(([id]) => id)).toEqual(['hill90', 'hill90-light', 'catppuccin-mocha', 'catppuccin-latte', 'gruvbox', 'tokyo-night', 'nord', 'dracula', 'rose-pine', 'github-dark', 'github-light'])
     const html = renderToStaticMarkup(createElement(ProfileClient, { viewer: SIGNED_OFF }))
     expect(html).toContain('Manage SSO &amp; groups → /connect/identity')
     for (const [, label] of PROFILE_THEME_PRESETS) expect(html).toContain(label)

@@ -114,37 +114,29 @@ describe('design-spec.json (fnv1a-7e19f85e) and its typed accessors', () => {
   })
 })
 
-describe('10A: the linear-mono theme', () => {
+describe('10A: community theme presets with Hill90 Dark default', () => {
   const tokens = src('src/styles/tokens.css')
-  const block = tokens.match(/:root\[data-theme-preset='linear-mono'\] \{([^}]*)\}/)?.[1] ?? ''
 
-  it('defines the preset in rgb() only, with the spec colours, the emerald live dot and a 5px radius', () => {
-    const want: Record<string, string> = {
-      bg: 'rgb(11 12 14)', 'bg-subtle': 'rgb(14 15 18)', surface: 'rgb(19 20 23)', 'surface-subtle': 'rgb(16 17 20)', raised: 'rgb(26 28 32)',
-      border: 'rgb(36 38 43)', 'border-subtle': 'rgb(28 30 35)', 'border-strong': 'rgb(54 57 64)', text: 'rgb(236 238 241)', muted: 'rgb(128 132 140)',
-      accent: 'rgb(214 216 220)', 'accent-hover': 'rgb(236 238 241)', 'accent-fill': 'rgb(42 45 52)', 'accent-soft': 'rgb(214 216 220 / 0.10)',
-      'on-accent': 'rgb(236 238 241)', live: 'rgb(63 185 80)', radius: '5px',
-    }
-    for (const [k, v] of Object.entries(want)) expect(block, k).toContain(`--${k}: ${v};`)
-    expect(block).not.toMatch(HEX)
-    // the spec's hex values are exactly these rgb() triples
-    const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(' ')})`
-    const t = designTheme()
-    expect([t.bg, t.surface, t.border, t.text, t.muted, t.accent, t.live].map(rgb)).toEqual([want.bg, want.surface, want.border, want.text, want.muted, want.accent, want.live])
+  it('defines Hill90 Dark and community presets in tokens.css with zero vendor-named presets', () => {
+    expect(tokens).toContain(":root[data-theme-preset='hill90']")
+    expect(tokens).toContain(":root[data-theme-preset='catppuccin-mocha']")
+    expect(tokens).toContain(":root[data-theme-preset='gruvbox']")
+    expect(tokens).toContain(":root[data-theme-preset='tokyo-night']")
+    expect(tokens).not.toContain("data-theme-preset='linear-mono'")
   })
 
   it('keeps a swatch and --live on :root so var(--live) resolves on every preset', () => {
     const swatches = tokens.match(/\/\* Workspace theme presets[^\n]*\n:root \{([^}]*)\}/)?.[1] ?? ''
-    expect(swatches).toContain('--swatch-linear-mono: rgb(11 12 14);')
+    expect(swatches).toContain('--swatch-hill90:')
+    expect(swatches).toContain('--swatch-catppuccin-mocha:')
     expect(swatches).toContain('--live: rgb(63 185 80);')
   })
 
   it('is the default preset for new docs and on SSR, first in every theme picker', () => {
-    expect(DEFAULT_WORKSPACE_DOC.theme).toBe('linear-mono')
-    expect(src('src/app/layout.tsx')).toContain('data-theme-preset="linear-mono"')
-    expect(HUB_THEME_PRESETS[0]).toEqual({ id: 'linear-mono', label: 'Linear Mono', swatch: 'var(--swatch-linear-mono)' })
-    expect(PROFILE_THEME_PRESETS[0]).toEqual(['linear-mono', 'Linear Mono'])
-    expect(HUB_THEME_PRESETS[0]).toEqual({ id: 'linear-mono', label: 'Linear Mono', swatch: 'var(--swatch-linear-mono)' })
+    expect(DEFAULT_WORKSPACE_DOC.theme).toBe('hill90')
+    expect(src('src/app/layout.tsx')).toContain('data-theme-preset="hill90"')
+    expect(HUB_THEME_PRESETS[0]).toEqual({ id: 'hill90', label: 'Hill90 Dark', mode: 'dark', swatch: 'var(--swatch-hill90)' })
+    expect(PROFILE_THEME_PRESETS[0]).toEqual(['hill90', 'Hill90 Dark'])
     expect(src('src/components/Shell.tsx')).toContain('HUB_THEME_PRESETS.map((t) => t.id)')
   })
 
@@ -211,14 +203,14 @@ describe('1A: four pins and the Build, Knowledge, Operate and System drawers (sc
   })
 
   const pages = DEFAULT_WORKSPACE_DOC.pages
-  const v5 = (over: Record<string, unknown> = {}) => ({ schemaVersion: 5 as const, theme: 'github' as const, density: 'compact' as const, navGroups: LEGACY_V5_NAV_GROUPS, navItems: LEGACY_V5_NAV_ITEMS, pages, ...over })
+  const v5 = (over: Record<string, unknown> = {}) => ({ schemaVersion: 5 as const, theme: 'github-dark' as const, density: 'compact' as const, navGroups: LEGACY_V5_NAV_GROUPS, navItems: LEGACY_V5_NAV_ITEMS, pages, ...over })
 
   it('upgradeV5ToV6: an untouched v5 nav becomes the v6 defaults; theme, density and pages stay', () => {
     const out = upgradeV5ToV6(v5())
     expect(out.schemaVersion).toBe(6)
     expect(out.navGroups).toEqual(DEFAULT_NAV_GROUPS)
     expect(out.navItems).toEqual(DEFAULT_NAV_ITEMS)
-    expect(out.theme).toBe('github')
+    expect(out.theme).toBe('github-dark')
     expect(out.density).toBe('compact')
     expect(out.pages).toBe(pages)
     expect(migrateWorkspaceDoc(v5())).toEqual(out)
@@ -231,7 +223,7 @@ describe('1A: four pins and the Build, Knowledge, Operate and System drawers (sc
     const pin: HubNavItem = { id: 'my-pin', label: 'Ops Wall', href: '/p/ops', icon: 'star', group: 'core' }
     const drawer = { id: 'team-links', label: 'Team Links', icon: 'star', defaultOpen: true }
     const navItems = [pin, ...LEGACY_V5_NAV_ITEMS.filter((i) => i.id !== 'signals').map((i) => (i.id === 'systems' ? renamed : i)), custom]
-    const doc = v5({ theme: 'azure', navGroups: [...LEGACY_V5_NAV_GROUPS, drawer], navItems })
+    const doc = v5({ theme: 'gruvbox', navGroups: [...LEGACY_V5_NAV_GROUPS, drawer], navItems })
     const out = upgradeV5ToV6(doc)
     const byId = new Map(out.navItems.map((i) => [i.id, i]))
     expect(byId.get('systems')).toEqual(renamed)
@@ -248,7 +240,7 @@ describe('1A: four pins and the Build, Knowledge, Operate and System drawers (sc
     expect(out.navItems.filter((i) => i.group === 'core').map((i) => i.id)).toEqual(['my-pin', 'home', 'chat', 'runs', 'agents'])
     // v6 drawers lead; the drawer the edited Systems item still uses and the custom drawer stay; unused v5 drawers go
     expect(out.navGroups.map((g) => g.id)).toEqual(['build', 'knowledge', 'operate', 'system', 'infra', 'team-links'])
-    expect(out.theme).toBe('azure')
+    expect(out.theme).toBe('gruvbox')
     expect(upgradeV5ToV6(out)).toEqual(out)
     expect(upgradeV5ToV6(upgradeV5ToV6(out))).toEqual(out)
   })

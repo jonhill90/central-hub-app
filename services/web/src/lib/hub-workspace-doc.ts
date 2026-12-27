@@ -1,4 +1,46 @@
-export type HubThemePreset = 'linear-mono' | 'hill90' | 'paperclip' | 'github' | 'azure' | 'light'
+export type HubThemePreset =
+  | 'hill90'
+  | 'hill90-light'
+  | 'catppuccin-mocha'
+  | 'catppuccin-latte'
+  | 'gruvbox'
+  | 'tokyo-night'
+  | 'nord'
+  | 'dracula'
+  | 'rose-pine'
+  | 'github-dark'
+  | 'github-light'
+
+export const HUB_THEME_PRESET_IDS: readonly HubThemePreset[] = [
+  'hill90',
+  'hill90-light',
+  'catppuccin-mocha',
+  'catppuccin-latte',
+  'gruvbox',
+  'tokyo-night',
+  'nord',
+  'dracula',
+  'rose-pine',
+  'github-dark',
+  'github-light',
+] as const
+
+export const LIGHT_THEME_PRESETS: ReadonlySet<HubThemePreset> = new Set([
+  'hill90-light',
+  'catppuccin-latte',
+  'github-light',
+])
+
+export function isLightThemePreset(theme: HubThemePreset): boolean {
+  return LIGHT_THEME_PRESETS.has(theme)
+}
+
+export function normalizeThemePreset(raw: unknown): HubThemePreset {
+  if (typeof raw === 'string' && (HUB_THEME_PRESET_IDS as readonly string[]).includes(raw)) {
+    return raw as HubThemePreset
+  }
+  return 'hill90'
+}
 export type HubDensity = 'comfortable' | 'compact'
 
 export interface HubNavGroup {
@@ -1097,7 +1139,7 @@ export const DEFAULT_PAGES: HubPageDoc[] = [
 
 export const DEFAULT_WORKSPACE_DOC: HubWorkspaceDoc = {
   schemaVersion: 6,
-  theme: 'linear-mono',
+  theme: 'hill90',
   density: 'comfortable',
   navGroups: DEFAULT_NAV_GROUPS,
   navItems: DEFAULT_NAV_ITEMS,

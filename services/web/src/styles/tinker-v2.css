@@ -1729,7 +1729,7 @@ body {
   flex-wrap: wrap;
 }
 
-:root[data-theme-preset='light'] .tkr-dock {
+:root[data-theme='light'] .tkr-dock {
   background: rgb(255 255 255 / 0.95);
 }
 

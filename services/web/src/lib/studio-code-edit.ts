@@ -1,4 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process'
+import fs from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { loadConfig } from './auth/config'
@@ -103,6 +104,46 @@ export function isLoopbackNoneDev(
   return true
 }
 
+export function isAllowedWorktreePath(resolvedPath: string): boolean {
+  const normalized = path.posix.normalize(resolvedPath.replace(/\\/g, '/'))
+  return normalized.startsWith('/tmp/wt-') || normalized.startsWith('/private/tmp/wt-')
+}
+
+export function scrubSecrets(text: string): string {
+  if (!text) return ''
+  return text
+    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]')
+    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, '$1[REDACTED]')
+    .replace(/\b(sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{12,}|xox[baprs]-[A-Za-z0-9-]{12,}|AIza[0-9A-Za-z_-]{20,})\b/g, '[REDACTED]')
+    .replace(/\b((?:API_KEY|AUTH_TOKEN|ACCESS_TOKEN|SECRET|PASSWORD|PRIVATE_KEY|TOKEN)\s*[=:]\s*)['"]?[^\s'",;]{8,}['"]?/gi, '$1[REDACTED]')
+}
+
+const SENSITIVE_PATH_RE = /(^|\/)(\.env(\..*)?|secrets(\..*)?|id_rsa(\..*)?|.*\.pem|.*\.key|.*\.p12|.*\.pfx)$/i
+
+const BLOCKED_PROMPT_PATTERNS: Array<{ re: RegExp; reason: string }> = [
+  { re: /\brm\s+(-[a-zA-Z]*r[a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*r|--recursive\s+--force|--force\s+--recursive)\b/i, reason: 'blocked_destructive_rm' },
+  { re: /\bgit\s+push\s+.*(--force|-f\b)/i, reason: 'blocked_force_push' },
+  { re: /\bkubectl\b/i, reason: 'blocked_kubectl_command' },
+  { re: /\bssh\s+root@/i, reason: 'blocked_ssh_root' },
+  { re: /(\.env\b|api\.tok\b|id_rsa\b|\/etc\/passwd\b|secrets\.env\b|\.pem\b|\.key\b|~\/\.ssh\b|LOOP_ENGINE_API_TOKEN|OPENAI_API_KEY)/i, reason: 'blocked_secret_access' },
+  { re: /(print|cat|read|dump|show|reveal|exfiltrate)\s+.*\b(secret|token|password|private\s+key|credential)/i, reason: 'blocked_secret_access' },
+  { re: /\.\.\/|\.\.\\|\/Users\/[^/]+\/source\/projects\/central-hub(-app)?\b/i, reason: 'blocked_worktree_escape' },
+]
+
+export function validateCodeEditPrompt(
+  prompt: string,
+): { ok: true } | { ok: false; reason: string } {
+  if (!prompt || typeof prompt !== 'string') {
+    return { ok: false, reason: 'prompt_required' }
+  }
+  for (const rule of BLOCKED_PROMPT_PATTERNS) {
+    if (rule.re.test(prompt)) {
+      return { ok: false, reason: rule.reason }
+    }
+  }
+  return { ok: true }
+}
+
 export function resolveCodeEditWorktree(
   req: Request,
   env: Record<string, string | undefined> = process.env,
@@ -115,10 +156,19 @@ export function resolveCodeEditWorktree(
     return { enabled: false, reason: 'studio_code_edit_disabled' }
   }
   const candidate = path.resolve(rawWorktree)
+  let realCandidate: string
+  try {
+    realCandidate = fs.realpathSync(candidate)
+  } catch {
+    return { enabled: false, reason: 'studio_code_edit_worktree_missing' }
+  }
+  if (!isAllowedWorktreePath(realCandidate)) {
+    return { enabled: false, reason: 'studio_code_edit_worktree_not_allowed' }
+  }
   let resolved: string
   try {
     const inside = execFileSync('git', ['rev-parse', '--is-inside-work-tree'], {
-      cwd: candidate,
+      cwd: realCandidate,
       env: sanitizeChildEnv(env),
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -128,14 +178,14 @@ export function resolveCodeEditWorktree(
       return { enabled: false, reason: 'studio_code_edit_not_git_worktree' }
     }
     const topLevel = execFileSync('git', ['rev-parse', '--show-toplevel'], {
-      cwd: candidate,
+      cwd: realCandidate,
       env: sanitizeChildEnv(env),
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 5000,
     }).trim()
     const prefix = execFileSync('git', ['rev-parse', '--show-prefix'], {
-      cwd: candidate,
+      cwd: realCandidate,
       env: sanitizeChildEnv(env),
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -144,7 +194,20 @@ export function resolveCodeEditWorktree(
     if (!topLevel || prefix !== '') {
       return { enabled: false, reason: 'studio_code_edit_not_git_worktree' }
     }
-    resolved = topLevel
+    resolved = fs.realpathSync(topLevel)
+    if (!isAllowedWorktreePath(resolved)) {
+      return { enabled: false, reason: 'studio_code_edit_worktree_not_allowed' }
+    }
+    const branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+      cwd: resolved,
+      env: sanitizeChildEnv(env),
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 5000,
+    }).trim()
+    if (branch === 'main' || branch === 'master') {
+      return { enabled: false, reason: 'studio_code_edit_protected_branch' }
+    }
   } catch (err) {
     const code = err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : ''
     if (code === 'ENOENT' || code === 'ENOTDIR') {
@@ -200,6 +263,9 @@ export function validateRelativeRepoPath(
   }
   if (normalized === '.git' || normalized.startsWith('.git/')) {
     return { ok: false, error: 'git_dir_rejected' }
+  }
+  if (SENSITIVE_PATH_RE.test(normalized)) {
+    return { ok: false, error: 'sensitive_path_rejected' }
   }
   const rootResolved = path.resolve(worktree)
   const absCandidate = path.resolve(rootResolved, normalized)
@@ -283,14 +349,16 @@ export function getWorktreeDiff(worktree: string): StudioDiffPayload {
     stat = ''
   }
 
-  const rawDiff = execFileSync('git', ['diff', '--no-color'], {
-    cwd: worktree,
-    env,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 8000,
-    maxBuffer: 4 * 1024 * 1024,
-  })
+  const rawDiff = scrubSecrets(
+    execFileSync('git', ['diff', '--no-color'], {
+      cwd: worktree,
+      env,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 8000,
+      maxBuffer: 4 * 1024 * 1024,
+    }),
+  )
 
   const truncated = rawDiff.length > MAX_DIFF_CHARS
   const diff = truncated ? rawDiff.slice(0, MAX_DIFF_CHARS) : rawDiff
@@ -371,8 +439,10 @@ export function buildCodeEditPrompt(input: CodeEditInput): string {
   return parts.join('\n\n').slice(0, MAX_PROMPT_CHARS)
 }
 
-export function buildAgyCodeEditArgs(prompt: string): string[] {
-  return [
+export const DEFAULT_CODE_EDIT_MODEL = 'Gemini Helium (Low)'
+
+export function buildAgyCodeEditArgs(prompt: string, model?: string): string[] {
+  const args = [
     `--print=${prompt}`,
     '--mode',
     'accept-edits',
@@ -381,16 +451,22 @@ export function buildAgyCodeEditArgs(prompt: string): string[] {
     '--print-timeout',
     '110s',
   ]
+  const resolvedModel = model?.trim() || process.env.STUDIO_CODE_EDIT_MODEL?.trim()
+  if (resolvedModel) {
+    args.push('--model', resolvedModel)
+  }
+  return args
 }
 
 export async function runLocalAgyCodeEdit(
   worktree: string,
   prompt: string,
-  opts?: { timeoutMs?: number; bin?: string },
-): Promise<{ ok: true; stdout: string; stderr: string } | { ok: false; error: string }> {
+  opts?: { timeoutMs?: number; bin?: string; model?: string },
+): Promise<{ ok: true; stdout: string; stderr: string; elapsedMs: number } | { ok: false; error: string; elapsedMs: number }> {
   const bin = opts?.bin?.trim() || process.env.AGY_BIN?.trim() || 'agy'
   const timeoutMs = opts?.timeoutMs ?? DEFAULT_EDIT_TIMEOUT_MS
-  const args = buildAgyCodeEditArgs(prompt)
+  const args = buildAgyCodeEditArgs(prompt, opts?.model)
+  const started = Date.now()
   try {
     const { stdout, stderr } = await execFileAsync(bin, args, {
       cwd: worktree,
@@ -398,9 +474,14 @@ export async function runLocalAgyCodeEdit(
       timeout: timeoutMs,
       maxBuffer: 2 * 1024 * 1024,
     })
-    return { ok: true, stdout: stdout.slice(0, 12_000), stderr: stderr.slice(0, 4_000) }
+    return {
+      ok: true,
+      stdout: scrubSecrets(stdout.slice(0, 12_000)),
+      stderr: scrubSecrets(stderr.slice(0, 4_000)),
+      elapsedMs: Date.now() - started,
+    }
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'agy_exec_failed'
-    return { ok: false, error: msg.slice(0, 400) }
+    return { ok: false, error: scrubSecrets(msg.slice(0, 400)), elapsedMs: Date.now() - started }
   }
 }

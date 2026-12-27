@@ -5,7 +5,7 @@
 // index: every page of arXiv:2608.21156v2 each word is on.
 // Spec 0098: opens entries in the shared centered <Modal>, adds a Tile <-> Animated Table View toggle with inline
 // animated visuals, renders specific source citations, and keeps bottom pagination sticky and discoverable.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { ChevronLeft, ChevronRight, FileText, LayoutGrid, Pause, Play, RotateCcw, Search, Table2 } from 'lucide-react'
 import { FAMILY_LABELS, type VisualSpec } from '@/lib/dictionary-visual-engine'
 import { formatSourceCitation, pageList, type DictCard, type DictResult, type DictSource } from '@/lib/dictionary-shared'
@@ -164,14 +164,18 @@ export function DictionaryExplorer({ initial, facets, counts }: { initial: DictR
   const [open, setOpen] = useState<DictCard | null>(null)
   const [jump, setJump] = useState('')
   const [view, setView] = useState<ViewMode>('grid')
+  const [fit, setFit] = useState<{ cols: number; rows: number; pageSize: number } | null>(null)
+  const stageRef = useRef<HTMLDivElement | null>(null)
+  const fitSizeRef = useRef<number>(initial.pageSize)
   const seq = useRef(0)
   const first = useRef(true)
   const skipDebounce = useRef(false)
 
-  const load = useCallback(async (next: { q: string; source: DictSource; category: string; page: number }) => {
+  const load = useCallback(async (next: { q: string; source: DictSource; category: string; page: number; pageSize?: number }) => {
     const n = ++seq.current
     setBusy(true); setErr('')
-    const p = new URLSearchParams({ q: next.q, source: next.source, category: next.category, page: String(next.page), facets: '1' })
+    const ps = next.pageSize ?? fitSizeRef.current
+    const p = new URLSearchParams({ q: next.q, source: next.source, category: next.category, page: String(next.page), pageSize: String(ps), facets: '1' })
     try {
       const r = await fetch(`/api/v1/dictionary?${p}`, { headers: { accept: 'application/json' } })
       if (!r.ok) throw new Error(`the dictionary answered ${r.status}`)
@@ -186,6 +190,48 @@ export function DictionaryExplorer({ initial, facets, counts }: { initial: DictR
       if (n === seq.current) setBusy(false)
     }
   }, [])
+
+  // Screenfit: measure the live stage viewport and size the page to fill it cleanly with zero scrollbar on desktop.
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const measure = () => {
+      if (window.innerWidth < 900 || window.innerHeight < 640) {
+        setFit(null)
+        return
+      }
+      const rect = el.getBoundingClientRect()
+      if (rect.width < 200 || rect.height < 180) return
+      const next = view === 'grid'
+        ? (() => {
+            const cols = Math.max(1, Math.floor((rect.width + 10) / 300))
+            const rows = Math.max(1, Math.floor((rect.height + 10) / 255))
+            return { cols, rows, pageSize: Math.min(48, Math.max(4, cols * rows)) }
+          })()
+        : (() => {
+            const rows = Math.max(4, Math.floor((rect.height - 42) / 74))
+            return { cols: 1, rows, pageSize: Math.min(48, rows) }
+          })()
+      setFit((prev) => (prev && prev.cols === next.cols && prev.rows === next.rows && prev.pageSize === next.pageSize ? prev : next))
+      if (fitSizeRef.current !== next.pageSize) {
+        fitSizeRef.current = next.pageSize
+        if (timer) clearTimeout(timer)
+        timer = setTimeout(() => {
+          void load({ q: q.trim(), source: res.source, category: res.category, page: 1, pageSize: next.pageSize })
+        }, 80)
+      }
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    window.addEventListener('resize', measure)
+    return () => {
+      if (timer) clearTimeout(timer)
+      ro.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [view]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // The search box, debounced: 180 ms after the last key.
   useEffect(() => {
@@ -228,7 +274,7 @@ export function DictionaryExplorer({ initial, facets, counts }: { initial: DictR
         <form className="dv-find" role="search" action="/dictionary" onSubmit={(e) => { e.preventDefault(); void load({ q: q.trim(), source: res.source, category: res.category, page: 1 }) }}>
           <label className="dv-search">
             <Search size={14} aria-hidden="true" />
-            <input type="search" name="q" value={q} maxLength={80} placeholder="Search 2,449 terms and every word of the paper" aria-label="Search the dictionary" onChange={(e) => setQ(e.target.value)} />
+            <input type="search" name="q" value={q} maxLength={80} placeholder="Search terms, tags, categories, and visuals…" aria-label="Search the dictionary" onChange={(e) => setQ(e.target.value)} />
           </label>
           {res.source !== 'all' && <input type="hidden" name="source" value={res.source} />}
           <select name="category" aria-label="Category" value={res.category} onChange={(e) => go({ category: e.target.value })}>
@@ -269,13 +315,22 @@ export function DictionaryExplorer({ initial, facets, counts }: { initial: DictR
         {busy ? 'Loading… ' : ''}{res.total ? `${fmt(from)}–${fmt(to)} of ${fmt(res.total)} cards` : 'No card matches.'}{res.category ? ` in “${res.category}”` : ''}{err ? ` · ${err}` : ''}
       </p>
 
-      {res.cards.length > 0 ? (
-        view === 'grid'
-          ? <div className="dv-grid">{res.cards.map((c) => <DictionaryCardView key={c.key} c={c} onOpen={setOpen} />)}</div>
-          : <DictionaryTableView cards={res.cards} onOpen={setOpen} />
-      ) : (
-        <div className="card dv-empty"><p>No card matches “{res.q}”{res.category ? ` in ${res.category}` : ''}. Try another word, or All.</p></div>
-      )}
+      <div className="dv-stage" ref={stageRef}>
+        {res.cards.length > 0 ? (
+          view === 'grid'
+            ? (
+              <div
+                className="dv-grid"
+                style={fit ? ({ '--dv-cols': fit.cols, '--dv-rows': fit.rows } as CSSProperties) : undefined}
+              >
+                {(fit ? res.cards.slice(0, fit.pageSize) : res.cards).map((c) => <DictionaryCardView key={c.key} c={c} onOpen={setOpen} />)}
+              </div>
+            )
+            : <DictionaryTableView cards={fit ? res.cards.slice(0, fit.pageSize) : res.cards} onOpen={setOpen} />
+        ) : (
+          <div className="card dv-empty"><p>No card matches “{res.q}”{res.category ? ` in ${res.category}` : ''}. Try another word, or All.</p></div>
+        )}
+      </div>
 
       <nav className="dv-pager" aria-label="Pages">
         <a className={`btn sm${res.page <= 1 ? ' disabled' : ''}`} aria-disabled={res.page <= 1} href={href({ ...res, page: Math.max(1, res.page - 1) })}

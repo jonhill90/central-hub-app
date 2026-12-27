@@ -120,21 +120,23 @@ export function searchVocab(q: string, limit = 12): { hits: VocabHit[]; together
   return { hits: hits.slice(0, limit), together }
 }
 
-export interface DictQuery { q?: string; source?: string; category?: string; page?: number | string }
+export interface DictQuery { q?: string; source?: string; category?: string; page?: number | string; pageSize?: number | string }
 
 /** One page of the dictionary for a query: `source` all, words, pdf or xr (words 1436 to 1453), an exact `category`
- *  (or none), `q` searched as searchCards does, 24 cards a page, the page clamped into range. */
+ *  (or none), `q` searched as searchCards does, `pageSize` cards a page (default 24, clamped 4..48), page clamped into range. */
 export function queryDictionary(query: DictQuery = {}): DictResult {
   const source: DictSource = (DICT_SOURCES as readonly string[]).includes(String(query.source)) ? (query.source as DictSource) : 'all'
   const q = normalizeQuery(String(query.q ?? ''))
   const category = String(query.category ?? '').slice(0, 200)
+  const rawSize = Number(query.pageSize)
+  const pageSize = Number.isFinite(rawSize) && rawSize >= 1 ? Math.min(48, Math.max(4, Math.floor(rawSize))) : PAGE_SIZE
   const pool = CARDS.filter((c) => inSource(c, source) && (!category || c.category === category))
   const found = searchCards(pool, q)
-  const pages = Math.max(1, Math.ceil(found.length / PAGE_SIZE))
+  const pages = Math.max(1, Math.ceil(found.length / pageSize))
   const asked = Math.floor(Number(query.page) || 1)
   const page = Math.min(pages, Math.max(1, asked))
   return {
-    q, source, category, page, pages, pageSize: PAGE_SIZE, total: found.length,
-    cards: found.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), vocab: q ? searchVocab(q) : { hits: [], together: [] },
+    q, source, category, page, pages, pageSize, total: found.length,
+    cards: found.slice((page - 1) * pageSize, page * pageSize), vocab: q ? searchVocab(q) : { hits: [], together: [] },
   }
 }

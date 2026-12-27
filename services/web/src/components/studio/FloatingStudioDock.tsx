@@ -94,6 +94,22 @@ interface AgyStatusSnapshot {
   label: string
 }
 
+type MultiHarnessId = 'antigravity' | 'hermes' | 'openclaw'
+
+interface MultiHarnessEntry {
+  id: MultiHarnessId
+  label: string
+  status: string
+  available: boolean
+  workers_online: number
+}
+
+const MULTI_HARNESS_DEFAULTS: MultiHarnessEntry[] = [
+  { id: 'antigravity', label: 'Antigravity', status: 'offline', available: false, workers_online: 0 },
+  { id: 'hermes', label: 'Hermes', status: 'offline', available: false, workers_online: 0 },
+  { id: 'openclaw', label: 'OpenClaw', status: 'offline', available: false, workers_online: 0 },
+]
+
 const LOCAL_DOCK_ROOM_KEY = 'central_hub_dock_room_v1_'
 
 function sanitizeCssIdent(value: string): string {
@@ -560,6 +576,8 @@ export function FloatingStudioDock({
   const [agyStatus, setAgyStatus] = useState<AgyStatusSnapshot>(
     initialAgyStatus ?? { available: false, label: 'agy: checking' },
   )
+  const [selectedHarness, setSelectedHarness] = useState<MultiHarnessId>('antigravity')
+  const [harnesses, setHarnesses] = useState<MultiHarnessEntry[]>(MULTI_HARNESS_DEFAULTS)
 
   const highlightedElRef = useRef<HTMLElement | null>(null)
 
@@ -576,7 +594,7 @@ export function FloatingStudioDock({
     return () => setStudioSuspended(false)
   }, [pickMode, drawMode, setStudioSuspended])
 
-  // Lazy load live agy status once when dock mounts
+  // Lazy load live agy status + multi-harness availability once when dock mounts
   useEffect(() => {
     if (initialAgyStatus) return
     let active = true
@@ -592,6 +610,31 @@ export function FloatingStudioDock({
       })
       .catch(() => {
         if (active) setAgyStatus({ available: false, label: 'agy: offline' })
+      })
+    fetch('/api/v1/harnesses/status', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((res) => {
+        if (!active || !res || typeof res !== 'object') return
+        const list = (res as { harnesses?: unknown }).harnesses
+        if (!Array.isArray(list)) return
+        const parsed: MultiHarnessEntry[] = MULTI_HARNESS_DEFAULTS.map((def) => {
+          const match = list.find(
+            (item): item is Record<string, unknown> =>
+              Boolean(item && typeof item === 'object' && (item as Record<string, unknown>).id === def.id),
+          )
+          if (!match) return def
+          return {
+            id: def.id,
+            label: typeof match.label === 'string' ? match.label : def.label,
+            status: typeof match.status === 'string' ? match.status : 'offline',
+            available: Boolean(match.available),
+            workers_online: typeof match.workers_online === 'number' ? match.workers_online : 0,
+          }
+        })
+        setHarnesses(parsed)
+      })
+      .catch(() => {
+        /* stay honestly offline */
       })
     return () => {
       active = false
@@ -801,9 +844,45 @@ export function FloatingStudioDock({
       return
     }
 
+    // Live multi-harness dispatch when Hermes or OpenClaw is explicitly selected
+    if (selectedHarness !== 'antigravity') {
+      const target = harnesses.find((h) => h.id === selectedHarness)
+      if (target?.available) {
+        try {
+          const res = await fetch('/api/v1/harnesses/dispatch', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Central-Hub-Action': '1',
+            },
+            body: JSON.stringify({
+              harness: selectedHarness,
+              prompt: payload.prompt,
+              context: {
+                route_path: payload.routePath,
+                page_id: payload.pageId,
+              },
+            }),
+          })
+          const json = (await res.json().catch(() => null)) as { dispatched?: boolean; job?: { job_id?: string }; error?: string } | null
+          if (res.ok && json?.dispatched) {
+            setNotice(`Dispatched to ${target.label}${json.job?.job_id ? ` (${json.job.job_id})` : ''}`)
+            setPrompt('')
+          } else {
+            setNotice(`${target.label} unavailable: ${json?.error || `HTTP ${res.status}`}`)
+          }
+        } catch {
+          setNotice(`${target.label} dispatch unreachable.`)
+        }
+        setBusy(false)
+        return
+      }
+      setNotice(`${target?.label ?? selectedHarness} is offline (0 workers online) — falling back to intake.`)
+    }
+
     // Live agy workstation bridge dispatch (SPEC-0104): when an antigravity worker is online,
     // dispatch via agyClient.dispatchAgyTurn and render the live reply inline.
-    if (agyStatus.available) {
+    if (selectedHarness === 'antigravity' && agyStatus.available) {
       const turn = await dispatchAgyTurn(payload.prompt, (jobId) => {
         setNotice(`Waiting for live agy reply (${jobId})…`)
       })
@@ -1065,6 +1144,24 @@ export function FloatingStudioDock({
             <LayoutGrid size={12} aria-hidden="true" />
             <span>+ Add Widget</span>
           </button>
+
+          <label className="sr-only" htmlFor="dock-harness-select">
+            Active harness
+          </label>
+          <select
+            id="dock-harness-select"
+            data-testid="dock-harness-select"
+            className="hub-studio-input text-xs py-0.5 px-1.5"
+            aria-label="Select target harness"
+            value={selectedHarness}
+            onChange={(e) => setSelectedHarness(e.target.value as MultiHarnessId)}
+          >
+            {harnesses.map((h) => (
+              <option key={h.id} value={h.id}>
+                {h.label} ({h.available ? `${h.workers_online || 1} online` : 'offline'})
+              </option>
+            ))}
+          </select>
 
           <span
             className={`hub-dock-status ${agyStatus.available ? 'is-ready' : 'is-local'}`}

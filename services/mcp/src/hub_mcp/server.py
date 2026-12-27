@@ -954,6 +954,18 @@ if toolbelt.enabled():
     mcp.tool()(watch_video)
 
 
+# W44 (SPEC-0108 / D-0031): opt-in lean control-plane wrappers & scoped 1-tool box_exec,
+# preserving the default 39-tool contract when flags are unset.
+from hub_mcp import box_exec as _w44_box_exec  # noqa: E402
+from hub_mcp import control_plane as _w44_control_plane  # noqa: E402
+
+if _w44_control_plane.enabled():
+    _w44_control_plane.register_control_plane_tools(mcp)
+
+if _w44_box_exec.enabled():
+    _w44_box_exec.register_box_exec_tool(mcp)
+
+
 @mcp.custom_route(HEALTH_PATH, methods=["GET"])
 async def healthz(request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok", "mode": orient.mode()})

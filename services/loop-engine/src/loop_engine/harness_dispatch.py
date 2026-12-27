@@ -517,3 +517,177 @@ def wait_for_job(store: WorkbenchStore, job_id: str, timeout: float, *, interval
             return job
         sleep(min(interval, max(0.0, deadline - clock())))
 
+
+# --- unified multi-harness status & dispatch (W44-S1c) ------------------------------------------------------------------
+
+MULTI_HARNESS_ORDER: tuple[str, ...] = ("antigravity", "hermes", "openclaw")
+_HARNESS_LABELS: dict[str, str] = {
+    "antigravity": "Antigravity",
+    "hermes": "Hermes",
+    "openclaw": "OpenClaw",
+}
+
+
+def unified_harnesses_status(
+    store: WorkbenchStore | None,
+    *,
+    agy_status: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Aggregate honest live vs offline status for ``antigravity``, ``hermes``, and ``openclaw``.
+
+    Never reports a harness as connected unless a fresh worker heartbeated within ``STALE_AFTER``
+    seconds (or ``agy_status`` explicitly reports a measured connected/cli_available state).
+    """
+    now = store._now() if store is not None else datetime.datetime.now(datetime.timezone.utc)
+    worker_rows: list[dict[str, Any]] = []
+    if store is not None:
+        try:
+            worker_rows = store._rows(
+                f"SELECT {', '.join(_WORKER_COLUMNS)} FROM harness_workers ORDER BY worker_id LIMIT ?",
+                (WORKERS_MAX,),
+            )
+        except Exception:
+            worker_rows = []
+
+    harnesses_out: list[dict[str, Any]] = []
+    for hid in MULTI_HARNESS_ORDER:
+        online_ids: list[str] = []
+        for row in worker_rows:
+            try:
+                declared = json.loads(row["harnesses_json"])
+            except Exception:
+                continue
+            if hid in declared and worker_state(row["status"], row["last_heartbeat_at"], now)[0] in ("online", "busy"):
+                online_ids.append(row["worker_id"])
+
+        workers_online = len(online_ids)
+        status = "connected" if workers_online > 0 else "offline"
+        mode = "worker_queue" if workers_online > 0 else "none"
+        reason: str | None = None if workers_online > 0 else "no_online_worker"
+
+        if hid == "antigravity" and workers_online == 0 and isinstance(agy_status, dict):
+            raw_status = agy_status.get("status")
+            if raw_status == "connected" or raw_status == "cli_available":
+                status = str(raw_status)
+                mode = "local_cli" if raw_status == "cli_available" else "local_api"
+                reason = None
+
+        harnesses_out.append(
+            {
+                "id": hid,
+                "label": _HARNESS_LABELS.get(hid, hid),
+                "status": status,
+                "available": status in ("connected", "cli_available"),
+                "workers_online": workers_online,
+                "worker_ids": online_ids,
+                "mode": mode,
+                "reason": reason,
+            }
+        )
+
+    any_available = any(h["available"] for h in harnesses_out)
+    return {
+        "available": any_available,
+        "measured": True,
+        "harnesses": harnesses_out,
+        "by_id": {h["id"]: h for h in harnesses_out},
+    }
+
+
+def dispatch_harness_turn(
+    store: WorkbenchStore,
+    body: Any,
+    *,
+    default_agent_id: str = "hub-operator",
+) -> dict[str, Any]:
+    """Validate and enqueue a live dispatch job for ``antigravity``, ``hermes``, or ``openclaw``.
+
+    Refuses honestly (409 ``worker_offline``) when no fresh worker is online for the chosen harness
+    instead of faking a dispatch or silently rerouting.
+    """
+    if not isinstance(body, dict):
+        raise WorkbenchInvalid("body must be a JSON object")
+    harness = body.get("harness")
+    if not isinstance(harness, str) or harness not in MULTI_HARNESS_ORDER:
+        raise WorkbenchInvalid(
+            f"harness must be one of {', '.join(MULTI_HARNESS_ORDER)}"
+        )
+    prompt = body.get("prompt")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise WorkbenchInvalid("prompt must be a non-empty string")
+    if len(prompt) > PROMPT_MAX:
+        raise WorkbenchInvalid(f"prompt exceeds {PROMPT_MAX} characters")
+
+    agent_id = body.get("agent_id", default_agent_id)
+    if not isinstance(agent_id, str) or not SLUG.match(agent_id):
+        raise WorkbenchInvalid("agent_id must be a valid slug")
+
+    model_hint = body.get("model_hint")
+    if model_hint is not None and (not isinstance(model_hint, str) or len(model_hint) > 128 or model_hint.startswith("-")):
+        raise WorkbenchInvalid("model_hint must be a short string not starting with '-'")
+
+    # Verify a live worker is online for this harness (honest refusal if offline).
+    now = store._now()
+    worker_rows = store._rows(
+        f"SELECT {', '.join(_WORKER_COLUMNS)} FROM harness_workers WHERE status <> ?",
+        ("offline",),
+    )
+    online = 0
+    for row in worker_rows:
+        try:
+            declared = json.loads(row["harnesses_json"])
+        except Exception:
+            continue
+        if harness in declared and worker_state(row["status"], row["last_heartbeat_at"], now)[0] in ("online", "busy"):
+            online += 1
+    if online == 0:
+        raise HarnessRefused(
+            409,
+            "worker_offline",
+            f"no online worker is registered for harness '{harness}'",
+        )
+
+    context: dict[str, Any] = {}
+    if model_hint:
+        context["model_hint"] = model_hint.strip()
+    if isinstance(body.get("context"), dict):
+        for k in ("route_path", "page_id", "session_id"):
+            val = body["context"].get(k)
+            if isinstance(val, str) and len(val) <= 200:
+                context[k] = val
+
+    job_id = f"hj-{secrets.token_hex(12)}"
+    with store._tx():
+        store._insert(
+            "harness_jobs",
+            {
+                "job_id": job_id,
+                "job_kind": "chat",
+                "harness": harness,
+                "agent_id": agent_id,
+                "thread_id": None,
+                "run_id": None,
+                "step_id": None,
+                "status": "queued",
+                "prompt_text": prompt[:PROMPT_MAX],
+                "context_json": canonical_json(context),
+                "result_text": None,
+                "error_text": None,
+                "tokens_in": 0,
+                "tokens_out": 0,
+                "duration_ms": 0,
+                "claimed_by": None,
+                "lease_expires_at": None,
+                "heartbeat_at": None,
+                "created_at": now,
+                "updated_at": now,
+                "completed_at": None,
+            },
+        )
+    return {
+        "dispatched": True,
+        "harness": harness,
+        "workers_online": online,
+        "job": get_job(store, job_id),
+    }
+

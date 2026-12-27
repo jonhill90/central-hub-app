@@ -57,6 +57,7 @@ HARNESSES = (
     "gemini-acpx",
     "antigravity",
     "hermes",
+    "openclaw",
     "claude-code",
     "codex",
 )
@@ -140,6 +141,11 @@ def build_harness_invocation(
         return argv, prompt
     if harness == "hermes":
         argv = ["hermes", "chat", "-q"]
+        if safe_model:
+            argv.extend(["--model", safe_model])
+        return argv, prompt
+    if harness == "openclaw":
+        argv = ["openclaw", "agent", "--stdin"]
         if safe_model:
             argv.extend(["--model", safe_model])
         return argv, prompt

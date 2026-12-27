@@ -803,6 +803,7 @@ def test_the_harness_routes_need_a_token_and_the_worker_token_reaches_only_the_w
             "gemini-acpx": 0,
             "antigravity": 0,
             "hermes": 0,
+            "openclaw": 0,
             "claude-code": 0,
             "codex": 0,
         }

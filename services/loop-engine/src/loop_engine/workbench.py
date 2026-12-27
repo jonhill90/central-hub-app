@@ -111,6 +111,7 @@ HARNESSES = (
     "gemini-acpx",
     "antigravity",
     "hermes",
+    "openclaw",
     "claude-code",
     "codex",
 )

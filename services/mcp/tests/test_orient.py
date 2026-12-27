@@ -512,3 +512,68 @@ def test_server_registers_hub_orient_with_no_arguments(nb, db, incluster):
     answer = json.loads(text)
     assert answer == orient.orient()
     assert len(text.encode("utf-8")) <= orient.rendered_size(answer) <= orient.BUDGET_BYTES
+
+
+# ---------- enriched optional control-plane sections (RB-0314) ----------
+
+def test_orient_enriches_with_control_plane_sections_and_local_prefs(nb, db, incluster, env, tmp_path):
+    from hub_mcp import loop_control
+
+    env.setenv("HUB_MCP_CONTROL_PLANE_ENABLED", "1")
+    env.setattr(loop_control, "configured", lambda: True)
+
+    def fake_control(check, path_and_body, admin=False):
+        path, _ = path_and_body()
+        if path.startswith("/work"):
+            return {
+                "ok": True,
+                "result": {
+                    "counts": {"open": 2, "done": 5},
+                    "tasks": [
+                        {"task_id": "t-1", "title": "Wire control plane", "status": "open"},
+                        {"task_id": "t-2", "title": "Already closed", "status": "done"},
+                    ],
+                },
+            }
+        if path.startswith("/api/v1/events/recent"):
+            return {
+                "ok": True,
+                "result": {"events": [{"topic": "wave", "summary": "W44 started", "source": "hub-mcp"}]},
+            }
+        if path.startswith("/api/v1/preferences"):
+            return {"ok": True, "result": {"preferences": [{"id": "p-1", "key": "foss_only"}]}}
+        return {"ok": False}
+
+    env.setattr(loop_control, "_control", fake_control)
+    p = orient.orient()
+    assert orient.rendered_size(p) <= orient.BUDGET_BYTES
+    assert p["work_summary"]["counts"] == {"open": 2, "done": 5}
+    assert len(p["work_summary"]["open"]) == 1
+    assert p["work_summary"]["open"][0]["id"] == "t-1"
+    assert p["recent_events"] == [{"topic": "wave", "summary": "W44 started", "source": "hub-mcp"}]
+    assert p["preferences_active"] == [{"id": "p-1", "key": "foss_only"}]
+
+
+def test_orient_local_preferences_fallback_and_trim_order(nb, db, incluster, env, tmp_path):
+    prefs = tmp_path / "preferences.yaml"
+    prefs.write_text("style: visual-first\n" * 10)
+    env.setenv(orient.PREFERENCES_PATH_ENV, str(prefs))
+    p = orient.orient()
+    assert "style: visual-first" in p["preferences_active"]
+    assert orient.rendered_size(p) <= orient.BUDGET_BYTES
+
+    payload = {
+        "schema_version": orient.SCHEMA_VERSION,
+        "mode": "read-only",
+        "notebook": {},
+        "graph": {"recent_facts": []},
+        "c1": {"apps": []},
+        "recent_events": [{"topic": "t", "summary": "x" * 2000, "source": "s"}],
+        "preferences_active": "p" * 2000,
+        "work_summary": {"counts": {"open": 1}, "open": [{"id": "1", "title": "w" * 2000, "status": "open"}]},
+    }
+    env.setattr(orient, "BUDGET_BYTES", 2600)
+    trimmed = orient._fit(payload)
+    assert trimmed["trimmed"] is True
+    assert "recent_events" not in trimmed
+    assert orient.rendered_size(trimmed) <= 2600

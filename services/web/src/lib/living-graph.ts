@@ -22,6 +22,20 @@ import { ENTITY_KINDS, GRADES, entityKind, isEntity, literalId, type EntityKind 
 export const NODE_CAP = 250
 /** A label is cut to this many characters, with an ellipsis. */
 export const LABEL_MAX = 24
+/** Taste/Preference ontology predicates projected from loop.preferences (taste_ontology.py). */
+export const TASTE_PREDICATES = ['PREFERS', 'CONSTRAINS', 'DECIDED_BY'] as const
+export type TastePredicate = (typeof TASTE_PREDICATES)[number]
+const TASTE_PREDICATE_SET = new Set<string>(TASTE_PREDICATES)
+
+export interface TasteOntologyCounts {
+  nodes: number; edges: number; prefers: number; constrains: number; decided_by: number; superseded: number
+}
+export interface TasteOntologyGraph {
+  facts: Fact[]
+  meta: Record<string, EntityMeta>
+  counts?: TasteOntologyCounts
+}
+
 /** Kinds that anchor a constellation when they tie with a neighbour on degree. */
 const ANCHOR: Partial<Record<EntityKind, number>> = { project: 3, area: 2, system: 2, host: 2, db: 1, repository: 1 }
 
@@ -39,8 +53,14 @@ export interface LgNode {
   attrs: LgAttr[]
   /** The neighbour it hangs off in its constellation (null for a hub), and how far from it it was seeded. */
   parent: string | null; rest: number
+  /** True when this node participates in a projected Taste/Preference fact. */
+  isTaste?: boolean
 }
-export interface LgEdge { id: string; factId: string; from: string; to: string; predicate: string; grade: TrustGrade; superseded: boolean }
+export interface LgEdge {
+  id: string; factId: string; from: string; to: string; predicate: string; grade: TrustGrade; superseded: boolean
+  /** Set for edges projected from loop.preferences (PREFERS, CONSTRAINS, DECIDED_BY). */
+  taste?: TastePredicate | null
+}
 export interface LivingGraph {
   nodes: LgNode[]; edges: LgEdge[]
   /** How many facts the input had and how many are shown (an edge, or a value folded into a drawn entity, or a leaf); how
@@ -54,6 +74,10 @@ export interface BuildOptions {
   meta?: Readonly<Record<string, EntityMeta>>
   /** Draw each value as a leaf of its subject, as spec 0050 did, instead of folding it in. */
   showValues?: boolean
+  /** Include Taste/Preference facts (defaults to true). */
+  includeTaste?: boolean
+  /** Optional projected Taste/Preference ontology graph to merge before layout. */
+  tasteOntology?: TasteOntologyGraph | null
 }
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s)
@@ -69,14 +93,274 @@ export function hash01(s: string): number {
 /** A node's radius from its degree: a leaf is small, a hub large. */
 export const radiusFor = (degree: number, literal = false) => (literal ? 6 : Math.min(22, 5 + 2.3 * Math.sqrt(degree)))
 
+/** Whether a fact came from the Taste/Preferences ontology projection. */
+export function isTasteFact(f: Pick<Fact, 'fact_id' | 'predicate' | 'evidence'>): boolean {
+  return f.fact_id.startsWith('taste:') || f.evidence?.source_kind === 'preferences' || TASTE_PREDICATE_SET.has(f.predicate)
+}
+
+/** Return the Taste predicate if `predicate` is PREFERS, CONSTRAINS, or DECIDED_BY. */
+export function tastePredicateOf(predicate: string): TastePredicate | null {
+  return TASTE_PREDICATE_SET.has(predicate) ? (predicate as TastePredicate) : null
+}
+
+const normIdPart = (value: string): string => value.trim().toLowerCase().replaceAll(' ', '_').slice(0, 64) || 'global'
+const clipTasteLabel = (text: string, limit = 48): string => {
+  const s = text.trim().replace(/\s+/g, ' ')
+  return s.length <= limit ? s : s.slice(0, limit - 1).trimEnd() + '…'
+}
+
+/** Pure TypeScript mirror of `loop_engine.taste_ontology.project_preferences_to_graph` for fallback projection when
+ *  only `/api/v1/preferences` is available. */
+export function projectPreferencesToFacts(
+  payload: Record<string, unknown>,
+  opts: { actor?: string; defaultRecordedAt?: string } = {},
+): TasteOntologyGraph {
+  const nowIso = opts.defaultRecordedAt ?? new Date().toISOString()
+  const actor = opts.actor ?? 'owner'
+  const sourceName = String(payload.source || 'preferences')
+  const actorId = `agent:${normIdPart(actor)}`
+  const facts: Fact[] = []
+  const meta: Record<string, EntityMeta> = {}
+  const counts: TasteOntologyCounts = { nodes: 0, edges: 0, prefers: 0, constrains: 0, decided_by: 0, superseded: 0 }
+
+  const ensureMeta = (id: string, label: string, kind: string) => {
+    if (!Object.hasOwn(meta, id)) meta[id] = { label: clipTasteLabel(label), kind }
+  }
+  const makeFact = (args: {
+    fact_id: string; subject_id: string; predicate: TastePredicate; object_value: string
+    observed_at: string; source_ref: string; valid_to?: string | null; superseded_at?: string | null; notes?: string
+  }): Fact => {
+    const suffix = `asserted by ${actor}`
+    return {
+      fact_id: args.fact_id,
+      subject_id: args.subject_id,
+      predicate: args.predicate,
+      object_value: args.object_value,
+      trust_grade: 'sourced',
+      source: 'runtime',
+      evidence_id: `ev:${args.fact_id}`,
+      valid_from: args.observed_at,
+      valid_to: args.valid_to ?? null,
+      recorded_at: nowIso,
+      superseded_at: args.superseded_at ?? null,
+      superseded_by: null,
+      evidence: {
+        evidence_id: `ev:${args.fact_id}`,
+        source_kind: 'preferences',
+        source_ref: args.source_ref,
+        content_sha256: null,
+        observed_at: args.observed_at,
+        notes: args.notes ? `${args.notes}; ${suffix}` : suffix,
+      },
+    }
+  }
+  const addDecidedBy = (itemId: string, prefNode: string, item: Record<string, unknown>, observedAt: string, ref: string) => {
+    ensureMeta(actorId, actor, 'agent')
+    facts.push(makeFact({
+      fact_id: `taste:${itemId}:decided_by:actor`, subject_id: prefNode, predicate: 'DECIDED_BY',
+      object_value: actorId, observed_at: observedAt, source_ref: ref, notes: `source=${sourceName}`,
+    }))
+    counts.decided_by++
+    const route = typeof item.route === 'string' ? item.route.trim() : ''
+    if (route) {
+      const routeNode = `system:route:${normIdPart(route)}`
+      ensureMeta(routeNode, route, 'system')
+      facts.push(makeFact({
+        fact_id: `taste:${itemId}:decided_by:route`, subject_id: prefNode, predicate: 'DECIDED_BY',
+        object_value: routeNode, observed_at: observedAt, source_ref: ref, notes: `route=${route}`,
+      }))
+      counts.decided_by++
+    }
+    const element = typeof item.element === 'string' ? item.element.trim() : ''
+    if (element) {
+      const elNode = `note:element:${normIdPart(element)}`
+      ensureMeta(elNode, element, 'note')
+      facts.push(makeFact({
+        fact_id: `taste:${itemId}:decided_by:element`, subject_id: prefNode, predicate: 'DECIDED_BY',
+        object_value: elNode, observed_at: observedAt, source_ref: ref, notes: `element=${element}`,
+      }))
+      counts.decided_by++
+    }
+  }
+
+  for (const [bucket, polarity] of [['likes', 'like'], ['dislikes', 'dislike']] as const) {
+    const arr = Array.isArray(payload[bucket]) ? payload[bucket] : []
+    for (const raw of arr) {
+      if (!raw || typeof raw !== 'object') continue
+      const item = raw as Record<string, unknown>
+      const itemId = String(item.id ?? '').trim()
+      if (!itemId) continue
+      const scope = normIdPart(String(item.scope || 'global'))
+      const scopeNode = `area:${scope}`
+      const prefNode = `requirement:${itemId}`
+      const text = String(item.text || itemId)
+      const observedAt = String(item.created_at || nowIso)
+      const ref = `loop.preferences:${itemId}`
+      ensureMeta(scopeNode, scope, 'area')
+      ensureMeta(prefNode, `[${polarity}] ${text}`, 'requirement')
+      facts.push(makeFact({
+        fact_id: `taste:${itemId}:prefers`, subject_id: scopeNode, predicate: 'PREFERS',
+        object_value: prefNode, observed_at: observedAt, source_ref: ref, notes: `polarity=${polarity}`,
+      }))
+      counts.prefers++
+      addDecidedBy(itemId, prefNode, item, observedAt, ref)
+    }
+  }
+
+  for (const [bucket, retired] of [['active_constraints', false], ['retired_constraints', true]] as const) {
+    const arr = Array.isArray(payload[bucket]) ? payload[bucket] : []
+    for (const raw of arr) {
+      if (!raw || typeof raw !== 'object') continue
+      const item = raw as Record<string, unknown>
+      const itemId = String(item.id ?? '').trim()
+      if (!itemId) continue
+      const scope = normIdPart(String(item.scope || 'global'))
+      const scopeNode = `area:${scope}`
+      const prefNode = `decision:${itemId}`
+      const rule = String(item.rule || item.text || itemId)
+      const observedAt = String(item.last_triggered_at || item.created_at || nowIso)
+      const retiredAt = retired && typeof item.retired_at === 'string' && item.retired_at ? item.retired_at : null
+      const reason = typeof item.reason === 'string' ? item.reason.trim() : ''
+      const ref = `loop.preferences:${itemId}`
+      ensureMeta(scopeNode, scope, 'area')
+      ensureMeta(prefNode, `${retired ? '[retired] ' : ''}${rule}`, 'decision')
+      const noteParts = [`bucket=${bucket}`]
+      if (reason) noteParts.push(`reason=${reason}`)
+      facts.push(makeFact({
+        fact_id: `taste:${itemId}:constrains`, subject_id: prefNode, predicate: 'CONSTRAINS',
+        object_value: scopeNode, observed_at: observedAt, source_ref: ref,
+        valid_to: retiredAt, superseded_at: retiredAt, notes: noteParts.join(', '),
+      }))
+      counts.constrains++
+      if (retiredAt) counts.superseded++
+      addDecidedBy(itemId, prefNode, item, observedAt, ref)
+    }
+  }
+
+  counts.nodes = Object.keys(meta).length
+  counts.edges = facts.length
+  return { facts, meta, counts }
+}
+
+/** Normalize either `/api/v1/preferences/ontology` response or raw `/api/v1/preferences` payload into a graph slice. */
+export function normalizeTasteOntologyResponse(raw: unknown): TasteOntologyGraph | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  if (r.offline === true) return null
+  if (Array.isArray(r.facts) && r.meta && typeof r.meta === 'object' && !Array.isArray(r.meta)) {
+    const facts: Fact[] = []
+    for (const f of r.facts) {
+      if (!f || typeof f !== 'object') continue
+      const row = f as Record<string, unknown>
+      const factId = String(row.fact_id ?? '').trim()
+      const subjectId = String(row.subject_id ?? '').trim()
+      const predicate = String(row.predicate ?? '').trim()
+      const objectValue = String(row.object_value ?? '').trim()
+      if (!factId || !subjectId || !predicate || !objectValue) continue
+      const evRaw = (row.evidence && typeof row.evidence === 'object' ? row.evidence : {}) as Record<string, unknown>
+      const evId = String(row.evidence_id ?? evRaw.evidence_id ?? `ev:${factId}`)
+      facts.push({
+        fact_id: factId,
+        subject_id: subjectId,
+        predicate,
+        object_value: objectValue,
+        trust_grade: (GRADES as readonly string[]).includes(String(row.trust_grade)) ? (row.trust_grade as TrustGrade) : 'sourced',
+        source: row.source === 'notebook' ? 'notebook' : 'runtime',
+        evidence_id: evId,
+        valid_from: String(row.valid_from ?? row.recorded_at ?? new Date().toISOString()),
+        valid_to: typeof row.valid_to === 'string' ? row.valid_to : null,
+        recorded_at: String(row.recorded_at ?? new Date().toISOString()),
+        superseded_at: typeof row.superseded_at === 'string' ? row.superseded_at : null,
+        superseded_by: typeof row.superseded_by === 'string' ? row.superseded_by : null,
+        evidence: {
+          evidence_id: evId,
+          source_kind: String(evRaw.source_kind ?? 'preferences'),
+          source_ref: String(evRaw.source_ref ?? `loop.preferences:${factId}`),
+          content_sha256: typeof evRaw.content_sha256 === 'string' ? evRaw.content_sha256 : null,
+          observed_at: String(evRaw.observed_at ?? row.recorded_at ?? new Date().toISOString()),
+          notes: typeof evRaw.notes === 'string' ? evRaw.notes : null,
+        },
+      })
+    }
+    const meta: Record<string, EntityMeta> = {}
+    for (const [id, m] of Object.entries(r.meta as Record<string, unknown>)) {
+      if (m && typeof m === 'object') {
+        const mr = m as Record<string, unknown>
+        meta[id] = { label: String(mr.label ?? id), kind: String(mr.kind ?? 'other') }
+      }
+    }
+    const rawCounts = r.counts && typeof r.counts === 'object' ? (r.counts as Record<string, unknown>) : null
+    const counts: TasteOntologyCounts | undefined = rawCounts
+      ? {
+          nodes: Number(rawCounts.nodes ?? Object.keys(meta).length),
+          edges: Number(rawCounts.edges ?? facts.length),
+          prefers: Number(rawCounts.prefers ?? facts.filter((x) => x.predicate === 'PREFERS').length),
+          constrains: Number(rawCounts.constrains ?? facts.filter((x) => x.predicate === 'CONSTRAINS').length),
+          decided_by: Number(rawCounts.decided_by ?? facts.filter((x) => x.predicate === 'DECIDED_BY').length),
+          superseded: Number(rawCounts.superseded ?? facts.filter((x) => x.superseded_at !== null).length),
+        }
+      : undefined
+    return { facts, meta, counts }
+  }
+  if (Array.isArray(r.likes) || Array.isArray(r.dislikes) || Array.isArray(r.active_constraints) || Array.isArray(r.retired_constraints)) {
+    return projectPreferencesToFacts(r)
+  }
+  if (Array.isArray(r.items)) {
+    const likes: Record<string, unknown>[] = []
+    const dislikes: Record<string, unknown>[] = []
+    const active_constraints: Record<string, unknown>[] = []
+    const retired_constraints: Record<string, unknown>[] = []
+    for (const rawItem of r.items) {
+      if (!rawItem || typeof rawItem !== 'object') continue
+      const item = rawItem as Record<string, unknown>
+      const bucket = String(item.bucket ?? item.vote ?? item.kind ?? '').toLowerCase()
+      const status = String(item.status ?? (item.retired ? 'retired' : 'active')).toLowerCase()
+      if (status === 'retired' || bucket === 'retired_constraints') retired_constraints.push(item)
+      else if (bucket === 'like' || bucket === 'likes' || bucket === 'keep') likes.push(item)
+      else if (bucket === 'dislike' || bucket === 'dislikes' || bucket === 'never_again') dislikes.push(item)
+      else active_constraints.push(item)
+    }
+    return projectPreferencesToFacts({ likes, dislikes, active_constraints, retired_constraints })
+  }
+  return null
+}
+
+/** Merge projected Taste facts & entity metadata into base Living Graph inputs, deduped by `fact_id`. */
+export function mergeTasteIntoGraphInput(
+  facts: readonly Fact[],
+  meta: Readonly<Record<string, EntityMeta>>,
+  taste: TasteOntologyGraph | null | undefined,
+): { facts: Fact[]; meta: Record<string, EntityMeta> } {
+  if (!taste || !taste.facts.length) return { facts: [...facts], meta: { ...meta } }
+  const seen = new Set(facts.map((f) => f.fact_id))
+  const mergedFacts = [...facts]
+  for (const tf of taste.facts) {
+    if (!seen.has(tf.fact_id)) {
+      seen.add(tf.fact_id)
+      mergedFacts.push(tf)
+    }
+  }
+  return { facts: mergedFacts, meta: { ...taste.meta, ...meta } }
+}
+
 /** The facts as entities, relationship edges and folded values, laid out as constellations. At most `max` nodes, the most
  *  connected entities first, so the cut keeps the busiest part of the graph; the rest are counted. */
 export function buildLivingGraph(facts: readonly Fact[], max = NODE_CAP, o: BuildOptions = {}): LivingGraph {
-  const meta = o.meta ?? {}
+  const includeTaste = o.includeTaste !== false
+  const merged = includeTaste && o.tasteOntology ? mergeTasteIntoGraphInput(facts, o.meta ?? {}, o.tasteOntology) : { facts: [...facts], meta: { ...(o.meta ?? {}) } }
+  const inputFacts = includeTaste ? merged.facts : merged.facts.filter((f) => !isTasteFact(f))
+  const meta = merged.meta
   const known = new Set(Object.keys(meta))
-  const subjects = new Set(facts.map((f) => f.subject_id))
+  const subjects = new Set(inputFacts.map((f) => f.subject_id))
+  const tasteNodes = new Set<string>()
+  for (const f of inputFacts) {
+    if (isTasteFact(f)) {
+      tasteNodes.add(f.subject_id)
+      if (isEntity(f.object_value, subjects, known)) tasteNodes.add(f.object_value)
+    }
+  }
   const rel: Fact[] = [], vals: Fact[] = []
-  for (const f of facts) (isEntity(f.object_value, subjects, known) ? rel : vals).push(f)
+  for (const f of inputFacts) (isEntity(f.object_value, subjects, known) ? rel : vals).push(f)
   const degree = new Map<string, number>()
   for (const id of subjects) degree.set(id, 0)
   for (const f of rel) {
@@ -88,11 +372,14 @@ export function buildLivingGraph(facts: readonly Fact[], max = NODE_CAP, o: Buil
   const make = (id: string, literal: boolean, text: string): LgNode => {
     const m = !literal && Object.hasOwn(meta, id) ? meta[id] : null
     const name = m?.label || text
-    return { id, kind: literal ? 'literal' : 'entity', ek: literal ? null : entityKind(id, m?.kind), label: clip(name, literal ? 22 : LABEL_MAX), name, degree: 0, x: 0, y: 0, vx: 0, vy: 0, r: radiusFor(0, literal), pinned: false, attrs: [], parent: null, rest: 0 }
+    return { id, kind: literal ? 'literal' : 'entity', ek: literal ? null : entityKind(id, m?.kind), label: clip(name, literal ? 22 : LABEL_MAX), name, degree: 0, x: 0, y: 0, vx: 0, vy: 0, r: radiusFor(0, literal), pinned: false, attrs: [], parent: null, rest: 0, ...(tasteNodes.has(id) ? { isTaste: true } : {}) }
   }
   for (const id of ranked.slice(0, max)) nodes.set(id, make(id, false, id))
   const drawn: LgEdge[] = []
-  const edge = (f: Fact, to: string): LgEdge => ({ id: `e:${f.fact_id}`, factId: f.fact_id, from: f.subject_id, to, predicate: f.predicate, grade: f.trust_grade, superseded: f.superseded_at !== null })
+  const edge = (f: Fact, to: string): LgEdge => {
+    const taste = tastePredicateOf(f.predicate)
+    return { id: `e:${f.fact_id}`, factId: f.fact_id, from: f.subject_id, to, predicate: f.predicate, grade: f.trust_grade, superseded: f.superseded_at !== null, ...(taste ? { taste } : {}) }
+  }
   for (const f of rel) if (nodes.has(f.subject_id) && nodes.has(f.object_value)) drawn.push(edge(f, f.object_value))
   let shownVals = 0
   const literals = new Set<string>()
@@ -110,7 +397,7 @@ export function buildLivingGraph(facts: readonly Fact[], max = NODE_CAP, o: Buil
   const list = [...nodes.values()].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'entity' ? -1 : 1) || b.degree - a.degree || cmp(a.id, b.id))
   drawn.sort((a, b) => cmp(a.id, b.id))
   const relDrawn = drawn.filter((e) => !e.to.startsWith('lit:')).length
-  const g: LivingGraph = { nodes: list, edges: drawn, facts: facts.length, drawnFacts: relDrawn + shownVals, totalNodes: degree.size + (o.showValues ? literals.size : 0), hubs: [] }
+  const g: LivingGraph = { nodes: list, edges: drawn, facts: inputFacts.length, drawnFacts: relDrawn + shownVals, totalNodes: degree.size + (o.showValues ? literals.size : 0), hubs: [] }
   seedConstellation(g)
   return g
 }

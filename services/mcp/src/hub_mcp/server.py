@@ -21,10 +21,23 @@ from starlette.responses import JSONResponse
 
 from hub_mcp import (auth, box_score, brain, c1, capability_manifest, capability_registry, chat, code_graph,
                      connector_bridge, gateway_policy, gateway_proxy, graph, intake, knowledge, loop_control, loops,
-                     memory_bridge, notebook, orient, paperclip, remote, signals, studio, synergy, toolbelt,
+                     memory_bridge, notebook, orient, paperclip, profile, remote, signals, studio, synergy, toolbelt,
                      trust_ledger, work)
 
 mcp = MCPServer("hub-mcp")
+
+_orig_list_tools = mcp.list_tools
+
+
+async def _profiled_list_tools():
+    tools = await _orig_list_tools()
+    return profile.filter_tools(tools)
+
+
+mcp.list_tools = _profiled_list_tools  # type: ignore[method-assign]
+
+notify_tools_list_changed = profile.notify_tools_list_changed
+register_tools_changed_listener = profile.register_tools_changed_listener
 
 TRANSPORTS = ("stdio", "streamable-http")
 HEALTH_PATH = "/healthz"
@@ -1036,6 +1049,7 @@ def build_http_app(
     if path == HEALTH_PATH or not path.startswith("/") or path.startswith("/.well-known/"):
         raise auth.StartupError(f"--path must start with '/' and not be {HEALTH_PATH} or under /.well-known/")
     app = mcp.streamable_http_app(streamable_http_path=path, stateless_http=True, json_response=True, host=host)
+    app = profile.ProfileMiddleware(app)
     auth.mark_http_app_built()
     if oidc is None:
         return auth.LocalCallerMiddleware(app)

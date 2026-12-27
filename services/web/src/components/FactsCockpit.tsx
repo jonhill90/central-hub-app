@@ -205,8 +205,8 @@ export function FactsCockpit({ facts, view, explicit, query, disclosure, initial
         {list.length > 0 && <FactsDisclosureLine d={strip} />}
       </div>
       {shown === 'ontology' ? <OntologyPanel o={ontology} source={ontologySource} note={ontologyNote} />
-        : !list.length ? <p>No fact matches these filters.</p>
         : shown === 'graph' ? <LivingKnowledgeGraph key={focus.n} facts={list} entityMeta={onGraph ? graph.entities : undefined} query={query} initialGrade={initialGrade} initialAsOf={initialAsOf} ontology={ontology} initialSelected={focus.id} initialPathTo={focus.n === 0 ? initialPathTo : null} contra={contraSubjects} runs={runs} tasks={tasks} events={events} activity={stream.events} streamStatus={stream.status} />
+        : !list.length ? <p>No fact matches these filters.</p>
         : shown === 'cells' ? <CellsView facts={facts} all={graph?.facts ?? facts} events={stream.events} /> : <FactsTable rows={facts} />}
     </>
   )

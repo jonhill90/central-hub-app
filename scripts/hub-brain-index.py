@@ -80,6 +80,16 @@ def main(argv: list[str] | None = None) -> int:
         help="Repeatable LABEL=PATH root to index. Defaults to Jon's 3 canonical repos.",
     )
     parser.add_argument("--embed", action="store_true", help="Compute optional dense embeddings via env URL.")
+    parser.add_argument(
+        "--include-transcripts",
+        action="store_true",
+        help="Opt-in incremental SHA-256 indexing of scrubbed local session transcripts (.jsonl/.md/.txt).",
+    )
+    parser.add_argument(
+        "--transcripts-dir",
+        default=None,
+        help="Optional directory of session transcripts to index when --include-transcripts is set.",
+    )
     parser.add_argument("--query", default=None, help="Run an ad-hoc search query after indexing.")
     parser.add_argument("--limit", type=int, default=10, help="Max results for --query.")
     parser.add_argument("--benchmark", action="store_true", help="Run representative query latency benchmark.")
@@ -87,7 +97,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
     args = parser.parse_args(argv)
 
-    roots = args.root if args.root else [(label, Path(p)) for label, p in DEFAULT_ROOTS]
+    roots = list(args.root) if args.root else [(label, Path(p)) for label, p in DEFAULT_ROOTS]
+    if args.include_transcripts:
+        t_dir = (
+            Path(args.transcripts_dir).expanduser()
+            if args.transcripts_dir
+            else Path.home() / ".gemini" / "antigravity" / "transcripts"
+        )
+        roots.append(("transcripts", t_dir))
     db_path = Path(args.db).expanduser()
 
     with HubBrain(db_path) as brain:

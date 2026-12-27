@@ -679,11 +679,17 @@ def _mcp_route_allowed(method: str, parts: list[str]) -> tuple[bool, bool]:
     if parts == ["api", "v1", "timings", "span"] and method == "POST":
         return True, True
     # W49A: W44 hub-mcp control-plane routes (reads open to mcp token; writes require verified mcp:* actor)
+    if parts == ["api", "v1", "events"] and method == "GET":
+        return True, False
+    if parts == ["api", "v1", "events"] and method == "POST":
+        return True, True
     if parts == ["api", "v1", "events", "emit"] and method == "POST":
         return True, True
     if parts == ["api", "v1", "events", "recent"] and method == "GET":
         return True, False
     if parts == ["api", "v1", "preferences"] and method == "GET":
+        return True, False
+    if parts == ["api", "v1", "preferences", "ontology"] and method == "GET":
         return True, False
     if parts == ["api", "v1", "preferences"] and method in ("POST", "PUT", "DELETE"):
         return True, True
@@ -1352,6 +1358,12 @@ def make_handler(
                     with HubBrain(resolve_brain_db_path()) as brain:
                         return self._send(200, brain.scan_radar(live_heads=live_heads).to_dict())
             if parts[:3] == ["api", "v1", "preferences"]:
+                if len(parts) == 4 and parts[3] == "ontology":
+                    if method != "GET":
+                        raise _Refused(405, "method not allowed")
+                    if url.query:
+                        raise _Refused(400, "/api/v1/preferences/ontology takes no query")
+                    return self._send(200, _prefs().get_ontology_projection())
                 if url.query:
                     raise _Refused(400, "/api/v1/preferences takes no query")
                 if len(parts) == 3:
@@ -1574,6 +1586,8 @@ def make_handler(
                 return self._prompt_compile(method)
             if len(parts) == 6 and parts[:4] == ["api", "v1", "studio", "rooms"] and parts[5] == "layout":
                 return self._studio_room_layout(method, urllib.parse.unquote(parts[4]), url.query)
+            if parts == ["api", "v1", "events"]:
+                return self._events_bus(method, url.query)
             if parts == ["api", "v1", "events", "emit"]:
                 return self._event_emit(method)
             if parts == ["api", "v1", "events", "recent"]:
@@ -2762,6 +2776,42 @@ def make_handler(
                 raise _Refused(404, f"widget not found: {exc}") from None
             raise _Refused(405, "method not allowed")
 
+        def _events_bus(self, method: str, query: str) -> None:
+            store = _harness_events_store()
+            if method == "GET":
+                params = urllib.parse.parse_qs(query, keep_blank_values=True)
+                unknown = set(params) - {"harness", "session_id", "after_id", "limit"}
+                if unknown or any(len(v) != 1 for v in params.values()):
+                    raise _Refused(400, "the query takes harness, session_id, after_id and limit, once each")
+                limit = _int(params["limit"][0], "limit", 1, 200) if "limit" in params else 50
+                after_id: int | None = None
+                if "after_id" in params:
+                    try:
+                        after_id = int(params["after_id"][0])
+                    except ValueError:
+                        raise _Refused(400, "after_id must be a non-negative integer") from None
+                    if after_id < 0 or after_id > (1 << 63) - 1:
+                        raise _Refused(400, "after_id must be a non-negative 64-bit integer")
+                try:
+                    result = store.list_events(
+                        harness=params.get("harness", [None])[0],
+                        session_id=params.get("session_id", [None])[0],
+                        after_id=after_id,
+                        limit=limit,
+                    )
+                except HarnessEventInvalid as exc:
+                    raise _Refused(400, str(exc)) from None
+                return self._send(200, result)
+            if method == "POST":
+                actor = self._verified_actor()
+                body = self._body(limit=MAX_BODY)
+                try:
+                    result = store.record_event(body, actor=actor)
+                except HarnessEventInvalid as exc:
+                    raise _Refused(400, str(exc)) from None
+                return self._send(201, result)
+            raise _Refused(405, "method not allowed")
+
         def _event_emit(self, method: str) -> None:
             if method != "POST":
                 raise _Refused(405, "method not allowed")
@@ -3037,10 +3087,19 @@ def make_handler(
             if method == "GET":
                 params = urllib.parse.parse_qs(query, keep_blank_values=True)
                 limit = _int(params["limit"][0], "limit", 1, 200) if "limit" in params else 50
+                after_id: int | None = None
+                if "after_id" in params:
+                    try:
+                        after_id = int(params["after_id"][0])
+                    except ValueError:
+                        raise _Refused(400, "after_id must be a non-negative integer") from None
+                    if after_id < 0 or after_id > (1 << 63) - 1:
+                        raise _Refused(400, "after_id must be a non-negative 64-bit integer")
                 needs_ack_only = params.get("needs_ack_only", ["false"])[0].lower() in ("true", "1", "yes")
                 events_res = store.list_events(
                     harness=params.get("harness", [None])[0],
                     session_id=params.get("session_id", [None])[0],
+                    after_id=after_id,
                     limit=limit,
                 )
                 threads_res = store.list_threads(limit=limit, needs_ack_only=needs_ack_only)

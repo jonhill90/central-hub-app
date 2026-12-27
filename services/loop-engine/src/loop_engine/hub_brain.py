@@ -54,6 +54,10 @@ EXCLUDED_DIRS = frozenset(
         ".ruff_cache",
         ".mypy_cache",
         ".obsidian",
+        ".ssh",
+        ".aws",
+        ".gnupg",
+        ".kube",
     }
 )
 
@@ -63,6 +67,9 @@ EXCLUDED_NAME_PATTERNS = (
     ".env.*",
     "secrets.env",
     "*credentials*",
+    "*id_rsa*",
+    "*id_ed25519*",
+    "*.token",
     "*.sqlite",
     "*.sqlite-*",
     "*.db",
@@ -109,6 +116,8 @@ INDEXABLE_EXTENSIONS = frozenset(
         ".hcl",
     }
 )
+
+TRANSCRIPT_EXTENSIONS = frozenset({".jsonl", ".md", ".txt"})
 
 _HEADING_RE = re.compile(r"^\s*#\s+(.+?)\s*$", re.MULTILINE)
 _FRONTMATTER_RE = re.compile(r"\A---\s*\r?\n(.*?)\r?\n---\s*(?:\r?\n|\Z)", re.DOTALL)
@@ -187,10 +196,10 @@ def is_excluded_path(path: Path | str) -> bool:
     return False
 
 
-def _is_indexable_file(path: Path) -> bool:
+def _is_indexable_file(path: Path, *, allowed_extensions: frozenset[str] = INDEXABLE_EXTENSIONS) -> bool:
     if is_excluded_path(path):
         return False
-    return path.suffix.lower() in INDEXABLE_EXTENSIONS
+    return path.suffix.lower() in allowed_extensions
 
 
 def scrub_document_text(text: str) -> str:
@@ -201,9 +210,11 @@ def scrub_document_text(text: str) -> str:
     return scrub_text("\n".join(lines))
 
 
-def _infer_doc_type(rel_path: str, content: str) -> str:
+def _infer_doc_type(rel_path: str, content: str, *, source_label: str = "") -> str:
     lower = rel_path.lower().replace("\\", "/")
     name = Path(lower).name
+    if source_label == "transcripts" or lower.endswith(".jsonl"):
+        return "transcript"
     if "/decisions/" in lower or "/adr/" in lower or re.match(r"^(?:d-\d{4}|adr[-_]\d+)", name):
         return "adr"
     if "/specs/" in lower or re.match(r"^spec[-_]\d{4}", name):
@@ -539,6 +550,7 @@ class HubBrain:
         *,
         embed: bool = False,
         delete_missing: bool = True,
+        allowed_extensions: frozenset[str] = INDEXABLE_EXTENSIONS,
     ) -> IndexStats:
         """Incrementally index all eligible text files under ``roots``."""
         t0 = time.perf_counter()
@@ -588,7 +600,7 @@ class HubBrain:
                     except (OSError, ValueError):
                         stats.excluded += 1
                         continue
-                    if not _is_indexable_file(fpath):
+                    if not _is_indexable_file(fpath, allowed_extensions=allowed_extensions):
                         stats.excluded += 1
                         continue
                     try:
@@ -626,7 +638,7 @@ class HubBrain:
                         continue
 
                     scrubbed = scrub_document_text(raw_text)
-                    doc_type = _infer_doc_type(rel_path, scrubbed)
+                    doc_type = _infer_doc_type(rel_path, scrubbed, source_label=source_label)
                     title = scrub_document_text(_extract_title(rel_path, raw_text))
                     meta = _extract_metadata(rel_path, doc_type, scrubbed)
 
@@ -783,6 +795,32 @@ class HubBrain:
             "mode": "hybrid" if embedded_docs > 0 else "fts5",
             "last_indexed_at": last_indexed_at,
         }
+
+    def index_transcripts(
+        self,
+        transcripts_dir: Path | str,
+        *,
+        embed: bool = False,
+        delete_missing: bool = True,
+    ) -> IndexStats:
+        """Incrementally index scrubbed local session transcripts (.jsonl/.md/.txt).
+
+        Strictly excludes any ``profile/Jon`` path and private credential files,
+        and scrubs all extracted text with ``scrub_document_text`` before storage.
+        """
+        root = Path(transcripts_dir)
+        if is_excluded_path(root) or not root.exists():
+            stats = IndexStats()
+            stats.excluded += 1 if is_excluded_path(root) else 0
+            stats.errors += 0 if root.exists() else 1
+            stats.total_docs = int(self._conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0])
+            return stats
+        return self.index_roots(
+            [("transcripts", root)],
+            embed=embed,
+            delete_missing=delete_missing,
+            allowed_extensions=TRANSCRIPT_EXTENSIONS,
+        )
 
     def index_paths(
         self,

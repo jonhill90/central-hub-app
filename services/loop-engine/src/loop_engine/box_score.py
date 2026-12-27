@@ -61,6 +61,22 @@ CREATE INDEX IF NOT EXISTS idx_run_receipts_bucket
     ON run_receipts(agent_id, task_class, config_hash, id);
 CREATE INDEX IF NOT EXISTS idx_run_receipts_agent_task
     ON run_receipts(agent_id, task_class, id DESC);
+
+CREATE TABLE IF NOT EXISTS canary_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    canary_id TEXT NOT NULL UNIQUE,
+    agent_id TEXT NOT NULL,
+    task_class TEXT NOT NULL,
+    previous_config_hash TEXT,
+    config_hash TEXT NOT NULL,
+    trigger_reason TEXT NOT NULL,
+    status TEXT NOT NULL,
+    sample_size INTEGER NOT NULL DEFAULT 0,
+    recorded_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_canary_runs_agent
+    ON canary_runs(agent_id, id DESC);
 """
 
 
@@ -259,9 +275,18 @@ class BoxScoreStore:
             actor=actor,
             recorded_at=recorded_at,
         )
+        canary_triggered: dict[str, Any] | None = None
         with self._lock:
             try:
                 with self._conn:
+                    prev_row = self._conn.execute(
+                        """
+                        SELECT config_hash FROM run_receipts
+                        WHERE agent_id = ? AND task_class = ?
+                        ORDER BY id DESC LIMIT 1
+                        """,
+                        (receipt.agent_id, receipt.task_class),
+                    ).fetchone()
                     self._conn.execute(
                         """
                         INSERT INTO run_receipts (
@@ -290,6 +315,38 @@ class BoxScoreStore:
                             receipt.recorded_at,
                         ),
                     )
+                    if prev_row is not None and prev_row["config_hash"] != receipt.config_hash:
+                        canary_id = f"cnry-{uuid.uuid4().hex[:16]}"
+                        self._conn.execute(
+                            """
+                            INSERT INTO canary_runs (
+                                canary_id, agent_id, task_class, previous_config_hash,
+                                config_hash, trigger_reason, status, sample_size, recorded_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                canary_id,
+                                receipt.agent_id,
+                                receipt.task_class,
+                                prev_row["config_hash"],
+                                receipt.config_hash,
+                                "config_hash_changed",
+                                "triggered",
+                                0,
+                                receipt.recorded_at,
+                            ),
+                        )
+                        canary_triggered = {
+                            "canary_id": canary_id,
+                            "agent_id": receipt.agent_id,
+                            "task_class": receipt.task_class,
+                            "previous_config_hash": prev_row["config_hash"],
+                            "config_hash": receipt.config_hash,
+                            "trigger_reason": "config_hash_changed",
+                            "status": "triggered",
+                            "sample_size": 0,
+                            "recorded_at": receipt.recorded_at,
+                        }
             except sqlite3.IntegrityError:
                 if receipt.run_id is None:
                     raise
@@ -307,7 +364,54 @@ class BoxScoreStore:
             include_stale=True,
         )["buckets"]
         current_bucket = next(b for b in buckets if b["config_hash"] == receipt.config_hash)
-        return {"receipt": receipt.to_dict(), "bucket": current_bucket, "deduplicated": deduplicated}
+        result: dict[str, Any] = {
+            "receipt": receipt.to_dict(),
+            "bucket": current_bucket,
+            "deduplicated": deduplicated,
+        }
+        if canary_triggered is not None:
+            result["canary_run"] = canary_triggered
+        return result
+
+    def list_canary_runs(self, *, agent_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        """List recent automatic canary calibration runs triggered by config_hash changes."""
+        bounded = max(1, min(int(limit), 200))
+        with self._lock:
+            if agent_id is not None:
+                rows = self._conn.execute(
+                    """
+                    SELECT canary_id, agent_id, task_class, previous_config_hash,
+                           config_hash, trigger_reason, status, sample_size, recorded_at
+                    FROM canary_runs
+                    WHERE agent_id = ?
+                    ORDER BY id DESC LIMIT ?
+                    """,
+                    (agent_id, bounded),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    """
+                    SELECT canary_id, agent_id, task_class, previous_config_hash,
+                           config_hash, trigger_reason, status, sample_size, recorded_at
+                    FROM canary_runs
+                    ORDER BY id DESC LIMIT ?
+                    """,
+                    (bounded,),
+                ).fetchall()
+        return [
+            {
+                "canary_id": r["canary_id"],
+                "agent_id": r["agent_id"],
+                "task_class": r["task_class"],
+                "previous_config_hash": r["previous_config_hash"],
+                "config_hash": r["config_hash"],
+                "trigger_reason": r["trigger_reason"],
+                "status": r["status"],
+                "sample_size": int(r["sample_size"]),
+                "recorded_at": r["recorded_at"],
+            }
+            for r in rows
+        ]
 
     def get_box_scores(
         self,
@@ -423,6 +527,7 @@ class BoxScoreStore:
             "buckets": buckets,
             "count": len(buckets),
             "min_sample_for_pct": MIN_SAMPLE_FOR_PCT,
+            "canary_runs": self.list_canary_runs(agent_id=agent_id, limit=25),
             "filters": {
                 "agent_id": agent_id,
                 "task_class": task_class,

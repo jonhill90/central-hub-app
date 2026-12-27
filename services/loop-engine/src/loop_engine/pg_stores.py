@@ -22,6 +22,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
+from .agent_governance import (
+    _clean_str as _gov_clean_str,
+    _utc_now as _gov_utc_now,
+    validate_agent_id as _gov_validate_agent_id,
+    validate_anti_resume_payload as _gov_validate_anti_resume,
+    validate_channel_bindings_payload as _gov_validate_channels,
+    validate_peer_review_payload as _gov_validate_peer_review,
+    validate_stop_state_payload as _gov_validate_stop_state,
+)
 from .box_score import (
     MIN_SAMPLE_FOR_PCT,
     RunReceipt,
@@ -159,6 +168,12 @@ ALL_PG_TABLES: tuple[str, ...] = (
     "studio_room_history",
     "tool_mastery_cards",
     "trigger_events",
+    "canary_runs",
+    "agent_anti_resume",
+    "agent_peer_reviews",
+    "agent_channel_bindings",
+    "agent_stop_states",
+    "agent_governance_events",
 )
 
 STORE_NAMES: tuple[str, ...] = (
@@ -175,6 +190,7 @@ STORE_NAMES: tuple[str, ...] = (
     "studio_layout",
     "tool_mastery",
     "trigger_bus",
+    "agent_governance",
 )
 
 _PG_STORES_DDL = """
@@ -422,6 +438,68 @@ CREATE TABLE IF NOT EXISTS loop.trigger_events (
   failed_subscribers     INTEGER NOT NULL DEFAULT 0,
   dispatch_ms            DOUBLE PRECISION NOT NULL DEFAULT 0.0,
   created_at             TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS loop.canary_runs (
+  id                   BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  canary_id            TEXT NOT NULL UNIQUE,
+  agent_id             TEXT NOT NULL,
+  task_class           TEXT NOT NULL,
+  previous_config_hash TEXT,
+  config_hash          TEXT NOT NULL,
+  trigger_reason       TEXT NOT NULL,
+  status               TEXT NOT NULL,
+  sample_size          INTEGER NOT NULL DEFAULT 0,
+  recorded_at          TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS loop.agent_anti_resume (
+  id             TEXT PRIMARY KEY,
+  agent_id       TEXT NOT NULL,
+  domain         TEXT NOT NULL,
+  reason         TEXT NOT NULL,
+  counter_check  TEXT NOT NULL DEFAULT '',
+  hard_exclusion INTEGER NOT NULL DEFAULT 0,
+  created_by     TEXT NOT NULL,
+  created_at     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS loop.agent_peer_reviews (
+  id              TEXT PRIMARY KEY,
+  agent_id        TEXT NOT NULL,
+  reviewer_id     TEXT NOT NULL,
+  reviewer_family TEXT NOT NULL DEFAULT 'unknown',
+  artifact_hash   TEXT NOT NULL,
+  verdict         TEXT NOT NULL,
+  summary         TEXT NOT NULL,
+  created_at      TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS loop.agent_channel_bindings (
+  agent_id     TEXT NOT NULL,
+  channel_type TEXT NOT NULL,
+  target       TEXT NOT NULL,
+  mode         TEXT NOT NULL,
+  enabled      INTEGER NOT NULL DEFAULT 1,
+  updated_at   TEXT NOT NULL,
+  PRIMARY KEY (agent_id, channel_type, target)
+);
+
+CREATE TABLE IF NOT EXISTS loop.agent_stop_states (
+  agent_id     TEXT PRIMARY KEY,
+  state        TEXT NOT NULL,
+  halted_boxes INTEGER NOT NULL DEFAULT 0,
+  updated_by   TEXT NOT NULL,
+  updated_at   TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS loop.agent_governance_events (
+  event_id    TEXT PRIMARY KEY,
+  agent_id    TEXT NOT NULL,
+  event_type  TEXT NOT NULL,
+  detail_json TEXT NOT NULL,
+  actor       TEXT NOT NULL,
+  recorded_at TEXT NOT NULL
 );
 """
 
@@ -2171,7 +2249,16 @@ class PgBoxScoreStore(_PgBase):
             recorded_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         )
         deduplicated = False
+        canary_triggered: dict[str, Any] | None = None
         try:
+            prev_row = self._exec(
+                """
+                SELECT config_hash FROM loop.run_receipts
+                WHERE agent_id = %s AND task_class = %s
+                ORDER BY id DESC LIMIT 1
+                """,
+                (receipt.agent_id, receipt.task_class),
+            ).fetchone()
             self._exec(
                 """
                 INSERT INTO loop.run_receipts (
@@ -2189,6 +2276,31 @@ class PgBoxScoreStore(_PgBase):
                     receipt.cost_usd, receipt.actor, receipt.recorded_at,
                 ),
             )
+            if prev_row is not None and prev_row["config_hash"] != receipt.config_hash:
+                canary_id = f"cnry-{uuid.uuid4().hex[:16]}"
+                self._exec(
+                    """
+                    INSERT INTO loop.canary_runs (
+                      canary_id, agent_id, task_class, previous_config_hash,
+                      config_hash, trigger_reason, status, sample_size, recorded_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        canary_id, receipt.agent_id, receipt.task_class, prev_row["config_hash"],
+                        receipt.config_hash, "config_hash_changed", "triggered", 0, receipt.recorded_at,
+                    ),
+                )
+                canary_triggered = {
+                    "canary_id": canary_id,
+                    "agent_id": receipt.agent_id,
+                    "task_class": receipt.task_class,
+                    "previous_config_hash": prev_row["config_hash"],
+                    "config_hash": receipt.config_hash,
+                    "trigger_reason": "config_hash_changed",
+                    "status": "triggered",
+                    "sample_size": 0,
+                    "recorded_at": receipt.recorded_at,
+                }
         except CheckpointError:
             if receipt.run_id is None:
                 raise
@@ -2199,7 +2311,45 @@ class PgBoxScoreStore(_PgBase):
             deduplicated = True
         buckets = self.get_box_scores(agent_id=receipt.agent_id, task_class=receipt.task_class, include_stale=True)["buckets"]
         current_bucket = next(b for b in buckets if b["config_hash"] == receipt.config_hash)
-        return {"receipt": receipt.to_dict(), "bucket": current_bucket, "deduplicated": deduplicated}
+        result: dict[str, Any] = {"receipt": receipt.to_dict(), "bucket": current_bucket, "deduplicated": deduplicated}
+        if canary_triggered is not None:
+            result["canary_run"] = canary_triggered
+        return result
+
+    def list_canary_runs(self, *, agent_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        bounded = max(1, min(int(limit), 200))
+        if agent_id is not None:
+            rows = self._exec(
+                """
+                SELECT canary_id, agent_id, task_class, previous_config_hash,
+                       config_hash, trigger_reason, status, sample_size, recorded_at
+                FROM loop.canary_runs WHERE agent_id = %s ORDER BY id DESC LIMIT %s
+                """,
+                (agent_id, bounded),
+            ).fetchall()
+        else:
+            rows = self._exec(
+                """
+                SELECT canary_id, agent_id, task_class, previous_config_hash,
+                       config_hash, trigger_reason, status, sample_size, recorded_at
+                FROM loop.canary_runs ORDER BY id DESC LIMIT %s
+                """,
+                (bounded,),
+            ).fetchall()
+        return [
+            {
+                "canary_id": r["canary_id"],
+                "agent_id": r["agent_id"],
+                "task_class": r["task_class"],
+                "previous_config_hash": r["previous_config_hash"],
+                "config_hash": r["config_hash"],
+                "trigger_reason": r["trigger_reason"],
+                "status": r["status"],
+                "sample_size": int(r["sample_size"]),
+                "recorded_at": r["recorded_at"],
+            }
+            for r in rows
+        ]
 
     def get_box_scores(
         self,
@@ -2288,6 +2438,7 @@ class PgBoxScoreStore(_PgBase):
             "buckets": buckets,
             "count": len(buckets),
             "min_sample_for_pct": MIN_SAMPLE_FOR_PCT,
+            "canary_runs": self.list_canary_runs(agent_id=agent_id, limit=25),
             "filters": {"agent_id": agent_id, "task_class": task_class, "include_stale": include_stale},
         }
 
@@ -2672,10 +2823,269 @@ class PgTriggerBus(_PgBase):
 
 
 # ---------------------------------------------------------------------------
+# 14. A11 Agent Governance (W58-S1a)
+# ---------------------------------------------------------------------------
+
+
+class PgAgentGovernanceStore(_PgBase):
+    """PostgreSQL 16 backing for `AgentGovernanceStore`."""
+
+    def _insert_event(
+        self, agent_id: str, event_type: str, detail: dict[str, Any], actor: str, recorded_at: str | None = None
+    ) -> dict[str, Any]:
+        event_id = f"gov-{uuid.uuid4().hex[:16]}"
+        ts = recorded_at or _gov_utc_now()
+        self._exec(
+            """
+            INSERT INTO loop.agent_governance_events (event_id, agent_id, event_type, detail_json, actor, recorded_at)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            (event_id, agent_id, event_type, json.dumps(detail, sort_keys=True), actor, ts),
+        )
+        return {
+            "event_id": event_id,
+            "agent_id": agent_id,
+            "event_type": event_type,
+            "detail": detail,
+            "actor": actor,
+            "recorded_at": ts,
+        }
+
+    def record_event(
+        self, agent_id: str, event_type: str, detail: dict[str, Any], *, actor: str = "system"
+    ) -> dict[str, Any]:
+        aid = _gov_validate_agent_id(agent_id)
+        etype = _gov_clean_str(event_type, "event_type", max_len=64)
+        who = _gov_clean_str(actor, "actor", max_len=128)
+        return self._insert_event(aid, etype, detail, who)
+
+    def list_events(self, *, agent_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        bounded = max(1, min(int(limit), 200))
+        if agent_id is not None:
+            aid = _gov_validate_agent_id(agent_id)
+            rows = self._exec(
+                """
+                SELECT event_id, agent_id, event_type, detail_json, actor, recorded_at
+                FROM loop.agent_governance_events WHERE agent_id = %s
+                ORDER BY recorded_at DESC LIMIT %s
+                """,
+                (aid, bounded),
+            ).fetchall()
+        else:
+            rows = self._exec(
+                """
+                SELECT event_id, agent_id, event_type, detail_json, actor, recorded_at
+                FROM loop.agent_governance_events ORDER BY recorded_at DESC LIMIT %s
+                """,
+                (bounded,),
+            ).fetchall()
+        return [
+            {
+                "event_id": r["event_id"],
+                "agent_id": r["agent_id"],
+                "event_type": r["event_type"],
+                "detail": json.loads(r["detail_json"]),
+                "actor": r["actor"],
+                "recorded_at": r["recorded_at"],
+            }
+            for r in rows
+        ]
+
+    def list_anti_resume(self, agent_id: str) -> list[dict[str, Any]]:
+        aid = _gov_validate_agent_id(agent_id)
+        rows = self._exec(
+            """
+            SELECT id, agent_id, domain, reason, counter_check, hard_exclusion, created_by, created_at
+            FROM loop.agent_anti_resume WHERE agent_id = %s ORDER BY created_at DESC
+            """,
+            (aid,),
+        ).fetchall()
+        return [
+            {
+                "id": r["id"],
+                "agent_id": r["agent_id"],
+                "domain": r["domain"],
+                "failure_mode": r["domain"],
+                "reason": r["reason"],
+                "counter_check": r["counter_check"],
+                "hard_exclusion": bool(r["hard_exclusion"]),
+                "created_by": r["created_by"],
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+
+    def add_anti_resume(self, agent_id: str, payload: Any, *, actor: str = "operator") -> dict[str, Any]:
+        aid = _gov_validate_agent_id(agent_id)
+        clean = _gov_validate_anti_resume(payload)
+        who = _gov_clean_str(actor, "actor", max_len=128)
+        item_id = f"ar-{uuid.uuid4().hex[:16]}"
+        created_at = _gov_utc_now()
+        self._exec(
+            """
+            INSERT INTO loop.agent_anti_resume (
+              id, agent_id, domain, reason, counter_check, hard_exclusion, created_by, created_at
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (item_id, aid, clean["domain"], clean["reason"], clean["counter_check"], int(clean["hard_exclusion"]), who, created_at),
+        )
+        self._insert_event(
+            aid, "anti_resume_added",
+            {"id": item_id, "domain": clean["domain"], "hard_exclusion": clean["hard_exclusion"]}, who, created_at,
+        )
+        return {
+            "id": item_id,
+            "agent_id": aid,
+            "domain": clean["domain"],
+            "failure_mode": clean["domain"],
+            "reason": clean["reason"],
+            "counter_check": clean["counter_check"],
+            "hard_exclusion": clean["hard_exclusion"],
+            "created_by": who,
+            "created_at": created_at,
+        }
+
+    def list_peer_reviews(self, agent_id: str) -> list[dict[str, Any]]:
+        aid = _gov_validate_agent_id(agent_id)
+        rows = self._exec(
+            """
+            SELECT id, agent_id, reviewer_id, reviewer_family, artifact_hash, verdict, summary, created_at
+            FROM loop.agent_peer_reviews WHERE agent_id = %s ORDER BY created_at DESC
+            """,
+            (aid,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def add_peer_review(self, agent_id: str, payload: Any, *, actor: str = "operator") -> dict[str, Any]:
+        aid = _gov_validate_agent_id(agent_id)
+        clean = _gov_validate_peer_review(payload)
+        who = _gov_clean_str(actor, "actor", max_len=128)
+        review_id = f"pr-{uuid.uuid4().hex[:16]}"
+        created_at = _gov_utc_now()
+        self._exec(
+            """
+            INSERT INTO loop.agent_peer_reviews (
+              id, agent_id, reviewer_id, reviewer_family, artifact_hash, verdict, summary, created_at
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (review_id, aid, clean["reviewer_id"], clean["reviewer_family"], clean["artifact_hash"], clean["verdict"], clean["summary"], created_at),
+        )
+        self._insert_event(
+            aid, "peer_review_added",
+            {"id": review_id, "reviewer_id": clean["reviewer_id"], "artifact_hash": clean["artifact_hash"], "verdict": clean["verdict"]},
+            who, created_at,
+        )
+        return {
+            "id": review_id,
+            "agent_id": aid,
+            "reviewer_id": clean["reviewer_id"],
+            "reviewer_family": clean["reviewer_family"],
+            "artifact_hash": clean["artifact_hash"],
+            "verdict": clean["verdict"],
+            "summary": clean["summary"],
+            "created_at": created_at,
+        }
+
+    def list_channels(self, agent_id: str) -> list[dict[str, Any]]:
+        aid = _gov_validate_agent_id(agent_id)
+        rows = self._exec(
+            """
+            SELECT agent_id, channel_type, target, mode, enabled, updated_at
+            FROM loop.agent_channel_bindings WHERE agent_id = %s ORDER BY channel_type ASC, target ASC
+            """,
+            (aid,),
+        ).fetchall()
+        return [
+            {
+                "agent_id": r["agent_id"],
+                "channel_type": r["channel_type"],
+                "target": r["target"],
+                "mode": r["mode"],
+                "enabled": bool(r["enabled"]),
+                "updated_at": r["updated_at"],
+            }
+            for r in rows
+        ]
+
+    def replace_channels(self, agent_id: str, payload: Any, *, actor: str = "operator") -> list[dict[str, Any]]:
+        aid = _gov_validate_agent_id(agent_id)
+        channels = _gov_validate_channels(payload)
+        who = _gov_clean_str(actor, "actor", max_len=128)
+        updated_at = _gov_utc_now()
+        with self._lock, self._db.transaction():
+            self._exec("DELETE FROM loop.agent_channel_bindings WHERE agent_id = %s", (aid,))
+            for ch in channels:
+                self._exec(
+                    """
+                    INSERT INTO loop.agent_channel_bindings (agent_id, channel_type, target, mode, enabled, updated_at)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    """,
+                    (aid, ch["channel_type"], ch["target"], ch["mode"], int(ch["enabled"]), updated_at),
+                )
+            self._insert_event(aid, "channels_updated", {"count": len(channels)}, who, updated_at)
+        return [
+            {
+                "agent_id": aid,
+                "channel_type": ch["channel_type"],
+                "target": ch["target"],
+                "mode": ch["mode"],
+                "enabled": ch["enabled"],
+                "updated_at": updated_at,
+            }
+            for ch in channels
+        ]
+
+    def get_stop_state(self, agent_id: str) -> dict[str, Any]:
+        aid = _gov_validate_agent_id(agent_id)
+        row = self._exec(
+            "SELECT agent_id, state, halted_boxes, updated_by, updated_at FROM loop.agent_stop_states WHERE agent_id = %s",
+            (aid,),
+        ).fetchone()
+        if row is None:
+            return {"agent_id": aid, "state": "running", "halted_boxes": 0, "updated_by": None, "updated_at": None}
+        return {
+            "agent_id": row["agent_id"],
+            "state": row["state"],
+            "halted_boxes": int(row["halted_boxes"]),
+            "updated_by": row["updated_by"],
+            "updated_at": row["updated_at"],
+        }
+
+    def set_stop_state(
+        self, agent_id: str, state: str, *, halted_boxes: int = 0, actor: str = "operator"
+    ) -> dict[str, Any]:
+        aid = _gov_validate_agent_id(agent_id)
+        normalized = _gov_validate_stop_state({"state": state})
+        who = _gov_clean_str(actor, "actor", max_len=128)
+        recorded_at = _gov_utc_now()
+        halted = max(0, int(halted_boxes))
+        self._exec(
+            """
+            INSERT INTO loop.agent_stop_states (agent_id, state, halted_boxes, updated_by, updated_at)
+            VALUES (%s, %s, %s, %s, %s)
+            ON CONFLICT (agent_id) DO UPDATE SET
+              state = EXCLUDED.state,
+              halted_boxes = EXCLUDED.halted_boxes,
+              updated_by = EXCLUDED.updated_by,
+              updated_at = EXCLUDED.updated_at
+            """,
+            (aid, normalized, halted, who, recorded_at),
+        )
+        ev = self._insert_event(aid, "emergency_stop", {"state": normalized, "halted_boxes": halted}, who, recorded_at)
+        return {
+            "agent_id": aid,
+            "state": normalized,
+            "halted_boxes": halted,
+            "audit_id": ev["event_id"],
+            "recorded_at": recorded_at,
+        }
+
+
+# ---------------------------------------------------------------------------
 # Factory API
 # ---------------------------------------------------------------------------
 
-_PG_STORE_CLASSES: dict[str, type[_PgBase]] = {
+_PG_STORE_CLASSES: dict[str, type[Any]] = {
     "preferences": PgPreferencesStore,
     "decision_cards": PgPreferencesStore,
     "intake": PgIntakeStore,
@@ -2689,6 +3099,7 @@ _PG_STORE_CLASSES: dict[str, type[_PgBase]] = {
     "studio_layout": PgStudioLayoutStore,
     "tool_mastery": PgToolMasteryStore,
     "trigger_bus": PgTriggerBus,
+    "agent_governance": PgAgentGovernanceStore,
 }
 
 
@@ -2748,6 +3159,10 @@ def _open_sqlite_store(name: str, sqlite_path: str | Path | None) -> Any:
         from .trigger_bus import TriggerBus
 
         return TriggerBus(path_str)
+    if name == "agent_governance":
+        from .agent_governance import AgentGovernanceStore
+
+        return AgentGovernanceStore(path_str)
     raise ValueError(f"unknown store name: {name!r}")
 
 

@@ -216,6 +216,8 @@ def _pg_columns() -> dict[str, list[str]]:
 def test_sqlite_tables_match_the_postgres_schema_file(store):
     pg = _pg_columns()
     w49a_store_tables = {
+        "agent_anti_resume", "agent_channel_bindings", "agent_governance_events",
+        "agent_peer_reviews", "agent_stop_states", "canary_runs",
         "box_exec_audit", "capability_gaps", "harness_events", "harness_thread_acks",
         "intake_events", "intake_items", "loop_decision_cards", "loop_preferences",
         "ops_brief_candidates", "ops_brief_edges", "ops_brief_nodes", "pr_roti_records",

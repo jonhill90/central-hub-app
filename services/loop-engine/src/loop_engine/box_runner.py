@@ -54,6 +54,7 @@ import json
 import os
 import re
 from typing import Any, Mapping
+from urllib.parse import urlsplit
 
 from .box_auth import looks_like_a_box_token
 from .workbench import WorkbenchInvalid, looks_like_a_key
@@ -73,6 +74,11 @@ SHELLS = frozenset({"sh", "bash", "ash", "dash", "zsh", "ksh", "mksh", "csh", "t
 INTERPRETERS = frozenset({"python", "python3", "perl", "ruby", "node", "php", "lua"})
 SHELL_CHARS = frozenset(";|&$`<>\\\n\r")
 EGRESS_POLICIES = ("deny_all", "loop_engine_only", "https_allowlist")
+EGRESS_PROXY_URL_ENV = "HUB_BOX_EGRESS_PROXY_URL"
+LOOP_ENGINE_EGRESS_PROXY_URL_ENV = "LOOP_ENGINE_BOX_EGRESS_PROXY_URL"
+EGRESS_PROXY_PORT_ENV = "LOOP_ENGINE_EGRESS_PROXY_PORT"
+DEFAULT_EGRESS_PROXY_PORT = 8091
+EGRESS_NO_PROXY = "loop-engine,localhost,127.0.0.1"
 IMAGE_ENV = "LOOP_ENGINE_BOX_IMAGE"
 UNPINNED_IMAGE = "registry.invalid/central-hub/agent-box:unpinned"
 PINNED_IMAGE = re.compile(r"^[a-z0-9][a-z0-9./:_-]{0,200}@sha256:[0-9a-f]{64}$")
@@ -127,6 +133,30 @@ def loop_engine_url(namespace: str) -> str:
     return f"http://loop-engine.{namespace}.svc.cluster.local:{LOOP_ENGINE_PORT}"
 
 
+def _resolve_egress_proxy_url(egress_proxy_url: str | None, environ: Mapping[str, str]) -> str | None:
+    raw = egress_proxy_url
+    if raw is None:
+        raw = environ.get(EGRESS_PROXY_URL_ENV) or environ.get(LOOP_ENGINE_EGRESS_PROXY_URL_ENV) or ""
+    value = str(raw).strip()
+    return value or None
+
+
+def _egress_proxy_port(proxy_url: str, environ: Mapping[str, str]) -> int:
+    parsed = urlsplit(proxy_url)
+    if parsed.port is not None and 1 <= parsed.port <= 65535:
+        return parsed.port
+    raw_port = str(environ.get(EGRESS_PROXY_PORT_ENV, "") or "").strip()
+    if raw_port.isdigit():
+        port = int(raw_port)
+        if 1 <= port <= 65535:
+            return port
+    if parsed.scheme.lower() == "https":
+        return 443
+    if parsed.scheme.lower() == "http":
+        return 80
+    return DEFAULT_EGRESS_PROXY_PORT
+
+
 def check_command(value: Any) -> list[str]:
     """An argv: 1 to 16 strings of 1 to 256 printable characters, with no shell metacharacter and nothing shaped like a
     key; its program is not a shell (nor `env` or `busybox`, which start one) and not an interpreter given -c or -e."""
@@ -178,15 +208,20 @@ def box_name(agent_id: str) -> str:
 
 
 def box_spec(agent: dict, *, environ: Mapping[str, str] | None = None, template: dict | None = None,
-             box_token: bool = False, watch_image: str | None = None) -> dict:
+             box_token: bool = False, watch_image: str | None = None,
+             egress_proxy_url: str | None = None) -> dict:
     """The agent's box, from its row alone or (spec 0050) from a box template's image, command, bounds and egress; with
-    (spec 0058) the box token's projected file and the loopback watch sidecar when asked."""
+    (spec 0058) the box token's projected file and the loopback watch sidecar when asked, and (Wave 58) optional
+    brokered egress proxy URL to close direct public 443 egress."""
     env = os.environ if environ is None else environ
     image = str(env.get(IMAGE_ENV, "") or "").strip() or UNPINNED_IMAGE
     if template is not None:
         image = template["base_image"]
     namespace = loop_namespace(env)
     pinned = bool(PINNED_IMAGE.match(image))
+    egress_policy = template["egress_policy"] if template is not None else "loop_engine_only"
+    proxy_url = _resolve_egress_proxy_url(egress_proxy_url, env) if egress_policy == "https_allowlist" else None
+    proxy_port = _egress_proxy_port(proxy_url, env) if proxy_url is not None else None
     runtime, target, vnc_on = agent["box_runtime"], agent["box_target"], bool(agent["box_gui_vnc"])
     status = "no_box_configured" if runtime == "none" else TARGET_STATUS[target]
     label, detail = READINESS[status]
@@ -203,17 +238,20 @@ def box_spec(agent: dict, *, environ: Mapping[str, str] | None = None, template:
         "command": list(template["command"]) if template is not None else default_command(image),
         "image_kind": "agent-box" if is_agent_box_image(image) else "stock",
         "box_token": bool(box_token), "watch_sidecar": watch_image is not None,
-        "egress_policy": template["egress_policy"] if template is not None else "loop_engine_only",
+        "egress_policy": egress_policy,
+        "egress_proxy_url": proxy_url,
         "vnc": None, "manifests": None, "manifest_yaml": None, "checklist": [], "checks_passed": 0, "checks_total": 0,
     }
     if status == "no_box_configured":
         return answer
     name = box_name(agent["agent_id"])
-    job = _job(agent, name, image, vnc_on, namespace, template, box_token=box_token, watch_image=watch_image)
-    policy = _network_policy(name, namespace, answer["egress_policy"])
-    checklist = security_checklist(job, policy, vnc_on, egress_policy=answer["egress_policy"],
+    job = _job(agent, name, image, vnc_on, namespace, template, box_token=box_token, watch_image=watch_image,
+               egress_proxy_url=proxy_url)
+    policy = _network_policy(name, namespace, egress_policy, egress_proxy_port=proxy_port)
+    checklist = security_checklist(job, policy, vnc_on, egress_policy=egress_policy,
                                    deadline=template["timeout_seconds"] if template is not None else DEADLINE_SECONDS,
-                                   box_token=box_token, watch=watch_image is not None)
+                                   box_token=box_token, watch=watch_image is not None,
+                                   egress_proxy_port=proxy_port)
     answer.update({
         "vnc": _vnc() if vnc_on else None,
         "manifests": {"job": job, "network_policy": policy},
@@ -248,7 +286,8 @@ def _watch_container(image: str) -> dict:
 
 
 def _job(agent: dict, name: str, image: str, vnc_on: bool, namespace: str = DEFAULT_LOOP_NAMESPACE,
-         template: dict | None = None, *, box_token: bool = False, watch_image: str | None = None) -> dict:
+         template: dict | None = None, *, box_token: bool = False, watch_image: str | None = None,
+         egress_proxy_url: str | None = None) -> dict:
     env = [
         {"name": "HUB_AGENT_ID", "value": agent["agent_id"]},
         {"name": "HUB_BOX_TARGET", "value": agent["box_target"]},
@@ -277,6 +316,14 @@ def _job(agent: dict, name: str, image: str, vnc_on: bool, namespace: str = DEFA
             hosts = ",".join(template["allowed_hosts"])
             env.append({"name": "HUB_BOX_ALLOWED_HOSTS", "value": hosts})
             annotations["hub-box/allowed-hosts"] = hosts
+            if egress_proxy_url:
+                env.extend([
+                    {"name": EGRESS_PROXY_URL_ENV, "value": egress_proxy_url},
+                    {"name": "HTTP_PROXY", "value": egress_proxy_url},
+                    {"name": "HTTPS_PROXY", "value": egress_proxy_url},
+                    {"name": "NO_PROXY", "value": EGRESS_NO_PROXY},
+                ])
+                annotations["hub-box/egress-proxy"] = "brokered"
     mounts = [{"name": "workspace", "mountPath": "/workspace"}, {"name": "tmp", "mountPath": "/tmp"}]
     volumes: list[dict] = [{"name": "workspace", "emptyDir": {"sizeLimit": workspace}},
                            {"name": "tmp", "emptyDir": {"sizeLimit": "256Mi"}}]
@@ -334,7 +381,7 @@ def _job(agent: dict, name: str, image: str, vnc_on: bool, namespace: str = DEFA
     }
 
 
-def _egress(namespace: str, policy: str) -> list[dict]:
+def _egress(namespace: str, policy: str, *, egress_proxy_port: int | None = None) -> list[dict]:
     if policy == "deny_all":
         return []
     rules = [
@@ -346,12 +393,21 @@ def _egress(namespace: str, policy: str) -> list[dict]:
          "ports": [{"protocol": "TCP", "port": LOOP_ENGINE_PORT}]},
     ]
     if policy == "https_allowlist":
-        rules.append({"to": [{"ipBlock": {"cidr": _v4("0/0"), "except": list(NOT_PUBLIC)}}],
-                      "ports": [{"protocol": "TCP", "port": 443}]})
+        if egress_proxy_port is not None:
+            if egress_proxy_port != LOOP_ENGINE_PORT:
+                rules.append({
+                    "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": namespace}},
+                            "podSelector": {"matchLabels": {"app.kubernetes.io/name": "loop-engine"}}}],
+                    "ports": [{"protocol": "TCP", "port": egress_proxy_port}],
+                })
+        else:
+            rules.append({"to": [{"ipBlock": {"cidr": _v4("0/0"), "except": list(NOT_PUBLIC)}}],
+                          "ports": [{"protocol": "TCP", "port": 443}]})
     return rules
 
 
-def _network_policy(name: str, namespace: str = DEFAULT_LOOP_NAMESPACE, egress_policy: str = "loop_engine_only") -> dict:
+def _network_policy(name: str, namespace: str = DEFAULT_LOOP_NAMESPACE, egress_policy: str = "loop_engine_only",
+                    *, egress_proxy_port: int | None = None) -> dict:
     return {
         "apiVersion": "networking.k8s.io/v1",
         "kind": "NetworkPolicy",
@@ -360,7 +416,7 @@ def _network_policy(name: str, namespace: str = DEFAULT_LOOP_NAMESPACE, egress_p
             "podSelector": {"matchLabels": {"app.kubernetes.io/instance": name}},
             "policyTypes": ["Ingress", "Egress"],
             "ingress": [],
-            "egress": _egress(namespace, egress_policy),
+            "egress": _egress(namespace, egress_policy, egress_proxy_port=egress_proxy_port),
         },
     }
 
@@ -417,7 +473,8 @@ def _mounted_read_only(containers: list[dict], volume: str) -> bool:
 
 
 def security_checklist(job: dict, policy: dict, vnc_on: bool = False, *, egress_policy: str = "loop_engine_only",
-                       deadline: int = DEADLINE_SECONDS, box_token: bool = False, watch: bool = False) -> list[dict]:
+                       deadline: int = DEADLINE_SECONDS, box_token: bool = False, watch: bool = False,
+                       egress_proxy_port: int | None = None) -> list[dict]:
     pod = job["spec"]["template"]["spec"]
     psc = pod.get("securityContext", {})
     containers = pod.get("containers", [])
@@ -425,6 +482,12 @@ def security_checklist(job: dict, policy: dict, vnc_on: bool = False, *, egress_
     env_values = [e.get("value", "") for c in containers for e in c.get("env", [])]
     egress = policy["spec"].get("egress", [])
     allowed_ports = sorted((p["protocol"], p["port"]) for rule in egress for p in rule.get("ports", []))
+    has_ip_block = any("ipBlock" in t for rule in egress for t in rule.get("to", []))
+    if egress_policy == "https_allowlist" and egress_proxy_port is not None:
+        expected_ports = sorted({("TCP", 53), ("UDP", 53), ("TCP", LOOP_ENGINE_PORT), ("TCP", egress_proxy_port)})
+        egress_ok = allowed_ports == expected_ports and not has_ip_block
+    else:
+        egress_ok = allowed_ports == EGRESS_PORTS[egress_policy] and _https_rule_public_only(egress)
     image_ok = all(PINNED_IMAGE.match(c.get("image", "")) for c in containers)
     checks = [
         ("non_root", "non-root · UID 1000", psc.get("runAsNonRoot") is True and psc.get("runAsUser") == UID
@@ -442,7 +505,7 @@ def security_checklist(job: dict, policy: dict, vnc_on: bool = False, *, egress_
         ("no_exposed_ports", "no exposed port", not any(c.get("ports") for c in containers)),
         ("default_deny_netpol", "default-deny NetPol",
          policy["spec"].get("policyTypes") == ["Ingress", "Egress"] and policy["spec"].get("ingress") == []
-         and allowed_ports == EGRESS_PORTS[egress_policy] and _https_rule_public_only(egress)),
+         and egress_ok),
         ("argv_command", "argv command, no shell",
          all(argv_safe(c.get("command")) and not c.get("args") for c in containers)),
         ("no_raw_keys_in_env", "no key in env",
@@ -472,6 +535,16 @@ def security_checklist(job: dict, policy: dict, vnc_on: bool = False, *, egress_
                        len(side) == 1 and env_of.get("HUB_WATCH_BIND") == WATCH_BIND and not side[0].get("ports")
                        and all(m.get("readOnly") is True for m in side[0].get("volumeMounts", [])
                                if m.get("name") == "watch")))
+    if egress_policy == "https_allowlist" and egress_proxy_port is not None:
+        notes = job["spec"]["template"]["metadata"].get("annotations", {})
+        box = next((c for c in containers if c.get("name") == "box"), {})
+        box_env = {e.get("name"): e.get("value", "") for e in box.get("env", [])}
+        no_raw_secrets = (not any(looks_like_a_key(v) or looks_like_a_box_token(v) for v in env_values)
+                          and not any("valueFrom" in e for c in containers for e in c.get("env", [])))
+        proxy_env_ok = all(box_env.get(k) for k in (EGRESS_PROXY_URL_ENV, "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"))
+        checks.append(("brokered_egress_no_direct_443", "brokered egress: no direct 443, no raw secrets",
+                       notes.get("hub-box/egress-proxy") == "brokered" and proxy_env_ok
+                       and no_raw_secrets and not has_ip_block))
     if vnc_on:
         notes = job["spec"]["template"]["metadata"].get("annotations", {})
         checks.append(("vnc_loopback_only", "VNC loopback only",

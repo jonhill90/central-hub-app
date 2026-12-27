@@ -17,9 +17,116 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
+
+
+_SAFE_ID_RE = re.compile(r"[^a-z0-9-]+")
+
+
+def _slugify(value: str) -> str:
+    slug = _SAFE_ID_RE.sub("-", value.lower()).strip("-")
+    slug = re.sub(r"-{2,}", "-", slug)
+    return slug[:60] if slug else "forged-pack"
+
+
+def spec_from_openapi(
+    openapi_path: Path,
+    *,
+    pack_id: str | None = None,
+    license_id: str = "MIT",
+) -> dict[str, Any]:
+    """Build a pack scaffold spec from an OpenAPI 3.x JSON/YAML document (GET/HEAD read-only only)."""
+    doc = _load_spec(openapi_path)
+    info = doc.get("info") if isinstance(doc.get("info"), dict) else {}
+    title = str(info.get("title") or openapi_path.stem)
+    version = str(info.get("version") or "0.1.0")
+    if not re.match(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", version):
+        version = "0.1.0"
+    description = str(info.get("description") or f"Read-only forged pack for {title}.").strip().splitlines()[0]
+    raw_lic = info.get("license")
+    doc_license = ""
+    if isinstance(raw_lic, dict):
+        doc_license = str(raw_lic.get("identifier") or raw_lic.get("name") or "").strip()
+    elif isinstance(raw_lic, str):
+        doc_license = raw_lic.strip()
+    resolved_license = doc_license or license_id
+    resolved_id = _slugify(pack_id or title)
+
+    actions: list[dict[str, Any]] = []
+    paths = doc.get("paths") if isinstance(doc.get("paths"), dict) else {}
+    for route in sorted(paths.keys()):
+        item = paths[route]
+        if not isinstance(item, dict):
+            continue
+        for method in ("get", "head"):
+            op = item.get(method)
+            if not isinstance(op, dict):
+                continue
+            raw_op_id = str(op.get("operationId") or f"{method}_{route}")
+            action_id = _slugify(raw_op_id).replace("-", "_")
+            summary = str(op.get("summary") or f"{method.upper()} {route}").strip()
+            actions.append({
+                "id": action_id,
+                "method": method.upper(),
+                "path": route,
+                "read_only": True,
+                "description": summary[:200],
+            })
+
+    probe_path = actions[0]["path"] if actions else "/health"
+    return {
+        "id": resolved_id,
+        "name": title,
+        "version": version,
+        "license": resolved_license,
+        "description": description[:240],
+        "mode": "connect-existing",
+        "read_only": True,
+        "probe": {"type": "http", "path": probe_path},
+        "auth": {"type": "none"},
+        "actions": actions,
+        "capabilities": {"read_probe": True, "mcp_read_tool": bool(actions)},
+        "_forged_from_openapi": True,
+    }
+
+
+def render_admission_rego(spec: dict[str, Any]) -> str:
+    """Render per-pack OPA Rego policy allowing only forged read-only actions."""
+    pack_id = spec["id"]
+    pkg_name = pack_id.replace("-", "_")
+    allowed = sorted({
+        a["id"]
+        for a in spec.get("actions", [])
+        if isinstance(a, dict) and a.get("read_only") is True and a.get("method") in {"GET", "HEAD"}
+    })
+    allowed_json = json.dumps(allowed)
+    lines = [
+        f"package central_hub.packs.{pkg_name}",
+        "",
+        "default allow := false",
+        "",
+        f"allowed_actions := {allowed_json}",
+        "",
+        "allow if {",
+        '    input.method in {"GET", "HEAD"}',
+        "    input.action in allowed_actions",
+        "}",
+        "",
+        "deny contains msg if {",
+        '    not input.method in {"GET", "HEAD"}',
+        '    msg := sprintf("unsafe method denied for pack %s: %v", [input.pack_id, input.method])',
+        "}",
+        "",
+        "deny contains msg if {",
+        '    input.method in {"GET", "HEAD"}',
+        "    not input.action in allowed_actions",
+        '    msg := sprintf("unlisted action denied for pack %s: %v", [input.pack_id, input.action])',
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
 
 
 def _load_spec(spec_path: Path) -> dict[str, Any]:
@@ -170,6 +277,8 @@ def scaffold_pack(
         pack_dir / "pack.json": render_pack_json(spec),
         pack_dir / "SKILL.md": render_skill_md(spec),
     }
+    if spec.get("_forged_from_openapi"):
+        outputs[pack_dir / "admission.rego"] = render_admission_rego(spec)
     claim_yaml = render_infra_claim_yaml(spec)
     if claim_yaml is not None:
         outputs[pack_dir / "infra_claim.yaml"] = claim_yaml
@@ -195,13 +304,20 @@ def scaffold_pack(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Deterministic Integration Pack scaffolder.")
-    parser.add_argument("--spec", required=True, type=Path, help="Path to pack spec JSON/YAML file.")
+    src = parser.add_mutually_exclusive_group(required=True)
+    src.add_argument("--spec", type=Path, help="Path to pack spec JSON/YAML file.")
+    src.add_argument("--from-openapi", type=Path, help="Path to OpenAPI 3.x JSON/YAML spec to forge.")
+    parser.add_argument("--id", dest="pack_id", default=None, help="Override forged pack ID.")
+    parser.add_argument("--license", dest="license_id", default="MIT", help="SPDX license for forged pack.")
     parser.add_argument("--out-dir", default=Path("packs"), type=Path, help="Output packs root directory.")
     parser.add_argument("--register-tech-tree", type=Path, default=None, help="Optional tech-tree.json path.")
     parser.add_argument("--check", action="store_true", help="Verify generated output matches existing files.")
     args = parser.parse_args(argv)
 
-    spec = _load_spec(args.spec)
+    if args.from_openapi is not None:
+        spec = spec_from_openapi(args.from_openapi, pack_id=args.pack_id, license_id=args.license_id)
+    else:
+        spec = _load_spec(args.spec)
     mismatches = scaffold_pack(
         spec,
         args.out_dir,

@@ -19,6 +19,7 @@ from loop_engine.ops_brief import (
 from loop_engine.pg_stores import (
     ALL_PG_TABLES,
     STORE_NAMES,
+    PgAgentGovernanceStore,
     PgBoxExecStore,
     PgBoxScoreStore,
     PgCapabilityGapStore,
@@ -105,6 +106,7 @@ def test_factory_selects_pg_classes_for_all_13_stores() -> None:
         "studio_layout": PgStudioLayoutStore,
         "tool_mastery": PgToolMasteryStore,
         "trigger_bus": PgTriggerBus,
+        "agent_governance": PgAgentGovernanceStore,
     }
     assert set(STORE_NAMES) == set(expected)
     for name, cls in expected.items():

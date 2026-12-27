@@ -441,6 +441,24 @@ def _box_score_factory(args: argparse.Namespace) -> Callable[[], Any]:
     return lambda: BoxScoreStore(db_path)
 
 
+def _agent_governance_factory(args: argparse.Namespace) -> Callable[[], Any]:
+    """serve's A11 agent governance store, on PostgreSQL when --pg-dsn-env is set, else SQLite."""
+    pg_dsn_env = getattr(args, "pg_dsn_env", None)
+    if pg_dsn_env:
+        dsn = _pg_dsn(pg_dsn_env)
+        from .pg_stores import PgAgentGovernanceStore
+
+        return lambda: PgAgentGovernanceStore(dsn, env_name=pg_dsn_env)
+    import tempfile
+
+    from .agent_governance import AgentGovernanceStore
+
+    db_path = os.environ.get("LOOP_ENGINE_AGENT_GOVERNANCE_DB", "").strip()
+    if not db_path:
+        db_path = getattr(args, "db", None) or os.path.join(tempfile.gettempdir(), "agent_governance.sqlite")
+    return lambda: AgentGovernanceStore(db_path)
+
+
 def _step_timing_factory(args: argparse.Namespace) -> Callable[[], Any]:
     """serve's step timing store, on PostgreSQL when --pg-dsn-env is set, else SQLite."""
     pg_dsn_env = getattr(args, "pg_dsn_env", None)
@@ -853,6 +871,7 @@ def _serve(args: argparse.Namespace) -> int:
             mastery_factory=_mastery_factory(args),
             trigger_bus=trigger_bus,
             box_score_factory=_box_score_factory(args),
+            agent_governance_factory=_agent_governance_factory(args),
             step_timing_factory=_step_timing_factory(args),
             pr_roti_factory=_pr_roti_factory(args),
             synergy_factory=_synergy_factory(args), mcp_token=mcp_token,

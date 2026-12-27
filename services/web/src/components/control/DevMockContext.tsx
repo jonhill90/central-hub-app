@@ -51,7 +51,9 @@ export interface DevMockFixtures {
       agentName: string
       role: string
       laneLabel: string
-      sourceKind: 'terminal_pty' | 'browser' | 'desktop_vnc' | 'rex_pane' | 'acpx_stream'
+      sourceKind: 'terminal_pty' | 'browser' | 'desktop_vnc' | 'rex_pane' | 'acpx_stream' | 'app_preview'
+      mode: 'terminal' | 'browser' | 'desktop' | 'app'
+      session_active: boolean
       status: 'live' | 'idle' | 'offline' | 'unmeasured'
       provenance: 'measured_live' | 'offline' | 'unmeasured'
       controlMode: 'view_only' | 'takeover_ready'
@@ -59,10 +61,13 @@ export interface DevMockFixtures {
       target: string
       contextFillPct: number | null
       providerPack: string
+      provider: string
       trustZone: string
+      trust_zone: string
       previewLines: string[]
       lastUpdated: string | null
       embedUrl: string | null
+      embed_url: string | null
     }>
   }
   dictionary: {
@@ -197,6 +202,8 @@ export const DEV_MOCK_FIXTURES: DevMockFixtures = {
         role: 'Sandbox PTY',
         laneLabel: 'ttyd-shell',
         sourceKind: 'terminal_pty',
+        mode: 'terminal',
+        session_active: true,
         status: 'live',
         provenance: 'measured_live',
         controlMode: 'takeover_ready',
@@ -204,7 +211,9 @@ export const DEV_MOCK_FIXTURES: DevMockFixtures = {
         target: 'pty/ttyd-1',
         contextFillPct: null,
         providerPack: 'ttyd-terminal',
+        provider: 'ttyd',
         trustZone: 'zone-1-agent-box',
+        trust_zone: 'zone-1-agent-box',
         previewLines: [
           '$ npm test -- screen-wall',
           'PASS tests/w32-screen-wall-and-subchats.test.ts',
@@ -212,6 +221,7 @@ export const DEV_MOCK_FIXTURES: DevMockFixtures = {
         ],
         lastUpdated: '2026-12-27T03:00:00Z',
         embedUrl: null,
+        embed_url: null,
       },
       {
         id: 'mock-neko-1',
@@ -220,6 +230,8 @@ export const DEV_MOCK_FIXTURES: DevMockFixtures = {
         role: 'Browser Stage',
         laneLabel: 'neko-browser',
         sourceKind: 'browser',
+        mode: 'browser',
+        session_active: true,
         status: 'live',
         provenance: 'measured_live',
         controlMode: 'takeover_ready',
@@ -227,7 +239,9 @@ export const DEV_MOCK_FIXTURES: DevMockFixtures = {
         target: 'rtc/neko-1',
         contextFillPct: null,
         providerPack: 'neko-browser',
+        provider: 'neko',
         trustZone: 'zone-1-agent-box',
+        trust_zone: 'zone-1-agent-box',
         previewLines: [
           'viewport: 1440x900 @ 30fps (WebRTC)',
           'url: /screens (sample preview)',
@@ -235,6 +249,7 @@ export const DEV_MOCK_FIXTURES: DevMockFixtures = {
         ],
         lastUpdated: '2026-12-27T03:00:00Z',
         embedUrl: null,
+        embed_url: null,
       },
       {
         id: 'mock-novnc-1',
@@ -243,6 +258,8 @@ export const DEV_MOCK_FIXTURES: DevMockFixtures = {
         role: 'Desktop VNC',
         laneLabel: 'novnc-desktop',
         sourceKind: 'desktop_vnc',
+        mode: 'desktop',
+        session_active: true,
         status: 'live',
         provenance: 'measured_live',
         controlMode: 'view_only',
@@ -250,7 +267,9 @@ export const DEV_MOCK_FIXTURES: DevMockFixtures = {
         target: 'vnc/display-0',
         contextFillPct: null,
         providerPack: 'novnc-desktop',
+        provider: 'noVNC',
         trustZone: 'zone-1-agent-box',
+        trust_zone: 'zone-1-agent-box',
         previewLines: [
           'display: :0 (1920x1080)',
           'session: Xvfb + x11vnc + websockify',
@@ -258,6 +277,35 @@ export const DEV_MOCK_FIXTURES: DevMockFixtures = {
         ],
         lastUpdated: '2026-12-27T03:00:00Z',
         embedUrl: null,
+        embed_url: null,
+      },
+      {
+        id: 'mock-app-1',
+        agentId: 'box-app-preview',
+        agentName: 'Live App Preview',
+        role: 'App Preview',
+        laneLabel: 'app-preview-1',
+        sourceKind: 'app_preview',
+        mode: 'app',
+        session_active: true,
+        status: 'live',
+        provenance: 'measured_live',
+        controlMode: 'view_only',
+        host: 'agent-box-sandbox',
+        target: 'app/preview-3000',
+        contextFillPct: null,
+        providerPack: 'app-preview',
+        provider: 'app-preview',
+        trustZone: 'zone-1-agent-box',
+        trust_zone: 'zone-1-agent-box',
+        previewLines: [
+          'preview: Next.js dev server (port 3000)',
+          'route: /screens (4-mode switcher)',
+          'status: 200 OK · read-only mirror',
+        ],
+        lastUpdated: '2026-12-27T03:00:00Z',
+        embedUrl: null,
+        embed_url: null,
       },
       {
         id: 'mock-rex-1',
@@ -266,6 +314,8 @@ export const DEV_MOCK_FIXTURES: DevMockFixtures = {
         role: 'Control Plane',
         laneLabel: 'rex-main',
         sourceKind: 'rex_pane',
+        mode: 'terminal',
+        session_active: true,
         status: 'live',
         provenance: 'measured_live',
         controlMode: 'view_only',
@@ -273,7 +323,9 @@ export const DEV_MOCK_FIXTURES: DevMockFixtures = {
         target: 'rex/window-0/pane-1',
         contextFillPct: null,
         providerPack: 'rex',
+        provider: 'rex',
         trustZone: 'zone-2-control-plane',
+        trust_zone: 'zone-2-control-plane',
         previewLines: [
           'wave: active orchestration pane',
           'ci: all checks green',
@@ -281,6 +333,7 @@ export const DEV_MOCK_FIXTURES: DevMockFixtures = {
         ],
         lastUpdated: '2026-12-27T03:00:00Z',
         embedUrl: null,
+        embed_url: null,
       },
     ],
   },

@@ -5,7 +5,8 @@ admin asks for them. Standard library only, but for psycopg on PostgreSQL.
 
 It writes, each row checked by the store's own rules first and refused when any value looks like a key:
 
-- `box_templates`: `python-research`, `node-web-builder` and `ops-readonly`, each on a public image pinned by digest;
+- `box_templates`: `python-research`, `node-web-builder`, `ops-readonly` and `playwright-box`, each on a public image
+  pinned by digest;
 - `skill_sources`: the jonhill90/skills marketplace, at the commit skills_catalog.json pins;
 - `workbench_providers`: `anthropic-acpx` and `openai-acpx` (subscription harnesses through the pull queue, keyless by
   the schema's own rule) and `ollama-local` (loopback), all disabled, none with a secret_ref or a key_hint;
@@ -69,6 +70,8 @@ def _hex(kind: str, name: str, n: int) -> str:
 PYTHON_IMAGE = "docker.io/library/python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016"
 NODE_IMAGE = "docker.io/library/node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb"
 DEBIAN_IMAGE = "docker.io/library/debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e"
+# Base digest matches services/agent-box/Dockerfile.playwright (spec 0109).
+PLAYWRIGHT_IMAGE = "docker.io/library/python@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c"
 
 BOX_TEMPLATES = (
     {"name": "python-research", "base_image": PYTHON_IMAGE, "egress_policy": "https_allowlist",
@@ -82,6 +85,10 @@ BOX_TEMPLATES = (
     {"name": "ops-readonly", "base_image": DEBIAN_IMAGE, "egress_policy": "loop_engine_only",
      "description": "Debian 12 slim for read-only operations work; reaches loop-engine and nothing else. Starter "
                     "template (spec 0053)."},
+    {"name": "playwright-box", "base_image": PLAYWRIGHT_IMAGE, "egress_policy": "loop_engine_only",
+     "cpu_millicores": 1000, "memory_mb": 2048, "ephemeral_mb": 4096,
+     "description": "Headless Playwright Chromium UI done-gate box (services/agent-box/Dockerfile.playwright, "
+                    "spec 0109); reaches loop-engine and nothing else. Starter template (spec 0053)."},
 )
 
 AGENTS = (

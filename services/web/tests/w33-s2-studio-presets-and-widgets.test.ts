@@ -203,7 +203,7 @@ describe('GET /api/v1/packs/widgets and StudioPresetsAndWidgets rendering (SPEC-
       }
       expect(data.available).toBe(true)
       expect(data.source).toBe('pack-manifests')
-      expect(data.count).toBe(22)
+      expect(data.count).toBe(35)
       expect(data.widget_count).toBeGreaterThanOrEqual(38)
       const ids = data.packs.map((p) => p.pack_id)
       expect(ids).toContain('docker')
@@ -255,7 +255,7 @@ describe('GET /api/v1/packs/widgets and StudioPresetsAndWidgets rendering (SPEC-
     expect(markup).toContain('manifest_ready')
     expect(markup).toContain('Change widget kind')
     expect(markup).toContain('Change column span')
-    expect(packs).toHaveLength(22)
+    expect(packs).toHaveLength(35)
   })
 
   it('parses /studio?view=presets and sets theme/density attributes cleanly', () => {

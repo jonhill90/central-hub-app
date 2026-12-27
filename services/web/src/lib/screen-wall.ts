@@ -2,9 +2,25 @@
 // Read-only peek layer with strict secret scrubbing, bounded timeouts, and honest provenance.
 
 import { readBearerToken } from './loop-control'
-import { inferProviderLabel, isSafeEmbedUrl, type ScreenSourceKind } from './screen-wall-helpers'
+import {
+  inferProviderLabel,
+  inferScreenMode,
+  isSafeEmbedUrl,
+  isScreenMode,
+  SCREEN_MODES,
+  type ScreenMode,
+  type ScreenSourceKind,
+} from './screen-wall-helpers'
 
-export { inferProviderLabel, isSafeEmbedUrl, type ScreenSourceKind }
+export {
+  inferProviderLabel,
+  inferScreenMode,
+  isSafeEmbedUrl,
+  isScreenMode,
+  SCREEN_MODES,
+  type ScreenMode,
+  type ScreenSourceKind,
+}
 export type ScreenStatus = 'live' | 'idle' | 'offline' | 'unmeasured'
 export type ScreenProvenance = 'measured_live' | 'offline' | 'unmeasured'
 export type ScreenControlMode = 'view_only' | 'takeover_ready'
@@ -16,6 +32,8 @@ export interface ScreenTile {
   role: string
   laneLabel: string
   sourceKind: ScreenSourceKind
+  mode?: ScreenMode
+  session_active?: boolean
   status: ScreenStatus
   provenance: ScreenProvenance
   controlMode: ScreenControlMode
@@ -25,9 +43,31 @@ export interface ScreenTile {
   previewLines: string[]
   lastUpdated: string | null
   providerPack?: string
+  provider?: string
   trustZone?: string
+  trust_zone?: string
   embedUrl?: string | null
+  embed_url?: string | null
   reason?: string
+}
+
+export function normalizeScreenTile(tile: ScreenTile): ScreenTile {
+  const mode = inferScreenMode(tile)
+  const provider = tile.provider ?? inferProviderLabel(tile)
+  const trustZone = tile.trustZone ?? tile.trust_zone ?? 'unassigned'
+  const safeEmbed = isSafeEmbedUrl(tile.embedUrl ?? tile.embed_url ?? null)
+  const sessionActive =
+    typeof tile.session_active === 'boolean' ? tile.session_active : tile.status === 'live'
+  return {
+    ...tile,
+    mode,
+    session_active: sessionActive,
+    provider,
+    trustZone,
+    trust_zone: trustZone,
+    embedUrl: safeEmbed,
+    embed_url: safeEmbed,
+  }
 }
 
 export interface ProvenanceSummary {
@@ -257,7 +297,7 @@ const defaultAgyStatusAdapter: ScreenSourceAdapter = {
   },
 }
 
-const SCREEN_PROVIDER_IDS = new Set(['ttyd-terminal', 'neko-browser', 'novnc-desktop', 'rex'])
+const SCREEN_PROVIDER_IDS = new Set(['ttyd-terminal', 'neko-browser', 'novnc-desktop', 'rex', 'app-preview'])
 
 function sourceKindForProvider(packId: string, rawKind?: unknown): ScreenSourceKind {
   if (
@@ -265,14 +305,16 @@ function sourceKindForProvider(packId: string, rawKind?: unknown): ScreenSourceK
     rawKind === 'browser' ||
     rawKind === 'desktop_vnc' ||
     rawKind === 'rex_pane' ||
-    rawKind === 'acpx_stream'
+    rawKind === 'acpx_stream' ||
+    rawKind === 'app_preview'
   ) {
     return rawKind
   }
   const lower = packId.toLowerCase()
-  if (lower.includes('neko')) return 'browser'
+  if (lower.includes('neko') || lower.includes('playwright')) return 'browser'
   if (lower.includes('novnc') || lower.includes('vnc')) return 'desktop_vnc'
   if (lower.includes('rex')) return 'rex_pane'
+  if (lower.includes('app-preview')) return 'app_preview'
   return 'terminal_pty'
 }
 
@@ -447,17 +489,128 @@ export const defaultScreenPacksAdapter: ScreenSourceAdapter = {
   },
 }
 
+function sourceKindForBox(box: Record<string, unknown>): ScreenSourceKind {
+  if (
+    box.source_kind === 'terminal_pty' ||
+    box.source_kind === 'browser' ||
+    box.source_kind === 'desktop_vnc' ||
+    box.source_kind === 'app_preview'
+  ) {
+    return box.source_kind
+  }
+  const hint = `${String(box.command_summary ?? '')} ${String(box.agent_id ?? '')} ${String(box.target ?? '')} ${String(box.box_watch ?? '')}`.toLowerCase()
+  if (hint.includes('playwright') || hint.includes('neko') || hint.includes('browser')) return 'browser'
+  if (hint.includes('novnc') || hint.includes('vnc') || hint.includes('desktop')) return 'desktop_vnc'
+  if (hint.includes('app-preview') || hint.includes('preview')) return 'app_preview'
+  return 'terminal_pty'
+}
+
+export const defaultAgentBoxesAdapter: ScreenSourceAdapter = {
+  id: 'agent-boxes',
+  async probe(baseUrl, fetcher, env) {
+    if (!baseUrl) return []
+    const res = await fetcher(`${baseUrl}/workbench/boxes?status=running`, {
+      method: 'GET',
+      headers: loopEngineHeaders(env),
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    })
+    if (res.status === 404 || res.status === 503) return []
+    if (!res.ok) {
+      throw new Error(`upstream_${res.status}`)
+    }
+    const payload = (await res.json()) as unknown
+    const rawBoxes =
+      payload && typeof payload === 'object' && Array.isArray((payload as Record<string, unknown>).boxes)
+        ? ((payload as Record<string, unknown>).boxes as unknown[])
+        : null
+    if (!rawBoxes) return []
+
+    const configuredToken = readBearerToken(env)
+    const extraSecrets = configuredToken ? [configuredToken] : undefined
+    const now = new Date().toISOString()
+    const tiles: ScreenTile[] = []
+
+    for (const item of rawBoxes) {
+      if (!item || typeof item !== 'object') continue
+      const box = item as Record<string, unknown>
+      if (box.dry_run === true) continue
+      const statusStr = typeof box.status === 'string' ? box.status.toLowerCase() : ''
+      if (statusStr !== 'running') continue
+      const boxId = typeof box.box_id === 'string' ? scrubSecrets(box.box_id, extraSecrets) : ''
+      if (!boxId) continue
+      const agentId = typeof box.agent_id === 'string' ? scrubSecrets(box.agent_id, extraSecrets) : boxId
+      const sourceKind = sourceKindForBox(box)
+      const trustZone = scrubSecrets(
+        typeof box.trust_zone === 'string' ? box.trust_zone : 'zone-1-agent-box',
+        extraSecrets,
+      )
+      const watchTarget =
+        typeof box.watch_path === 'string' && box.watch_path.trim().length > 0
+          ? scrubSecrets(box.watch_path, extraSecrets)
+          : `/workbench/boxes/${boxId}/watch`
+      const embedCandidate =
+        typeof box.embed_url === 'string'
+          ? box.embed_url
+          : typeof box.watch_url === 'string'
+            ? box.watch_url
+            : null
+      const commandSummary =
+        typeof box.command_summary === 'string' ? scrubSecrets(box.command_summary, extraSecrets) : ''
+      const previewLines = [
+        `box: ${boxId}`,
+        `target: ${typeof box.target === 'string' ? scrubSecrets(box.target, extraSecrets) : 'k8s'}`,
+        ...(commandSummary ? [`cmd: ${commandSummary}`] : []),
+        `watch: ${watchTarget}`,
+      ]
+      tiles.push({
+        id: `tile-box-${boxId}`,
+        agentId,
+        agentName: typeof box.display_name === 'string' ? scrubSecrets(box.display_name, extraSecrets) : `Agent Box (${agentId})`,
+        role: 'Agent-Box Watch',
+        laneLabel: boxId,
+        sourceKind,
+        mode: isScreenMode(box.mode) ? box.mode : inferScreenMode({ sourceKind, id: boxId, target: commandSummary }),
+        session_active: true,
+        status: 'live',
+        provenance: 'measured_live',
+        controlMode: normalizeControlMode(box.control_mode),
+        host: typeof box.k8s_namespace === 'string' ? scrubSecrets(box.k8s_namespace, extraSecrets) : 'agent-box',
+        target: watchTarget,
+        contextFillPct: null,
+        previewLines: sanitizePreviewLines(previewLines, extraSecrets),
+        lastUpdated:
+          typeof box.updated_at === 'string'
+            ? scrubSecrets(box.updated_at, extraSecrets)
+            : typeof box.started_at === 'string'
+              ? scrubSecrets(box.started_at, extraSecrets)
+              : now,
+        providerPack: typeof box.provider_pack === 'string' ? scrubSecrets(box.provider_pack, extraSecrets) : 'agent-box-watch',
+        provider: typeof box.provider === 'string' ? scrubSecrets(box.provider, extraSecrets) : 'agent-box',
+        trustZone,
+        trust_zone: trustZone,
+        embedUrl: isSafeEmbedUrl(embedCandidate),
+        embed_url: isSafeEmbedUrl(embedCandidate),
+      })
+    }
+
+    return tiles
+  },
+}
+
 export async function probeScreenWall(options?: {
   env?: Record<string, string | undefined>
   fetcher?: typeof fetch
   adapters?: ScreenSourceAdapter[]
   source?: string | null
+  mode?: string | null
   agent?: string | null
 }): Promise<ScreenWallResponse> {
   const env = options?.env ?? process.env
   const baseUrl = resolveLoopEngineUrl(env)
   const fetcher = options?.fetcher ?? fetch
-  const adapters = options?.adapters ?? [defaultAgyStatusAdapter, defaultScreenPacksAdapter]
+  const adapters = options?.adapters ?? [defaultAgyStatusAdapter, defaultScreenPacksAdapter, defaultAgentBoxesAdapter]
   const measured_at = new Date().toISOString()
 
   if (!baseUrl && !options?.adapters) {
@@ -478,7 +631,7 @@ export async function probeScreenWall(options?: {
 
   for (const result of settled) {
     if (result.status === 'fulfilled') {
-      tiles.push(...result.value)
+      tiles.push(...result.value.map(normalizeScreenTile))
     } else {
       hadFailure = true
       const msg = result.reason instanceof Error ? result.reason.message : ''
@@ -493,6 +646,9 @@ export async function probeScreenWall(options?: {
 
   if (options?.source && options.source !== 'all') {
     tiles = tiles.filter((t) => t.sourceKind === options.source)
+  }
+  if (options?.mode && options.mode !== 'all' && isScreenMode(options.mode)) {
+    tiles = tiles.filter((t) => (t.mode ?? inferScreenMode(t)) === options.mode)
   }
   if (options?.agent) {
     const q = options.agent.trim().toLowerCase()

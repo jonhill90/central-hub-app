@@ -76,7 +76,7 @@ def test_rego_balanced_braces() -> None:
 
 def test_rego_no_d0013_leaks() -> None:
     text = _load_rego()
-    assert not _PRIVATE_HOST_RE.search(text), "Private .ts.net hostname leaked in pack_admission.rego"
+    assert not _PRIVATE_HOST_RE.search(text), "Private tailnet hostname leaked in pack_admission.rego"
     assert not _PRIVATE_IP_RE.search(text), "Private RFC1918/Tailscale IP leaked in pack_admission.rego"
     assert not _USER_PATH_RE.search(text), "Local user path leaked in pack_admission.rego"
 

@@ -128,7 +128,7 @@ def test_pgvector_write_disabled_by_default(monkeypatch):
 
 
 def test_pgvector_roundtrip_and_credential_scrubbing(monkeypatch):
-    dsn = "postgresql://svc:super_secret_pw@db.hill90.com/hub"
+    dsn = "postgresql://svc:super_secret_pw@db.example.test/hub"
     token = "ghp_" + "a1B2c3D4e5F6g7H8"
     monkeypatch.setenv(memory_providers.PGVECTOR_DSN_ENV, dsn)
     monkeypatch.setenv(memory_providers.PGVECTOR_WRITE_ENV, "1")
@@ -282,7 +282,7 @@ def _start_qdrant_stub():
 
 def test_qdrant_url_validation(monkeypatch):
     prov = qdrant_mod.QdrantMemoryProvider()
-    for bad in ("", "http://example.com:6333", "https://user:pass@q.hill90.com", "https://q.hill90.com?x=1"):
+    for bad in ("", "http://example.com:6333", "https://user:pass@q.example.test", "https://q.example.test?x=1"):
         monkeypatch.setenv(memory_providers.QDRANT_URL_ENV, bad)
         assert prov.search("q", "shared_cross_harness", 5, ("shared_cross_harness",)) == {
             "available": False,

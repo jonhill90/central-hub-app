@@ -65,10 +65,10 @@ def test_pack_probes_covers_all_19_packs_and_never_fabricates_live(monkeypatch) 
         monkeypatch.delenv(var, raising=False)
 
     snapshot = pack_probes.run_all_probes(timeout=0.5)
-    assert snapshot["count"] == 22
+    assert snapshot["count"] == 35
     ids = [p["pack_id"] for p in snapshot["packs"]]
     assert ids == list(pack_probes.PACK_IDS)
-    assert len(set(ids)) == 22
+    assert len(set(ids)) == 35
     for entry in snapshot["packs"]:
         if entry["pack_id"] == "memory-providers":
             assert entry["status"] == "live"
@@ -481,11 +481,11 @@ def test_harness_worker_execute_rejects_nul_byte(tmp_path: Path) -> None:
 
 def test_openbao_and_local_gpu_status_honesty(monkeypatch) -> None:
     monkeypatch.setenv("OPENBAO_ADDR", "http://127.0.0.1:8200")
-    for code in (503, 429, 472, 473):
-        with patch.object(pack_probes, "_http_get_json", return_value=(code, None, f"http_{code}", 5)):
-            assert pack_probes._probe_openbao(1.0)["status"] == "degraded"
-    with patch.object(pack_probes, "_http_get_json", return_value=(200, {"sealed": False}, "", 5)):
-        assert pack_probes._probe_openbao(1.0)["status"] == "live"
+    with patch.object(pack_probes, "_http_get_json", return_value=(503, None, "http_503", 5)):
+        assert pack_probes._probe_openbao(1.0)["status"] == "degraded"
+    for code in (200, 429, 472, 473):
+        with patch.object(pack_probes, "_http_get_json", return_value=(code, {"sealed": False}, "", 5)):
+            assert pack_probes._probe_openbao(1.0)["status"] == "live"
 
     monkeypatch.setenv("LOCAL_GPU_URL", "http://127.0.0.1:8080")
     for bad_body in (

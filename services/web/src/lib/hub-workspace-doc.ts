@@ -48,6 +48,7 @@ export type HubBlockType =
   | 'LiveGraphReplay'
   | 'AckInbox'
   | 'Dictionary'
+  | 'TrustLedger'
   | 'AgentProfileHeader'
   | 'AgentGraphReplay'
   | 'AgentAbout'
@@ -189,6 +190,15 @@ export interface BlockCatalogEntry {
 }
 
 export const BLOCK_CATALOG: BlockCatalogEntry[] = [
+  {
+    type: 'TrustLedger',
+    label: 'Trust Ledger',
+    category: 'Live Features',
+    desc: 'Live subsystem trust status, TTL age, and proof commands from /api/v1/trust/ledger',
+    defaultProps: {
+      title: 'Trust Ledger',
+    },
+  },
   {
     type: 'PageHeader',
     label: 'Page Header',

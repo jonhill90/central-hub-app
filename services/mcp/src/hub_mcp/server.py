@@ -21,7 +21,7 @@ from starlette.responses import JSONResponse
 
 from hub_mcp import (auth, box_score, c1, capability_manifest, capability_registry, chat, code_graph, connector_bridge,
                      gateway_policy, gateway_proxy, graph, intake, knowledge, loop_control, loops, memory_bridge,
-                     notebook, orient, paperclip, remote, signals, studio, synergy, toolbelt, work)
+                     notebook, orient, paperclip, remote, signals, studio, synergy, toolbelt, trust_ledger, work)
 
 mcp = MCPServer("hub-mcp")
 
@@ -696,6 +696,20 @@ def agent_box_score(
 
 if box_score.enabled():
     mcp.tool()(agent_box_score)
+
+
+# Opt-in Trust Breadcrumbs Ledger tool (W51-S1a), registered only with HUB_MCP_TRUST_LEDGER_ENABLED=1
+# (trust_ledger.py), preserving the default 39-tool contract.
+def trust_ledger_read() -> dict:
+    """Return the evaluated Central Hub Trust Breadcrumbs Ledger (GET /api/v1/trust/ledger).
+
+    Read-only: any signed-in caller. Off unless HUB_MCP_LOOP_API_URL is set.
+    """
+    return trust_ledger.get_trust_ledger()
+
+
+if trust_ledger.enabled():
+    mcp.tool(name="trust_ledger")(trust_ledger_read)
 
 
 # Opt-in Step Timing Summary tool (W28-S2), registered only with HUB_MCP_STEP_TIMING_ENABLED=1 (step_timing.py),

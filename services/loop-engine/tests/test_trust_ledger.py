@@ -225,3 +225,67 @@ def test_audit_cli_run_proofs_write(tmp_path: Path):
     assert by_id["pass-sub"]["last_exit_code"] == 0
     assert by_id["fail-sub"]["status"] == "STALE"
     assert by_id["fail-sub"]["last_exit_code"] == 2
+
+
+def test_mcp_route_allowed_for_trust_ledger():
+    from loop_engine.api import _mcp_route_allowed
+
+    assert _mcp_route_allowed("GET", ["api", "v1", "trust", "ledger"]) == (True, False)
+    assert _mcp_route_allowed("POST", ["api", "v1", "trust", "ledger"]) == (False, False)
+
+
+def test_api_get_trust_ledger_http_200(tmp_path: Path, monkeypatch):
+    import threading
+    import urllib.request
+
+    from loop_engine.api import make_server
+    from loop_engine.checkpoint import CheckpointStore
+
+    ledger_path = tmp_path / "ledger.json"
+    ledger_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0",
+                "updated_at_utc": "2026-12-27T09:00:00Z",
+                "subsystems": [_sample_entry(audited_at_utc=format_utc(datetime.now(timezone.utc)))],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("HUB_TRUST_LEDGER_PATH", str(ledger_path))
+
+    db_path = tmp_path / "loop.db"
+    server = make_server(
+        lambda: CheckpointStore(db_path),
+        host="127.0.0.1",
+        port=0,
+        token="test-token-1234567890",
+        quiet=True,
+    )
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/v1/trust/ledger",
+            headers={"Authorization": "Bearer test-token-1234567890"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            assert resp.status == 200
+            body = json.loads(resp.read().decode("utf-8"))
+        for key in (
+            "evaluated_at_utc",
+            "subsystems",
+            "counts",
+            "stale_ids",
+            "unverified_ids",
+            "trusted_ids",
+            "has_stale",
+        ):
+            assert key in body
+        assert body["counts"]["total"] == 1
+        assert body["has_stale"] is False
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

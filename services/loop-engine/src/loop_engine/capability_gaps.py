@@ -240,7 +240,9 @@ class CapabilityGapStore:
                     """
                     UPDATE capability_gaps
                     SET promotion_note = 'deferred_no_intake_store'
-                    WHERE gap_id = ? AND promoted_to_intake = 0
+                    WHERE gap_id = ?
+                      AND promoted_to_intake = 0
+                      AND (promotion_note IS NULL OR promotion_note != 'promoting')
                     """,
                     (gap_id,),
                 )

@@ -68,3 +68,9 @@ Measured (`max_iterations = 2`, external deterministic grading):
 
 - Local bus JSONL `0.081ms` vs Tailnet HTTPS RTT `25-30ms` (`401` auth gate).
 - Mac parallel subagents `11.5s` / `run_workflow` `7.89s` vs remote Linux `t3 --worktree` `16.0s` (full isolation).
+
+## Hub-Brain Recall & Radar (`W52`, `SPEC-0115`, `D-0038`)
+
+- Pure-stdlib SQLite WAL + FTS5 engine with optional dense RRF fusion and BM25 fallback (`services/loop-engine/src/loop_engine/hub_brain.py`).
+- Endpoints: `POST /api/v1/brain/index` (actor required), `GET /api/v1/brain/search`, `GET /api/v1/brain/stats`, `GET /api/v1/brain/radar`.
+- Opt-in `hub-mcp` tools (`HUB_MCP_BRAIN_ENABLED=1`): `brain_search`, `brain_radar` (HTTP-only).

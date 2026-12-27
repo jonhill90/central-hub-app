@@ -32,6 +32,7 @@ import { RightWidgetDrawer } from './studio/RightWidgetDrawer'
 import { HubBlockRenderer } from './studio/HubBlockRenderer'
 import { FloatingStudioDock } from './studio/FloatingStudioDock'
 import { useHubWorkspace } from './studio/HubWorkspaceProvider'
+import { brainHitHref, normalizeBrainHits, type BrainSearchHit } from './studio/HubBrainWidget'
 
 const COLLAPSED_KEY = 'hub_sidebar_collapsed'
 const THEME_CYCLE = HUB_THEME_PRESETS.map((t) => t.id)
@@ -97,9 +98,49 @@ function CommandPalette({
   const router = useRouter()
   const [q, setQ] = useState('')
   const [i, setI] = useState(0)
+  const [brainHits, setBrainHits] = useState<BrainSearchHit[]>([])
   const hits = filterLinks(items, q) as IndexedPaletteItem[]
   const grouped = useMemo(() => groupPaletteItems(hits), [hits])
   const flatHits = useMemo(() => grouped.flatMap((g) => g.items), [grouped])
+
+  useEffect(() => {
+    const trimmed = q.trim()
+    if (trimmed.length < 2) {
+      setBrainHits([])
+      return
+    }
+    const ctrl = new AbortController()
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `/api/v1/brain/search?q=${encodeURIComponent(trimmed)}&limit=6`,
+          { cache: 'no-store', signal: ctrl.signal },
+        )
+        if (!res.ok) {
+          setBrainHits([])
+          return
+        }
+        const body = await res.json().catch(() => null)
+        const parsed = normalizeBrainHits(body)
+        if (!ctrl.signal.aborted) setBrainHits(parsed.hits)
+      } catch {
+        if (!ctrl.signal.aborted) setBrainHits([])
+      }
+    }, 180)
+    return () => {
+      window.clearTimeout(timer)
+      ctrl.abort()
+    }
+  }, [q])
+
+  const navTargets = useMemo(
+    () => [
+      ...flatHits.map((l) => l.href),
+      ...brainHits.map((h) => brainHitHref(h)),
+    ],
+    [flatHits, brainHits],
+  )
+
   const go = (href: string) => {
     onClose()
     router.push(href)
@@ -112,7 +153,7 @@ function CommandPalette({
           role="combobox"
           aria-expanded="true"
           aria-controls="palette-list"
-          aria-activedescendant={flatHits[i] ? `pal-${i}` : undefined}
+          aria-activedescendant={navTargets[i] ? `pal-${i}` : undefined}
           placeholder="Jump to signals, widgets, packs, agents, decisions, or routes…"
           value={q}
           onChange={(e) => {
@@ -122,12 +163,12 @@ function CommandPalette({
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') {
               e.preventDefault()
-              setI(Math.min(i + 1, Math.max(0, flatHits.length - 1)))
+              setI(Math.min(i + 1, Math.max(0, navTargets.length - 1)))
             } else if (e.key === 'ArrowUp') {
               e.preventDefault()
               setI(Math.max(i - 1, 0))
-            } else if (e.key === 'Enter' && flatHits[i]) {
-              go(flatHits[i].href)
+            } else if (e.key === 'Enter' && navTargets[i]) {
+              go(navTargets[i])
             }
           }}
         />
@@ -155,7 +196,44 @@ function CommandPalette({
               </ul>
             </li>
           ))}
-          {flatHits.length === 0 && <li className="muted">Nothing matches.</li>}
+          {brainHits.length > 0 && (
+            <li role="presentation" className="palette-group-wrap">
+              <div className="palette-group-head">Hub-Brain Semantic Recall</div>
+              <ul role="group" aria-label="Hub-Brain Semantic Recall" className="m-0 list-none p-0">
+                {brainHits.map((hit, idx) => {
+                  const n = flatHits.length + idx
+                  const href = brainHitHref(hit)
+                  return (
+                    <li
+                      key={`brain-${hit.doc_id}`}
+                      id={`pal-${n}`}
+                      role="option"
+                      aria-selected={n === i}
+                      onMouseEnter={() => setI(n)}
+                      onClick={() => go(href)}
+                    >
+                      <div className="flex w-full items-center justify-between gap-2">
+                        <span className="truncate font-medium">{hit.title}</span>
+                        <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] text-[var(--muted)]">
+                          <span className="rounded-full border border-[var(--border)] px-1.5 py-0.5 uppercase">
+                            {hit.doc_type}
+                          </span>
+                          <span className="text-[var(--accent)]">{hit.score.toFixed(3)}</span>
+                        </span>
+                      </div>
+                      <div className="truncate font-mono text-[10.5px] text-[var(--muted)]">
+                        {hit.source_repo} / {hit.rel_path}
+                      </div>
+                      {hit.snippet ? (
+                        <div className="line-clamp-1 text-[11px] text-[var(--muted)]">{hit.snippet}</div>
+                      ) : null}
+                    </li>
+                  )
+                })}
+              </ul>
+            </li>
+          )}
+          {navTargets.length === 0 && <li className="muted">Nothing matches.</li>}
         </ul>
       </div>
     </div>
@@ -218,9 +296,7 @@ export function Shell({
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
-        const box = searchIn.current
-        if (box && box.offsetParent !== null) box.focus()
-        else setPalette(true)
+        setPalette((open) => !open)
       } else if (e.key === 'Escape') {
         setPalette(false)
         setDrawer(false)

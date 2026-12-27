@@ -42,7 +42,13 @@ import urllib.parse
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from .agy_adapter import _MODEL_RE as AGY_MODEL_RE, build_agy_command, scrub_text
+from .agy_adapter import (
+    _MODEL_RE as AGY_MODEL_RE,
+    build_agy_invocation,
+    extract_stream_json_text,
+    scrub_text,
+    validate_cwd,
+)
 from .providers import redact
 
 HARNESSES = (
@@ -113,10 +119,14 @@ def build_harness_invocation(
 
     if harness == "antigravity":
         try:
-            argv = build_agy_command(prompt=prompt, model=safe_model)
+            argv, stdin_text, _ = build_agy_invocation(
+                prompt=prompt,
+                model=safe_model,
+                stream_json=True,
+            )
         except ValueError as exc:
             raise WorkerError(str(exc)) from None
-        return argv, None
+        return argv, stdin_text
     if harness == "claude-code":
         argv = ["claude", "-p"]
         if safe_model:
@@ -304,8 +314,9 @@ class HarnessWorker:
         except WorkerError as exc:
             return "failed", None, str(exc)
         try:
+            safe_cwd = validate_cwd(self.workdir)
             child = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                     cwd=self.workdir, shell=False, text=True, encoding="utf-8", errors="replace",
+                                     cwd=safe_cwd, shell=False, text=True, encoding="utf-8", errors="replace",
                                      start_new_session=True)
         except (OSError, ValueError) as exc:
             return "failed", None, f"the harness command could not start ({exc.__class__.__name__})"
@@ -326,7 +337,8 @@ class HarnessWorker:
             tail = scrub_text(redact((err or "").strip()))[-ERROR_MAX + 60:]
             why = f"exit code {child.returncode}" if child.returncode != 0 else "no output"
             return "failed", None, f"the harness failed ({why})" + (f": {tail}" if tail else "")
-        return "completed", scrub_text(redact(out.strip()))[:RESULT_MAX], None
+        cleaned_out = extract_stream_json_text(out) if job.get("harness") == "antigravity" else out.strip()
+        return "completed", scrub_text(redact(cleaned_out))[:RESULT_MAX], None
 
     def _heartbeat(self, job_id: str, lease_seconds: Any, lost: threading.Event, done: threading.Event) -> None:
         every = max(1.0, float(lease_seconds if isinstance(lease_seconds, (int, float)) else 120) / 4)

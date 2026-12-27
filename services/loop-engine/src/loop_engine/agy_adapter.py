@@ -51,8 +51,23 @@ _SECRET_RE = re.compile(
 _SHELL_META_RE = re.compile(r"[;&|`$<>()\n\r]")
 _MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
 
-ALLOWED_CLI_FLAGS = frozenset({"--model", "--cwd", "--prompt", "--acp"})
-_BOOLEAN_CLI_FLAGS = frozenset({"--acp"})
+ALLOWED_CLI_FLAGS = frozenset({
+    "--model",
+    "--output-format",
+    "--input-format",
+    "--effort",
+    "--mode",
+    "--print-timeout",
+    "--no-server",
+    "-p",
+    "--print",
+})
+_BOOLEAN_CLI_FLAGS = frozenset({"--no-server", "-p", "--print"})
+_OUTPUT_FORMATS = frozenset({"text", "json", "stream-json"})
+_INPUT_FORMATS = frozenset({"text", "stream-json"})
+_EFFORT_LEVELS = frozenset({"none", "low", "medium", "high", "xhigh", "max"})
+_MODES = frozenset({"accept-edits", "auto", "plan"})
+_TIMEOUT_RE = re.compile(r"^[0-9]+(?:ms|s|m|h)?$")
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -282,7 +297,8 @@ def _validate_model(model: str) -> str:
     return model
 
 
-def _validate_cwd(cwd: str) -> str:
+def validate_cwd(cwd: str) -> str:
+    """Validate a working directory path to be passed via ``subprocess.Popen(..., cwd=...)``."""
     if (
         not isinstance(cwd, str)
         or not cwd.strip()
@@ -290,8 +306,11 @@ def _validate_cwd(cwd: str) -> str:
         or _SHELL_META_RE.search(cwd)
         or ".." in cwd.split("/")
     ):
-        raise ValueError(f"invalid --cwd value: {cwd!r}")
+        raise ValueError(f"invalid cwd value: {cwd!r}")
     return cwd
+
+
+_validate_cwd = validate_cwd
 
 
 def _validate_prompt(prompt: str) -> str:
@@ -300,49 +319,70 @@ def _validate_prompt(prompt: str) -> str:
     return prompt
 
 
+def _validate_flag_value(flag: str, val: str) -> str:
+    if not isinstance(val, str) or not val.strip() or val.startswith("-"):
+        raise ValueError(f"invalid {flag} value: {val!r}")
+    if flag == "--model":
+        return _validate_model(val)
+    if flag == "--output-format" and val not in _OUTPUT_FORMATS:
+        raise ValueError(f"invalid --output-format value: {val!r}")
+    if flag == "--input-format" and val not in _INPUT_FORMATS:
+        raise ValueError(f"invalid --input-format value: {val!r}")
+    if flag == "--effort" and val not in _EFFORT_LEVELS:
+        raise ValueError(f"invalid --effort value: {val!r}")
+    if flag == "--mode" and val not in _MODES:
+        raise ValueError(f"invalid --mode value: {val!r}")
+    if flag == "--print-timeout" and not _TIMEOUT_RE.fullmatch(val):
+        raise ValueError(f"invalid --print-timeout value: {val!r}")
+    return val
+
+
 def build_agy_command(
     *,
     prompt: str | None = None,
     model: str | None = None,
     cwd: str | None = None,
     acp: bool = False,
+    stream_json: bool = False,
     extra_flags: dict[str, str] | None = None,
 ) -> list[str]:
     """Build a safe, allowlisted ``argv`` list for official ``agy`` CLI/ACP dispatch.
 
-    Rejects unknown flags, duplicate flags, flag injection (values starting with ``-``),
-    values supplied to boolean flags, and shell metacharacters.
+    - ``acp=True`` emits ``["agy", "acp", ...]`` (subcommand, never ``--acp``).
+    - ``stream_json=True`` emits ``["agy", "-p", "--output-format", "stream-json", ...]``.
+    - ``--cwd`` is rejected; callers must pass ``cwd=validate_cwd(cwd)`` to ``subprocess.Popen``.
+    - Prompt text is intentionally not placed on argv (use ``build_agy_invocation`` for stdin).
     """
+    if cwd is not None:
+        raise ValueError("do not pass --cwd to agy CLI; pass cwd=validate_cwd(cwd) to subprocess.Popen")
+    if prompt is not None:
+        _validate_prompt(prompt)
     if extra_flags:
+        if "--acp" in extra_flags:
+            raise ValueError("disallowed agy flag(s): --acp (use acp=True for the 'agy acp' subcommand)")
+        if "--cwd" in extra_flags:
+            raise ValueError("disallowed agy flag(s): --cwd (pass cwd=validate_cwd(cwd) to subprocess.Popen)")
         unknown = sorted(set(extra_flags.keys()) - ALLOWED_CLI_FLAGS)
         if unknown:
             raise ValueError(f"disallowed agy flag(s): {', '.join(unknown)}")
 
-    named_provided = {
-        flag
-        for flag, val in (
-            ("--model", model),
-            ("--cwd", cwd),
-            ("--prompt", prompt),
-        )
-        if val is not None
-    }
-    if acp:
-        named_provided.add("--acp")
+    named_provided: set[str] = set()
+    if model is not None:
+        named_provided.add("--model")
+    if stream_json:
+        named_provided.update({"-p", "--print", "--output-format"})
 
     argv: list[str] = ["agy"]
 
     if acp:
-        argv.append("--acp")
+        argv.append("acp")
+    elif stream_json:
+        argv.extend(["-p", "--output-format", "stream-json"])
+    elif prompt is not None:
+        argv.append("-p")
 
     if model is not None:
         argv.extend(["--model", _validate_model(model)])
-
-    if cwd is not None:
-        argv.extend(["--cwd", _validate_cwd(cwd)])
-
-    if prompt is not None:
-        argv.extend(["--prompt", _validate_prompt(prompt)])
 
     if extra_flags:
         for flag in sorted(extra_flags.keys()):
@@ -351,11 +391,69 @@ def build_agy_command(
             val = extra_flags[flag]
             if flag in _BOOLEAN_CLI_FLAGS:
                 raise ValueError(f"boolean flag {flag} does not accept a value")
-            if flag == "--model":
-                argv.extend([flag, _validate_model(val)])
-            elif flag == "--cwd":
-                argv.extend([flag, _validate_cwd(val)])
-            elif flag == "--prompt":
-                argv.extend([flag, _validate_prompt(val)])
+            argv.extend([flag, _validate_flag_value(flag, val)])
 
     return argv
+
+
+def build_agy_invocation(
+    *,
+    prompt: str | None = None,
+    model: str | None = None,
+    cwd: str | None = None,
+    acp: bool = False,
+    stream_json: bool = False,
+    extra_flags: dict[str, str] | None = None,
+) -> tuple[list[str], str | None, str | None]:
+    """Return ``(argv, stdin_text, validated_cwd)`` for safe ``subprocess.Popen(..., cwd=..., shell=False)``."""
+    validated_cwd = validate_cwd(cwd) if cwd is not None else None
+    argv = build_agy_command(
+        prompt=prompt,
+        model=model,
+        cwd=None,
+        acp=acp,
+        stream_json=stream_json,
+        extra_flags=extra_flags,
+    )
+    return argv, prompt, validated_cwd
+
+
+def extract_stream_json_text(stdout: str) -> str:
+    """Extract final assistant text from ``agy -p --output-format stream-json`` NDJSON output.
+
+    Falls back to returning the stripped raw stdout if the output is not NDJSON.
+    """
+    raw = (stdout or "").strip()
+    if not raw:
+        return ""
+    texts: list[str] = []
+    result_text: str | None = None
+    saw_json = False
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            if not saw_json:
+                return raw
+            continue
+        if not isinstance(event, dict):
+            continue
+        saw_json = True
+        if isinstance(event.get("result"), str) and event["result"].strip():
+            result_text = event["result"].strip()
+        elif isinstance(event.get("text"), str) and event["text"].strip():
+            texts.append(event["text"])
+        elif isinstance(event.get("content"), str) and event["content"].strip():
+            texts.append(event["content"])
+        elif isinstance(event.get("message"), dict):
+            msg_content = event["message"].get("content")
+            if isinstance(msg_content, str) and msg_content.strip():
+                texts.append(msg_content)
+    if result_text is not None:
+        return result_text
+    if texts:
+        return "".join(texts).strip()
+    return raw

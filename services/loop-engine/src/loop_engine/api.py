@@ -377,6 +377,7 @@ from .chat_threads import check_thread_id, create_thread, list_threads, thread_d
 from .marketplace import catalog as skills_catalog, marketplace
 from .agy_adapter import _MODEL_RE as AGY_MODEL_RE, get_conversations as agy_get_conversations, get_status as agy_get_status
 from .pack_telemetry import PackTelemetryError, PackTelemetryStore
+from .preferences import PreferencesStore
 from .packs import PackNotFoundError, PackValidationError, get_pack, list_pack_widgets, list_packs
 from .tech_tree import TechTreeError, evaluate_tech_tree
 from .workbench import HARNESSES, SLUG as WORKBENCH_SLUG
@@ -799,6 +800,12 @@ def make_handler(
 ) -> type:
     boxes = box_controller if box_controller is not None else BoxController()
     telemetry = pack_telemetry if pack_telemetry is not None else PackTelemetryStore()
+    prefs_holder: list[PreferencesStore] = []
+
+    def _prefs() -> PreferencesStore:
+        if not prefs_holder:
+            prefs_holder.append(PreferencesStore())
+        return prefs_holder[0]
     ttys = tty_sessions if tty_sessions is not None else TtySessions(boxes, store_factory=workbench_factory)  # off
     watch = watch_relay if watch_relay is not None else WatchRelay(boxes, mode=ttys.mode)
     schedules = scheduler if scheduler is not None else Scheduler(workbench_factory, dispatcher)  # spec 0047: off
@@ -1042,6 +1049,50 @@ def make_handler(
                     return self._send(200, evaluate_tech_tree(installed_pack_ids=installed_ids))
                 except TechTreeError as exc:
                     raise _Refused(500, str(exc)) from None
+            if parts[:3] == ["api", "v1", "preferences"]:
+                if url.query:
+                    raise _Refused(400, "/api/v1/preferences takes no query")
+                if len(parts) == 3:
+                    if method == "GET":
+                        return self._send(200, _prefs().get_payload())
+                    if method == "POST":
+                        body = self._body(WORKBENCH_MAX_BODY)
+                        try:
+                            return self._send(200, _prefs().upsert_item(body))
+                        except ValueError as exc:
+                            raise _Refused(400, str(exc)) from None
+                    raise _Refused(405, "method not allowed")
+                if len(parts) == 5 and parts[4] == "retire":
+                    if method != "POST":
+                        raise _Refused(405, "method not allowed")
+                    body = self._body(WORKBENCH_MAX_BODY) if int(self.headers.get("Content-Length") or "0") > 0 else {}
+                    reason = body.get("reason") if isinstance(body, dict) and isinstance(body.get("reason"), str) else None
+                    res = _prefs().retire(urllib.parse.unquote(parts[3]), reason=reason)
+                    if res is None:
+                        raise _Refused(404, "preference not found")
+                    return self._send(200, res)
+                if len(parts) == 5 and parts[4] == "restore":
+                    if method != "POST":
+                        raise _Refused(405, "method not allowed")
+                    res = _prefs().restore(urllib.parse.unquote(parts[3]))
+                    if res is None:
+                        raise _Refused(404, "preference not found")
+                    return self._send(200, res)
+                raise _Refused(404, "not found")
+            if parts[:4] == ["api", "v1", "decisions", "cards"] and len(parts) == 4:
+                if url.query:
+                    raise _Refused(400, "/api/v1/decisions/cards takes no query")
+                if method == "GET":
+                    return self._send(200, _prefs().list_decision_cards())
+                if method == "POST":
+                    body = self._body(WORKBENCH_MAX_BODY)
+                    try:
+                        return self._send(200, _prefs().apply_decision_card(body))
+                    except KeyError as exc:
+                        raise _Refused(404, str(exc)) from None
+                    except ValueError as exc:
+                        raise _Refused(400, str(exc)) from None
+                raise _Refused(405, "method not allowed")
             if parts[:4] == ["api", "v1", "harnesses", "agy"]:
                 if len(parts) == 5 and parts[4] == "status":
                     if method != "GET":

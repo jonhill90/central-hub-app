@@ -40,7 +40,7 @@ Adopt Option 1:
 - Surface interactive Inspect/Refresh and TTL staleness on pack widgets, canonical bucket edits in `TasteConstraintDeck`, and honest live states across `HubWorkManager`, `SignalFirstHome`, `LiveFeatureWidgets`, and `RightWidgetDrawer`.
 - Configure `distDir: process.env.NEXT_DIST_DIR || '.next'` in `services/web/next.config.mjs`, export `LOOP_ENGINE_API_URL` and seed `node_modules` via `cp -cR` in `scripts/dev-lane.sh`.
 - Parallelize `scripts/realdata_playwright.mjs` across bounded browser contexts (`PLAYWRIGHT_CONCURRENCY`, default `4`) with deterministic `waitForFunction` readiness polling.
-- Cache `services/web/.next/cache` in `.github/workflows/ci.yml`.
+- Cache the Next.js build cache (`.next/cache`) in `.github/workflows/ci.yml`.
 
 ### Consequences
 

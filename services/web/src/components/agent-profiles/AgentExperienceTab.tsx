@@ -262,8 +262,8 @@ export function AgentExperienceTab({ profile, onSelectTab }: AgentExperienceTabP
                     </td>
                   </tr>
                 )}
-                {displayedBoxScore.map((row) => (
-                  <tr key={row.taskClass}>
+                {displayedBoxScore.map((row, idx) => (
+                  <tr key={`${row.taskClass}-${idx}`}>
                     <td className="apg-wrap">{row.taskClass}</td>
                     <td className="apg-num">{row.claimedDone}</td>
                     <td className="apg-num">{row.verifiedDone}</td>

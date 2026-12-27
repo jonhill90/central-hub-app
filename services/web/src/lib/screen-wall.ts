@@ -389,7 +389,10 @@ export const defaultScreenPacksAdapter: ScreenSourceAdapter = {
             : typeof s.id === 'string'
               ? scrubSecrets(s.id, extraSecrets)
               : `${providerPack}-${idx + 1}`
-        const isMeasured = s.measured === true || (s.measured === undefined && pack.measured === true)
+        const isMeasured =
+          s.measured === true ||
+          (typeof s.measured_at === 'string' && s.measured_at.length > 0) ||
+          (s.measured === undefined && (pack.measured === true || telemetryActive))
         const embedCandidate =
           typeof s.embed_url === 'string'
             ? s.embed_url

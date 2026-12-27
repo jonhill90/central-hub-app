@@ -55,6 +55,7 @@ def main(argv: list[str] | None = None) -> int:
     console_errors: list[str] = []
     page_errors: list[str] = []
     network_errors: list[str] = []
+    layout_errors: list[str] = []
     screenshots: list[str] = []
 
     with sync_playwright() as p:
@@ -68,6 +69,24 @@ def main(argv: list[str] | None = None) -> int:
                 page.on("requestfailed", lambda r: network_errors.append(f"FAILED {r.method} {r.url}"))
                 page.on("response", lambda r: network_errors.append(f"{r.status} {r.url}") if r.status >= 400 else None)
                 page.goto(args.url, wait_until="load", timeout=30000)
+                audit = page.evaluate(
+                    """() => {
+                        const vw = window.innerWidth, vh = window.innerHeight;
+                        const overlays = Array.from(document.querySelectorAll('*'))
+                          .filter((el) => {
+                            const s = getComputedStyle(el);
+                            if (!['fixed', 'absolute'].includes(s.position) || s.display === 'none' || s.visibility === 'hidden' || parseFloat(s.opacity) === 0) return false;
+                            const r = el.getBoundingClientRect();
+                            return r.width >= vw * 0.8 && r.height >= vh * 0.8 && s.pointerEvents !== 'none';
+                          })
+                          .map((el) => el.tagName + '#' + el.id);
+                        return { overlays, overflow: document.documentElement.scrollWidth > vw + 2 };
+                    }"""
+                )
+                if audit.get("overlays"):
+                    layout_errors.append(f"{name}: overlays={audit['overlays']}")
+                if audit.get("overflow"):
+                    layout_errors.append(f"{name}: horizontal_overflow")
                 shot = out_dir / f"{name}-initial.png"
                 page.screenshot(path=str(shot), full_page=False)
                 os.chmod(shot, 0o600)
@@ -76,7 +95,7 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             browser.close()
 
-    ok = not (console_errors or page_errors or network_errors)
+    ok = not (console_errors or page_errors or network_errors or layout_errors)
     print(
         json.dumps(
             {
@@ -85,6 +104,7 @@ def main(argv: list[str] | None = None) -> int:
                 "console_errors": console_errors,
                 "page_errors": page_errors,
                 "network_errors": network_errors,
+                "layout_errors": layout_errors,
                 "screenshots": screenshots,
             },
             indent=2,

@@ -204,4 +204,41 @@ describe('W45 ScreenWallClient Live empty state and Dev Mock fixtures', () => {
     expect(html).toContain('data-testid="widget-screens-wall"')
     expect(html).not.toContain('data-testid="screens-widget-modal"')
   })
+
+  it('discovers measured_live screen tiles from real GET /api/v1/packs/widgets telemetry shape', async () => {
+    const fetcher = (async (url: string) => {
+      if (url.endsWith('/api/v1/packs/widgets')) {
+        return new Response(
+          JSON.stringify({
+            packs: [
+              {
+                pack_id: 'ttyd-terminal',
+                name: 'ttyd Terminal',
+                telemetry: {
+                  status: 'live',
+                  measured_at: '2026-12-27T03:00:00Z',
+                  summary: 'ttyd live on loopback',
+                },
+              },
+              {
+                pack_id: 'neko-browser',
+                name: 'Neko Browser',
+                telemetry: { status: 'unconfigured', summary: 'not configured' },
+              },
+            ],
+            count: 2,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response('{}', { status: 404 })
+    }) as unknown as typeof fetch
+
+    const tiles = await defaultScreenPacksAdapter.probe('http://127.0.0.1:8090', fetcher, {})
+    expect(tiles).toHaveLength(1)
+    expect(tiles[0].providerPack).toBe('ttyd-terminal')
+    expect(tiles[0].status).toBe('live')
+    expect(tiles[0].provenance).toBe('measured_live')
+    expect(tiles[0].trustZone).toBe('zone-1-agent-box')
+  })
 })

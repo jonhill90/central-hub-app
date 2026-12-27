@@ -161,7 +161,12 @@ export async function dashboardsRequest(req: Request, op: DashboardOp, id: strin
     if (op === 'put') body = checkPut(await readBody(req))
     if (op === 'delete' && Object.keys(await readBody(req)).length) bad('a delete takes no body')
     const a = await call(path, body, callDeps(env, deps), method, write ? { [ACTOR_HEADER]: changeActor(session) } : {}, MAX_ANSWER)
-    if (a.body.ok !== true) return refused(a)
+    if (a.body.ok !== true) {
+      if (op === 'get' && dashboardId === 'hub-workspace' && a.status === 404) {
+        return { status: 200, body: { available: true, exists: false, dashboard: null } }
+      }
+      return refused(a)
+    }
     const result = RESULTS[op](a.body.result)
     if (!result) throw new Refused(502, 'loop_api_bad_response')
     return { status: a.status, body: { available: true, ok: true, status: a.status, result } }

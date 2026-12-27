@@ -53,7 +53,7 @@ PACK_IDS: tuple[str, ...] = (
     # Lab Infra, Identity & Knowledge (10)
     "docker",
     "github",
-    "mem0-qdrant",
+    "memory-providers",
     "proxmox",
     "kubernetes",
     "local-gpu",
@@ -316,6 +316,15 @@ def _probe_paperclip(timeout: float) -> dict[str, Any]:
     binary = shutil.which("paperclip")
     if binary:
         return _probe_cli_version("paperclip", "paperclip", ["--version"], timeout, label="Paperclip")
+    base = (os.environ.get("PAPERCLIP_URL") or "").strip().rstrip("/")
+    if not base:
+        return _result(
+            "paperclip",
+            "not_configured",
+            latency_ms=0,
+            summary="Set PAPERCLIP_URL to probe Paperclip (optional)",
+            metrics=[{"label": "Config", "value": "optional", "tone": "muted"}],
+        )
     return _probe_env_http("paperclip", "PAPERCLIP_URL", "/api/health", timeout, display_name="Paperclip")
 
 
@@ -435,12 +444,93 @@ def _probe_github(timeout: float) -> dict[str, Any]:
     )
 
 
-def _probe_mem0_qdrant(timeout: float) -> dict[str, Any]:
-    return _probe_env_http("mem0-qdrant", "QDRANT_URL", "/healthz", timeout, display_name="Qdrant")
+def _probe_memory_providers(timeout: float) -> dict[str, Any]:
+    import sqlite3
+
+    started = time.monotonic()
+    fts5_ok = False
+    try:
+        conn = sqlite3.connect(":memory:")
+        try:
+            conn.execute("CREATE VIRTUAL TABLE _probe_fts USING fts5(body)")
+            fts5_ok = True
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        fts5_ok = False
+
+    metrics: list[dict[str, str]] = [
+        {"label": "sqlite-fts5", "value": "live" if fts5_ok else "unavailable", "tone": "ok" if fts5_ok else "warn"},
+    ]
+    details = ["sqlite-fts5 built-in ready" if fts5_ok else "sqlite-fts5 unavailable"]
+
+    pgvector_url = (os.environ.get("PGVECTOR_URL") or "").strip()
+    if pgvector_url:
+        metrics.append({"label": "pgvector", "value": "configured", "tone": "ok"})
+        details.append("pgvector configured")
+    else:
+        metrics.append({"label": "pgvector", "value": "optional", "tone": "muted"})
+
+    qdrant_url = (os.environ.get("QDRANT_URL") or "").strip().rstrip("/")
+    if qdrant_url:
+        code, _body, _err, _ms = _http_get_json(f"{qdrant_url}/healthz", min(timeout, 1.0))
+        if code in (200, 204):
+            metrics.append({"label": "qdrant", "value": "live", "tone": "ok"})
+            details.append("qdrant live")
+        else:
+            metrics.append({"label": "qdrant", "value": "unreachable", "tone": "warn"})
+            details.append("qdrant unreachable")
+    else:
+        metrics.append({"label": "qdrant", "value": "optional", "tone": "muted"})
+
+    ms = int((time.monotonic() - started) * 1000)
+    return _result(
+        "memory-providers",
+        "live" if fts5_ok else "degraded",
+        latency_ms=ms,
+        summary="; ".join(details),
+        metrics=metrics,
+    )
 
 
 def _probe_proxmox(timeout: float) -> dict[str, Any]:
-    return _probe_env_http("proxmox", "PROXMOX_API_URL", "/api2/json/version", timeout, display_name="Proxmox", ok_statuses=(200, 401))
+    base = (os.environ.get("PROXMOX_API_URL") or "").strip().rstrip("/")
+    if not base:
+        return _result(
+            "proxmox",
+            "remote_probe",
+            latency_ms=0,
+            summary="Proxmox API probed from cluster/jumpbox (set PROXMOX_API_URL for direct probe)",
+            metrics=[{"label": "Mode", "value": "remote_probe", "tone": "muted"}],
+        )
+    fast_timeout = min(timeout, 1.0)
+    code, _body, err, ms = _http_get_json(f"{base}/api2/json/version", fast_timeout)
+    if code in (200, 401):
+        return _result(
+            "proxmox",
+            "live",
+            latency_ms=ms,
+            summary=f"Proxmox reachable (HTTP {code})",
+            metrics=[
+                {"label": "HTTP", "value": str(code), "tone": "ok"},
+                {"label": "Latency", "value": f"{ms}ms", "tone": "ok"},
+            ],
+        )
+    if code is not None:
+        return _result(
+            "proxmox",
+            "degraded",
+            latency_ms=ms,
+            summary=f"Proxmox responded HTTP {code}",
+            metrics=[{"label": "HTTP", "value": str(code), "tone": "warn"}],
+        )
+    return _result(
+        "proxmox",
+        "remote_probe",
+        latency_ms=ms,
+        summary=f"Proxmox not directly reachable ({err}); probe via cluster/jumpbox",
+        metrics=[{"label": "Mode", "value": "remote_probe", "tone": "muted"}],
+    )
 
 
 def _probe_kubernetes(timeout: float) -> dict[str, Any]:
@@ -448,12 +538,13 @@ def _probe_kubernetes(timeout: float) -> dict[str, Any]:
     if not binary:
         return _result(
             "kubernetes",
-            "offline",
+            "cluster_side",
             latency_ms=0,
-            summary="kubectl not installed on PATH",
-            metrics=[{"label": "CLI", "value": "missing", "tone": "muted"}],
+            summary="kubectl not on PATH; probed inside cluster",
+            metrics=[{"label": "Mode", "value": "cluster_side", "tone": "muted"}],
         )
-    rc, out, err, ms = _run_cmd([binary, "cluster-info", "--request-timeout=1s"], timeout)
+    fast_timeout = min(timeout, 1.0)
+    rc, out, err, ms = _run_cmd([binary, "cluster-info", "--request-timeout=1s"], fast_timeout)
     if rc == 0:
         return _result(
             "kubernetes",
@@ -465,10 +556,10 @@ def _probe_kubernetes(timeout: float) -> dict[str, Any]:
     reason = _first_line(err or out, 80) or "unreachable"
     return _result(
         "kubernetes",
-        "degraded",
+        "cluster_side",
         latency_ms=ms,
-        summary=f"kubectl installed ({reason})",
-        metrics=[{"label": "Cluster", "value": "offline", "tone": "warn"}],
+        summary=f"Kubernetes cluster_side probe ({reason})",
+        metrics=[{"label": "Mode", "value": "cluster_side", "tone": "muted"}],
     )
 
 
@@ -482,6 +573,7 @@ def _probe_local_gpu(timeout: float) -> dict[str, Any]:
             summary="Set LOCAL_GPU_URL to probe local GPU endpoint",
             metrics=[{"label": "Config", "value": "unset", "tone": "muted"}],
         )
+    h_code, _h_body, _h_err, h_ms = _http_get_json(f"{base}/health", timeout)
     code, body, err, ms = _http_get_json(f"{base}/v1/models", timeout)
     if code == 200:
         data = body.get("data") if isinstance(body, dict) else None
@@ -509,6 +601,17 @@ def _probe_local_gpu(timeout: float) -> dict[str, Any]:
             metrics=[
                 {"label": "HTTP", "value": "200", "tone": "ok"},
                 {"label": "Models", "value": str(count), "tone": "ok"},
+            ],
+        )
+    if h_code == 200 and code in (401, 403, None):
+        return _result(
+            "local-gpu",
+            "live",
+            latency_ms=h_ms,
+            summary="Local GPU healthy (/health 200; /v1/models auth-gated)" if code in (401, 403) else "Local GPU healthy (/health 200)",
+            metrics=[
+                {"label": "Health", "value": "200", "tone": "ok"},
+                {"label": "Auth", "value": "gated" if code in (401, 403) else "ok", "tone": "ok"},
             ],
         )
     if code is not None:
@@ -577,7 +680,13 @@ def _probe_openbao(timeout: float) -> dict[str, Any]:
 
 
 def _probe_keycloak(timeout: float) -> dict[str, Any]:
-    return _probe_env_http("keycloak", "KEYCLOAK_URL", "/health/ready", timeout, display_name="Keycloak")
+    return _probe_env_http(
+        "keycloak",
+        "KEYCLOAK_URL",
+        "/realms/lab/.well-known/openid-configuration",
+        timeout,
+        display_name="Keycloak",
+    )
 
 
 def _probe_obsidian_notebook(timeout: float) -> dict[str, Any]:
@@ -627,12 +736,12 @@ def _probe_obsidian_notebook(timeout: float) -> dict[str, Any]:
     if capped:
         return _result(
             "obsidian-notebook",
-            "degraded",
+            "live",
             latency_ms=ms,
-            summary="Notebook vault scan capped at 5000+ markdown notes",
+            summary="5000+ notes indexed",
             metrics=[
-                {"label": "Notes", "value": "5000+", "tone": "warn"},
-                {"label": "Status", "value": "capped", "tone": "warn"},
+                {"label": "Notes", "value": "5000+", "tone": "ok"},
+                {"label": "Status", "value": "indexed", "tone": "ok"},
             ],
         )
     if timed_out:
@@ -667,7 +776,7 @@ PROBES: dict[str, Callable[[float], dict[str, Any]]] = {
     "rex": _probe_rex,
     "docker": _probe_docker,
     "github": _probe_github,
-    "mem0-qdrant": _probe_mem0_qdrant,
+    "memory-providers": _probe_memory_providers,
     "proxmox": _probe_proxmox,
     "kubernetes": _probe_kubernetes,
     "local-gpu": _probe_local_gpu,

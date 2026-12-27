@@ -3,7 +3,7 @@
 Spec: SPEC-0100
 ADR: D-0024 (proposed)
 Standard library only (`sqlite3`, `json`, `os`, `re`, `pathlib`, `uuid`, `datetime`).
-Optional Mem0/Qdrant enrichment hooks degrade cleanly when env vars are unset.
+Optional strict-FOSS memory provider hooks (pgvector / Qdrant) degrade cleanly when env vars are unset.
 """
 
 from __future__ import annotations
@@ -95,11 +95,11 @@ def _escape_fts5_query(query: str) -> str:
 
 
 def enrichment_hook_status() -> dict[str, Any]:
-    """Optional Mem0/Qdrant enrichment hook status; degrades cleanly when unset."""
-    mem0 = os.environ.get("OPS_BRIEF_MEM0_ENDPOINT", "").strip()
+    """Optional strict-FOSS memory provider enrichment hook status (pgvector/qdrant); sqlite-fts5 is built in."""
+    pgvector = os.environ.get("OPS_BRIEF_PGVECTOR_URL", "").strip()
     qdrant = os.environ.get("OPS_BRIEF_QDRANT_URL", "").strip()
-    if mem0:
-        return {"configured": True, "provider": "mem0", "status": "hook_available"}
+    if pgvector:
+        return {"configured": True, "provider": "pgvector", "status": "hook_available"}
     if qdrant:
         return {"configured": True, "provider": "qdrant", "status": "hook_available"}
     return {"configured": False, "provider": None, "status": "disabled"}

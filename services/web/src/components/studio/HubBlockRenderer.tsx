@@ -72,6 +72,19 @@ import { useHubWorkspace } from './HubWorkspaceProvider'
 import { AgentSheetForge } from './AgentSheetForge'
 import { PackWidgetBlock } from './PackWidgetBlock'
 import {
+  AgentAboutWidget,
+  AgentActivityWidget,
+  AgentConfigWidget,
+  AgentContextRotWidget,
+  AgentNowWidget,
+  AgentOrgChartWidget,
+  AgentProfileHeaderWidget,
+  AgentReachabilityWidget,
+  AgentRoleKpisWidget,
+  AgentSkillsWidget,
+  AgentTasksWidget,
+} from '../agent-profiles/AgentProfileWidgets'
+import {
   DecisionCardsWidget,
   DictionaryWidget,
   NowStripWidget,
@@ -2033,6 +2046,39 @@ export function HubBlockRenderer({
 
     case 'Dictionary':
       return wrap(<DictionaryWidget title={String(p.title || 'Dictionary')} />)
+
+    case 'AgentProfileHeader':
+      return wrap(<AgentProfileHeaderWidget agentId={String(p.agentId || '')} title={String(p.title || '')} />)
+
+    case 'AgentAbout':
+      return wrap(<AgentAboutWidget agentId={String(p.agentId || '')} title={String(p.title || 'About')} view={String(p.view || 'full')} />)
+
+    case 'AgentRoleKpis':
+      return wrap(<AgentRoleKpisWidget agentId={String(p.agentId || '')} title={String(p.title || '')} view={String(p.view || 'visual')} />)
+
+    case 'AgentNow':
+      return wrap(<AgentNowWidget agentId={String(p.agentId || '')} title={String(p.title || 'Now')} view={String(p.view || 'progress')} />)
+
+    case 'AgentTasks':
+      return wrap(<AgentTasksWidget agentId={String(p.agentId || '')} title={String(p.title || 'Tasks')} view={String(p.view || 'bars')} />)
+
+    case 'AgentSkills':
+      return wrap(<AgentSkillsWidget agentId={String(p.agentId || '')} title={String(p.title || 'Skills')} view={String(p.view || 'bars')} />)
+
+    case 'AgentConfig':
+      return wrap(<AgentConfigWidget agentId={String(p.agentId || '')} title={String(p.title || 'Configuration')} />)
+
+    case 'AgentActivity':
+      return wrap(<AgentActivityWidget agentId={String(p.agentId || '')} title={String(p.title || 'Activity')} />)
+
+    case 'AgentOrgChart':
+      return wrap(<AgentOrgChartWidget agentId={String(p.agentId || '')} title={String(p.title || 'Org chart')} />)
+
+    case 'AgentReachability':
+      return wrap(<AgentReachabilityWidget agentId={String(p.agentId || '')} title={String(p.title || 'Target reachability')} />)
+
+    case 'AgentContextRot':
+      return wrap(<AgentContextRotWidget agentId={String(p.agentId || '')} title={String(p.title || 'Parallel lanes · context')} />)
 
     case 'pack-widget':
       return wrap(

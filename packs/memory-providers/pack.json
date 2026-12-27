@@ -1,0 +1,69 @@
+{
+  "schema_version": "1",
+  "id": "memory-providers",
+  "name": "Memory Providers",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "description": "Strict-FOSS memory provider pack: built-in SQLite FTS5 (live by default), optional PostgreSQL pgvector, and optional Apache-2.0 Qdrant.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "method": "GET",
+      "path": "/collections",
+      "base_url": "http://127.0.0.1:6333",
+      "expected_status": 200
+    },
+    "auth": {
+      "type": "api-key",
+      "api_key": "${QDRANT_API_KEY}"
+    },
+    "actions": [
+      {
+        "id": "sqlite_fts5_health",
+        "summary": "Verify built-in SQLite FTS5 full-text memory store availability (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "list_collections",
+        "summary": "List optional pgvector or Qdrant collections and row/point counts (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "search_memories",
+        "summary": "Run a read-only semantic or full-text search against configured memory providers.",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "memory-stats",
+      "primitive": "stat-strip",
+      "title": "Memory Providers"
+    },
+    {
+      "id": "provider-status",
+      "primitive": "status-list",
+      "title": "Provider Health"
+    }
+  ],
+  "room": {
+    "slug": "memory-providers"
+  },
+  "skill_path": "SKILL.md",
+  "deploy": {
+    "supported": true,
+    "method": "docker-compose",
+    "optional": true,
+    "notes": "Built-in sqlite-fts5 works out of the box with zero external dependencies. Optional pgvector or Apache-2.0 Qdrant can be connected via PGVECTOR_URL or QDRANT_URL."
+  },
+  "tags": [
+    "sqlite-fts5",
+    "pgvector",
+    "qdrant",
+    "memory",
+    "vectors",
+    "foss"
+  ]
+}

@@ -46,6 +46,7 @@ import { usePackWidgetsCatalog } from './PackWidgetBlock'
 import { useHubWorkspace } from './HubWorkspaceProvider'
 import { dispatchAgyTurn } from '@/components/agent-profiles/agyClient'
 import { PREFERENCES_UPDATED_EVENT } from '@/components/control/TasteConstraintDeck'
+import { DevMockToggle } from '@/components/control/DevMockContext'
 
 export type DockDrawTool = 'pen' | 'circle' | 'rect' | 'arrow'
 
@@ -1071,6 +1072,8 @@ export function FloatingStudioDock({
           >
             {agyStatus.label}
           </span>
+
+          <DevMockToggle compact />
 
           <button
             type="button"

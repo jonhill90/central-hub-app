@@ -130,14 +130,14 @@ export const STUDIO_PRESETS: readonly StudioPreset[] = [
         props: { pack_id: 'github', widget_id: 'repo-summary', primitive: 'stat-strip', read_only: true },
       },
       {
-        id: 'preset-mem0-status',
+        id: 'preset-memory-providers-status',
         type: 'pack-widget',
-        title: 'Memory Collections',
+        title: 'Memory Providers',
         x: 8,
         y: 0,
         w: 4,
         h: 3,
-        props: { pack_id: 'mem0-qdrant', widget_id: 'memory-stats', primitive: 'stat-strip', read_only: true },
+        props: { pack_id: 'memory-providers', widget_id: 'memory-stats', primitive: 'stat-strip', read_only: true },
       },
       {
         id: 'preset-k8s-table',

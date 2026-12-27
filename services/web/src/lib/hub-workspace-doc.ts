@@ -46,6 +46,17 @@ export type HubBlockType =
   | 'SubagentChat'
   | 'ScreensWall'
   | 'Dictionary'
+  | 'AgentProfileHeader'
+  | 'AgentAbout'
+  | 'AgentRoleKpis'
+  | 'AgentNow'
+  | 'AgentTasks'
+  | 'AgentSkills'
+  | 'AgentConfig'
+  | 'AgentActivity'
+  | 'AgentOrgChart'
+  | 'AgentReachability'
+  | 'AgentContextRot'
   | 'pack-widget'
 
 export const PACK_WIDGET_KINDS = [
@@ -107,6 +118,14 @@ export interface HubPageDoc {
   routeSlotMode?: HubRouteSlotMode
 }
 
+export interface HubPageBlueprint {
+  id: string
+  name: string
+  description?: string
+  blocks: HubBlock[]
+  createdAt: string
+}
+
 export interface HubWorkspaceDoc {
   schemaVersion: 6
   theme: HubThemePreset
@@ -114,6 +133,7 @@ export interface HubWorkspaceDoc {
   navGroups: HubNavGroup[]
   navItems: HubNavItem[]
   pages: HubPageDoc[]
+  blueprints?: HubPageBlueprint[]
 }
 
 export const HUB_ICON_NAMES = [
@@ -159,7 +179,7 @@ export const HUB_ICON_NAMES = [
 export interface BlockCatalogEntry {
   type: HubBlockType
   label: string
-  category: 'Layout' | 'Live Features' | 'Data & BI' | 'X-Motion & Agents' | 'Drawings & Notes'
+  category: 'Layout' | 'Live Features' | 'Data & BI' | 'X-Motion & Agents' | 'Agent Profile' | 'Drawings & Notes'
   desc: string
   defaultProps: Record<string, string | number>
   defaultSlots?: HubBlock[][]
@@ -400,6 +420,83 @@ export const BLOCK_CATALOG: BlockCatalogEntry[] = [
     defaultProps: { title: 'Dictionary', colSpan: 6 },
   },
   {
+    type: 'AgentProfileHeader',
+    label: 'Agent Profile Header',
+    category: 'Agent Profile',
+    desc: 'Signal SVG avatar, status pill, role, and quick link (zero human faces)',
+    defaultProps: { title: '', agentId: '', colSpan: 12, gridH: 2 },
+  },
+  {
+    type: 'AgentAbout',
+    label: 'Agent About',
+    category: 'Agent Profile',
+    desc: 'Agent bio, repository scope, and isolation summary',
+    defaultProps: { title: 'About', agentId: '', view: 'full', colSpan: 12, gridH: 2 },
+  },
+  {
+    type: 'AgentRoleKpis',
+    label: 'Agent Role KPIs',
+    category: 'Agent Profile',
+    desc: 'Role-specific KPI strip (builder, reviewer, persistent, or live telemetry)',
+    defaultProps: { title: 'KPIs', agentId: '', view: 'visual', colSpan: 12, gridH: 3 },
+  },
+  {
+    type: 'AgentNow',
+    label: 'Agent Now',
+    category: 'Agent Profile',
+    desc: 'Live active task pulse, branch, step progress bar, or paused state',
+    defaultProps: { title: 'Now', agentId: '', view: 'progress', colSpan: 8, gridH: 2 },
+  },
+  {
+    type: 'AgentTasks',
+    label: 'Agent Tasks',
+    category: 'Agent Profile',
+    desc: 'Contribution heatmap or weekly task bar chart',
+    defaultProps: { title: 'Tasks', agentId: '', view: 'bars', colSpan: 4, gridH: 3 },
+  },
+  {
+    type: 'AgentSkills',
+    label: 'Agent Skills',
+    category: 'Agent Profile',
+    desc: 'Pinned skills with usage bars or compact chips',
+    defaultProps: { title: 'Skills', agentId: '', view: 'bars', colSpan: 4, gridH: 4 },
+  },
+  {
+    type: 'AgentConfig',
+    label: 'Agent Configuration',
+    category: 'Agent Profile',
+    desc: 'Model, context, memory, runtime, tools, and identity bindings',
+    defaultProps: { title: 'Configuration', agentId: '', colSpan: 4, gridH: 4 },
+  },
+  {
+    type: 'AgentActivity',
+    label: 'Agent Activity',
+    category: 'Agent Profile',
+    desc: 'Recent PRs, tasks, handbook updates, memory promotions, and routines',
+    defaultProps: { title: 'Activity', agentId: '', colSpan: 4, gridH: 4 },
+  },
+  {
+    type: 'AgentOrgChart',
+    label: 'Agent Org Chart',
+    category: 'Agent Profile',
+    desc: 'Manager, peers, and direct reports',
+    defaultProps: { title: 'Org chart', agentId: '', colSpan: 4, gridH: 3 },
+  },
+  {
+    type: 'AgentReachability',
+    label: 'Agent Reachability',
+    category: 'Agent Profile',
+    desc: 'Target access and last probe matrix',
+    defaultProps: { title: 'Target reachability', agentId: '', colSpan: 4, gridH: 3 },
+  },
+  {
+    type: 'AgentContextRot',
+    label: 'Agent Parallel Lanes',
+    category: 'Agent Profile',
+    desc: 'Window fill and compactions per active lane',
+    defaultProps: { title: 'Parallel lanes · context', agentId: '', colSpan: 4, gridH: 3 },
+  },
+  {
     type: 'pack-widget',
     label: 'Pack Widget',
     category: 'Data & BI',
@@ -458,6 +555,18 @@ export function normalizeBlock(raw: unknown): HubBlock | null {
     slots = rec.slots.map((col) =>
       Array.isArray(col) ? col.map(normalizeBlock).filter((b): b is HubBlock => b !== null) : [],
     )
+  } else if (type === 'Columns' && typeof props.slotsJson === 'string') {
+    try {
+      const parsed = JSON.parse(props.slotsJson)
+      if (Array.isArray(parsed)) {
+        slots = parsed.map((col) =>
+          Array.isArray(col) ? col.map(normalizeBlock).filter((b): b is HubBlock => b !== null) : [],
+        )
+        delete props.slotsJson
+      }
+    } catch {
+      /* ignore malformed slotsJson */
+    }
   }
   return slots ? { id, type, props, slots } : { id, type, props }
 }
@@ -1686,4 +1795,341 @@ export function migrateWorkspaceDoc(input: unknown): HubWorkspaceDoc | null {
   if (v <= 3) doc = upgradeV3ToV4(doc) as WithPages
   if (v <= 4) doc = upgradeV4ToV5(doc) as WithPages
   return upgradeV5ToV6(doc)
+}
+
+/* ============================================================================
+ * Building Gadgets: Duplicate, Move Between Pages, Blueprints, Tear Down, Reset
+ * ============================================================================ */
+
+function cloneBlockDeep(b: HubBlock): HubBlock {
+  return {
+    ...b,
+    id: `blk-${b.type.toLowerCase()}-${Math.random().toString(36).slice(2, 8)}`,
+    props: { ...b.props },
+    slots: b.slots ? b.slots.map((col) => col.map(cloneBlockDeep)) : undefined,
+  }
+}
+
+export function duplicateBlockInPage(doc: HubWorkspaceDoc, pageId: string, blockId: string): HubWorkspaceDoc {
+  return {
+    ...doc,
+    pages: doc.pages.map((p) => (p.id === pageId ? { ...p, blocks: duplicateBlockById(p.blocks, blockId) } : p)),
+  }
+}
+
+export function moveBlockBetweenPages(
+  doc: HubWorkspaceDoc,
+  fromPageId: string,
+  toPageId: string,
+  blockId: string,
+): HubWorkspaceDoc {
+  if (fromPageId === toPageId) return doc
+  const source = doc.pages.find((p) => p.id === fromPageId)
+  const target = doc.pages.find((p) => p.id === toPageId)
+  if (!source || !target) return doc
+  const found = findBlockById(source.blocks, blockId)
+  if (!found) return doc
+  const moved: HubBlock = {
+    ...cloneBlockDeep(found),
+    props: {
+      ...found.props,
+      gridX: 0,
+      gridY: target.blocks.reduce((acc, b) => Math.max(acc, (Number(b.props.gridY) || 0) + (Number(b.props.gridH) || 3)), 0),
+    },
+  }
+  return {
+    ...doc,
+    pages: doc.pages.map((p) => {
+      if (p.id === fromPageId) return { ...p, blocks: deleteBlockById(p.blocks, blockId) }
+      if (p.id === toPageId) return { ...p, blocks: [...p.blocks, moved] }
+      return p
+    }),
+  }
+}
+
+export function savePageAsBlueprint(
+  doc: HubWorkspaceDoc,
+  pageId: string,
+  name: string,
+  description?: string,
+): HubWorkspaceDoc {
+  const page = doc.pages.find((p) => p.id === pageId)
+  const trimmed = name.trim()
+  if (!page || !trimmed) return doc
+  const blueprint: HubPageBlueprint = {
+    id: `bp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    name: trimmed,
+    ...(description?.trim() ? { description: description.trim() } : {}),
+    blocks: page.blocks.map(cloneBlockDeep),
+    createdAt: new Date().toISOString(),
+  }
+  return {
+    ...doc,
+    blueprints: [...(doc.blueprints ?? []), blueprint],
+  }
+}
+
+export function applyBlueprintToPage(
+  doc: HubWorkspaceDoc,
+  pageId: string,
+  blueprintId: string,
+): HubWorkspaceDoc {
+  const bp = (doc.blueprints ?? []).find((b) => b.id === blueprintId)
+  if (!bp) return doc
+  return {
+    ...doc,
+    pages: doc.pages.map((p) => (p.id === pageId ? { ...p, blocks: bp.blocks.map(cloneBlockDeep) } : p)),
+  }
+}
+
+export function deleteBlueprint(doc: HubWorkspaceDoc, blueprintId: string): HubWorkspaceDoc {
+  const next = (doc.blueprints ?? []).filter((b) => b.id !== blueprintId)
+  return { ...doc, blueprints: next }
+}
+
+export function clearPageBlocksDoc(doc: HubWorkspaceDoc, pageId: string): HubWorkspaceDoc {
+  return {
+    ...doc,
+    pages: doc.pages.map((p) => (p.id === pageId ? { ...p, blocks: [] } : p)),
+  }
+}
+
+export function resetPageBlocksDoc(
+  doc: HubWorkspaceDoc,
+  pageId: string,
+  fallbackBlocks?: HubBlock[],
+): HubWorkspaceDoc {
+  const page = doc.pages.find((p) => p.id === pageId)
+  if (!page) return doc
+  if (fallbackBlocks) {
+    return {
+      ...doc,
+      pages: doc.pages.map((p) => (p.id === pageId ? { ...p, blocks: fallbackBlocks.map(cloneBlockDeep) } : p)),
+    }
+  }
+  if (page.routePath) return restoreBuiltInRoute(doc, pageId)
+  const def = DEFAULT_PAGES.find((p) => p.id === pageId)
+  if (def) {
+    return {
+      ...doc,
+      pages: doc.pages.map((p) => (p.id === pageId ? { ...p, blocks: def.blocks.map(cloneBlockDeep) } : p)),
+    }
+  }
+  return {
+    ...doc,
+    pages: doc.pages.map((p) =>
+      p.id === pageId
+        ? {
+            ...p,
+            blocks: p.blocks.map((b, i) => ({
+              ...b,
+              props: { ...b.props, gridX: 0, gridY: i * 3, gridW: 12, gridH: 3, colSpan: 12 },
+            })),
+          }
+        : p,
+    ),
+  }
+}
+
+/* ============================================================================
+ * One-way Migration: legacy hub.overviewGrid.v1.<agent> -> HubBlock[]
+ * ============================================================================ */
+
+const LEGACY_OVERVIEW_WIDGET_MAP: Record<string, { type: HubBlockType; title: string; colSpan: number; gridH: number }> = {
+  about: { type: 'AgentAbout', title: 'About', colSpan: 12, gridH: 2 },
+  kpis: { type: 'AgentRoleKpis', title: 'KPI Strip', colSpan: 12, gridH: 3 },
+  now: { type: 'AgentNow', title: 'Now', colSpan: 8, gridH: 2 },
+  tasks: { type: 'AgentTasks', title: 'Tasks', colSpan: 4, gridH: 3 },
+  skills: { type: 'AgentSkills', title: 'Skills', colSpan: 4, gridH: 4 },
+  config: { type: 'AgentConfig', title: 'Configuration', colSpan: 4, gridH: 4 },
+  activity: { type: 'AgentActivity', title: 'Activity', colSpan: 4, gridH: 4 },
+  'org-chart': { type: 'AgentOrgChart', title: 'Org chart', colSpan: 4, gridH: 3 },
+  reachability: { type: 'AgentReachability', title: 'Target reachability', colSpan: 4, gridH: 3 },
+  'context-rot': { type: 'AgentContextRot', title: 'Parallel lanes · context', colSpan: 4, gridH: 3 },
+}
+
+export function defaultAgentOverviewBlocks(agentId = ''): HubBlock[] {
+  const ordered = [
+    { type: 'AgentAbout' as const, title: 'About', x: 0, y: 0, w: 12, h: 2 },
+    { type: 'AgentRoleKpis' as const, title: 'KPI Strip', x: 0, y: 2, w: 12, h: 3 },
+    { type: 'AgentNow' as const, title: 'Now', x: 0, y: 5, w: 8, h: 2 },
+    { type: 'AgentTasks' as const, title: 'Tasks', x: 8, y: 5, w: 4, h: 3 },
+    { type: 'AgentSkills' as const, title: 'Skills', x: 0, y: 8, w: 4, h: 4 },
+    { type: 'AgentConfig' as const, title: 'Configuration', x: 4, y: 8, w: 4, h: 4 },
+    { type: 'AgentActivity' as const, title: 'Activity', x: 8, y: 8, w: 4, h: 4 },
+    { type: 'AgentOrgChart' as const, title: 'Org chart', x: 0, y: 12, w: 4, h: 3 },
+    { type: 'AgentReachability' as const, title: 'Target reachability', x: 4, y: 12, w: 4, h: 3 },
+    { type: 'AgentContextRot' as const, title: 'Parallel lanes · context', x: 8, y: 12, w: 4, h: 3 },
+  ]
+  return ordered.map((w) => ({
+    id: `blk-${w.type.toLowerCase()}-${agentId || 'route'}`,
+    type: w.type,
+    props: {
+      title: w.title,
+      agentId,
+      gridX: w.x,
+      gridY: w.y,
+      gridW: w.w,
+      gridH: w.h,
+      colSpan: w.w,
+    },
+  }))
+}
+
+export function migrateLegacyOverviewGrid(agentId: string, rawJson: string | null | undefined): HubBlock[] | null {
+  if (!rawJson) return null
+  try {
+    const parsed = JSON.parse(rawJson) as {
+      activeIds?: unknown
+      layout?: Array<{ i?: string; x?: number; y?: number; w?: number; h?: number }>
+      views?: Record<string, string>
+    }
+    if (!parsed || !Array.isArray(parsed.activeIds) || parsed.activeIds.length === 0) return null
+    const layoutById = new Map((parsed.layout ?? []).map((item) => [item.i, item]))
+    const blocks: HubBlock[] = []
+    for (const rawId of parsed.activeIds) {
+      if (typeof rawId !== 'string') continue
+      const mapped = LEGACY_OVERVIEW_WIDGET_MAP[rawId]
+      if (!mapped) continue
+      const lay = layoutById.get(rawId)
+      const view = parsed.views?.[rawId]
+      const w = clampColSpan(lay?.w ?? mapped.colSpan, mapped.colSpan)
+      const h = typeof lay?.h === 'number' && Number.isFinite(lay.h) ? Math.max(2, Math.round(lay.h)) : mapped.gridH
+      blocks.push({
+        id: `blk-migrated-${agentId}-${rawId}`,
+        type: mapped.type,
+        props: {
+          title: mapped.title,
+          agentId,
+          ...(view ? { view } : {}),
+          gridX: typeof lay?.x === 'number' && Number.isFinite(lay.x) ? Math.max(0, Math.round(lay.x)) : 0,
+          gridY: typeof lay?.y === 'number' && Number.isFinite(lay.y) ? Math.max(0, Math.round(lay.y)) : blocks.length * 3,
+          gridW: w,
+          gridH: h,
+          colSpan: w,
+        },
+      })
+    }
+    return blocks.length > 0 ? blocks : null
+  } catch {
+    return null
+  }
+}
+
+/* ============================================================================
+ * c1 facts-db (Spec 0080) Wire Encoding: keep payload depth <= 6 (limit is 8)
+ * ============================================================================ */
+
+function flattenBlockForC1(b: HubBlock): Record<string, unknown> {
+  const props: Record<string, string | number> = { ...b.props }
+  if (b.type === 'Columns' && Array.isArray(b.slots)) {
+    props.slotsJson = JSON.stringify(b.slots)
+  }
+  return { id: b.id, type: b.type, props }
+}
+
+export function encodeWorkspaceForC1(doc: HubWorkspaceDoc): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    schemaVersion: doc.schemaVersion,
+    theme: doc.theme,
+    density: doc.density,
+    navGroups: doc.navGroups,
+    navItems: doc.navItems,
+    pages: doc.pages
+      .filter((pg) => !isEmptyRoutePage(pg))
+      .slice(0, 40)
+      .map((pg) => ({
+        id: pg.id,
+        slug: pg.slug,
+        name: pg.name,
+        kind: pg.kind,
+        cards: pg.blocks.slice(0, 40).map(flattenBlockForC1),
+        ...(pg.routePath ? { routePath: pg.routePath, routeSlotMode: pg.routeSlotMode ?? 'above' } : {}),
+      })),
+  }
+  if (Array.isArray(doc.blueprints) && doc.blueprints.length > 0) {
+    payload.blueprints = doc.blueprints.slice(0, 40).map((bp) => ({
+      id: bp.id,
+      name: bp.name,
+      ...(bp.description ? { description: bp.description } : {}),
+      createdAt: bp.createdAt,
+      blocksJson: JSON.stringify(bp.blocks),
+    }))
+  }
+  return payload
+}
+
+export function decodeWorkspaceFromC1(raw: unknown): HubWorkspaceDoc | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const p = raw as Omit<Partial<HubWorkspaceDoc>, 'pages' | 'blueprints'> & {
+    pages?: Array<{
+      id: string
+      slug?: string
+      name?: string
+      kind?: HubPageDoc['kind']
+      blocks?: unknown[]
+      cards?: unknown[]
+      routePath?: string
+      routeSlotMode?: HubRouteSlotMode
+    }>
+    blueprints?: Array<{
+      id: string
+      name: string
+      description?: string
+      createdAt?: string
+      blocks?: unknown[]
+      blocksJson?: string
+    }>
+  }
+  const pages: HubPageDoc[] = Array.isArray(p.pages)
+    ? p.pages.map((pg) => {
+        const rawCards = Array.isArray(pg.blocks) ? pg.blocks : Array.isArray(pg.cards) ? pg.cards : []
+        const blocks = rawCards.map(normalizeBlock).filter((b): b is HubBlock => b !== null)
+        return {
+          id: pg.id,
+          slug: pg.slug || pg.id,
+          name: pg.name || pg.id,
+          kind: pg.kind || ('dashboard' as const),
+          blocks,
+          ...(typeof pg.routePath === 'string' && pg.routePath
+            ? {
+                routePath: pg.routePath,
+                routeSlotMode: (pg.routeSlotMode === 'below' || pg.routeSlotMode === 'replace'
+                  ? pg.routeSlotMode
+                  : 'above') as HubRouteSlotMode,
+              }
+            : {}),
+        }
+      })
+    : []
+  const blueprints: HubPageBlueprint[] | undefined = Array.isArray(p.blueprints)
+    ? p.blueprints
+        .map((bp) => {
+          let blocks: HubBlock[] = []
+          if (Array.isArray(bp.blocks)) {
+            blocks = bp.blocks.map(normalizeBlock).filter((b): b is HubBlock => b !== null)
+          } else if (typeof bp.blocksJson === 'string') {
+            try {
+              const parsed = JSON.parse(bp.blocksJson)
+              if (Array.isArray(parsed)) {
+                blocks = parsed.map(normalizeBlock).filter((b): b is HubBlock => b !== null)
+              }
+            } catch {
+              /* ignore malformed blueprint JSON */
+            }
+          }
+          return {
+            id: bp.id,
+            name: bp.name,
+            ...(bp.description ? { description: bp.description } : {}),
+            blocks,
+            createdAt: bp.createdAt || new Date().toISOString(),
+          }
+        })
+        .filter((bp) => Boolean(bp.id && bp.name))
+    : undefined
+
+  const migrated = migrateWorkspaceDoc({ ...p, pages, ...(blueprints ? { blueprints } : {}) })
+  if (!migrated) return null
+  return { ...DEFAULT_WORKSPACE_DOC, ...migrated, ...(blueprints ? { blueprints } : {}) }
 }

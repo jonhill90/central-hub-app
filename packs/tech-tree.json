@@ -102,11 +102,11 @@
       "requires": ["proxmox"]
     },
     {
-      "id": "mem0-qdrant",
-      "pack_id": "mem0-qdrant",
+      "id": "memory-providers",
+      "pack_id": "memory-providers",
       "tier": 1,
-      "title": "Mem0 & Qdrant",
-      "summary": "Persistent vector memory and retrieval store.",
+      "title": "Memory Providers",
+      "summary": "Strict-FOSS memory store: built-in sqlite-fts5, optional pgvector, and optional Apache-2.0 Qdrant.",
       "requires": ["local-gpu"]
     },
     {
@@ -163,7 +163,7 @@
       "tier": 3,
       "title": "Hermes",
       "summary": "Autonomous agent daemon with persistent memory.",
-      "requires": ["antigravity", "mem0-qdrant"]
+      "requires": ["antigravity", "memory-providers"]
     },
     {
       "id": "openclaw",

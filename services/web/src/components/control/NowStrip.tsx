@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { Activity, ArrowRight, CheckCircle2, Layers, ShieldAlert } from 'lucide-react'
+import { DevMockBadge, useDevMock } from './DevMockContext'
 
 export interface NowStripProps {
   activeWave?: string
@@ -17,16 +18,36 @@ export interface ControlPipelineSummary {
   ownerUnblockLabel: string
 }
 
+export function extractWaveLabel(payload: unknown): string | null {
+  if (!payload || typeof payload !== 'object') return null
+  const rec = payload as Record<string, unknown>
+  const direct = rec.active_wave ?? rec.wave_label ?? rec.wave
+  if (typeof direct === 'string' && direct.trim()) return direct.trim()
+  if (rec.brief && typeof rec.brief === 'object') {
+    const brief = rec.brief as Record<string, unknown>
+    const nested = brief.active_wave ?? brief.wave_label ?? brief.wave
+    if (typeof nested === 'string' && nested.trim()) return nested.trim()
+  }
+  if (Array.isArray(rec.active_splits) && rec.active_splits.length > 0) {
+    const first = rec.active_splits[0]
+    if (first && typeof first === 'object') {
+      const splitWave = (first as Record<string, unknown>).wave
+      if (typeof splitWave === 'string' && splitWave.trim()) return splitWave.trim()
+    }
+  }
+  return null
+}
+
 export function summarizeControlPipeline(input: {
-  activeWave?: string
+  activeWave?: string | null
   prodParityLabel?: string
   healthOk: boolean
   healthStatus?: string | null
   pendingDecisions: number
   decisionsAvailable: boolean
 }): ControlPipelineSummary {
-  const waveLabel = input.activeWave || 'Wave 40'
-  const parityLabel = input.prodParityLabel || (input.healthOk ? 'Live · Synced' : 'Checking…')
+  const waveLabel = input.activeWave?.trim() || (input.healthOk ? 'Live' : 'Idle')
+  const parityLabel = input.prodParityLabel || (input.healthOk ? 'Live · Synced' : 'Standby')
   const ownerUnblockLabel = !input.decisionsAvailable
     ? 'Backend standby'
     : input.pendingDecisions > 0
@@ -57,13 +78,18 @@ function countPendingCards(payload: unknown): number {
   }).length
 }
 
-export function NowStrip({ activeWave = 'Wave 40', prodParityLabel, onJump }: NowStripProps) {
+export function NowStrip({ activeWave, prodParityLabel, onJump }: NowStripProps) {
+  const { devMock, fixtures } = useDevMock()
   const [healthOk, setHealthOk] = useState(false)
   const [healthStatus, setHealthStatus] = useState<string | null>(null)
+  const [liveWave, setLiveWave] = useState<string | null>(null)
+  const [liveParity, setLiveParity] = useState<string | null>(null)
+  const [workerLabel, setWorkerLabel] = useState<string | null>(null)
   const [pendingDecisions, setPendingDecisions] = useState(0)
   const [decisionsAvailable, setDecisionsAvailable] = useState(false)
 
   useEffect(() => {
+    if (devMock) return
     let active = true
     const load = () => {
       fetch('/api/v1/health', { cache: 'no-store' })
@@ -78,6 +104,47 @@ export function NowStrip({ activeWave = 'Wave 40', prodParityLabel, onJump }: No
           if (!active) return
           setHealthOk(false)
           setHealthStatus('offline')
+        })
+
+      fetch('/api/v1/ops/brief', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!active || !data) return
+          const w = extractWaveLabel(data)
+          if (w) setLiveWave(w)
+          const brief = (data as Record<string, unknown>).brief
+          if (brief && typeof brief === 'object') {
+            const h = (brief as Record<string, unknown>).health
+            if (typeof h === 'string' && h.trim()) {
+              setLiveParity(`Ops · ${h.trim()}`)
+            }
+          }
+        })
+        .catch(() => {
+          /* keep graceful fallback */
+        })
+
+      fetch('/api/v1/speedrun', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!active || !data) return
+          const w = extractWaveLabel(data)
+          if (w) setLiveWave((prev) => prev || w)
+        })
+        .catch(() => {
+          /* keep graceful fallback */
+        })
+
+      fetch('/api/v1/harnesses/agy/status', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!active || !data || typeof data !== 'object') return
+          const st = String((data as Record<string, unknown>).status ?? '')
+          if (st) setWorkerLabel(`agy: ${st}`)
+        })
+        .catch(() => {
+          if (!active) return
+          setWorkerLabel(null)
         })
 
       fetch('/api/v1/decisions/cards', { cache: 'no-store' })
@@ -105,16 +172,27 @@ export function NowStrip({ activeWave = 'Wave 40', prodParityLabel, onJump }: No
       active = false
       window.removeEventListener('hub:decisions-updated', onUpdated)
     }
-  }, [])
+  }, [devMock])
 
-  const summary = summarizeControlPipeline({
-    activeWave,
-    prodParityLabel,
-    healthOk,
-    healthStatus,
-    pendingDecisions,
-    decisionsAvailable,
-  })
+  const summary = devMock
+    ? {
+        liveHealthy: fixtures.nowStrip.liveHealthy,
+        liveLabel: fixtures.nowStrip.liveLabel,
+        waveLabel: fixtures.nowStrip.waveLabel,
+        parityLabel: fixtures.nowStrip.parityLabel,
+        pendingDecisions: fixtures.nowStrip.pendingDecisions,
+        ownerUnblockLabel: fixtures.nowStrip.ownerUnblockLabel,
+      }
+    : summarizeControlPipeline({
+        activeWave: activeWave ?? liveWave,
+        prodParityLabel: prodParityLabel ?? liveParity ?? undefined,
+        healthOk,
+        healthStatus,
+        pendingDecisions,
+        decisionsAvailable,
+      })
+
+  const effectiveWorkerLabel = devMock ? fixtures.nowStrip.workerLabel : workerLabel
 
   const jumpTo = (target: 'decisions' | 'taste') => {
     if (onJump) {
@@ -149,19 +227,27 @@ export function NowStrip({ activeWave = 'Wave 40', prodParityLabel, onJump }: No
           <span>{summary.liveLabel}</span>
         </span>
 
+        {devMock && <DevMockBadge />}
+
         <span className="inline-flex min-w-0 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--raised)] px-2.5 py-1 font-medium">
           <Layers size={12} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
-          <span className="text-[var(--muted)]">Active Wave</span>
-          <span className="text-[var(--text)]">{summary.waveLabel}</span>
+          <span className="text-[var(--muted)]">Active</span>
+          <span className="text-[var(--text)]" data-testid="now-strip-wave-label">{summary.waveLabel}</span>
         </span>
 
         <ArrowRight size={12} className="hidden shrink-0 text-[var(--muted)] sm:inline" aria-hidden="true" />
 
         <span className="inline-flex min-w-0 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--raised)] px-2.5 py-1 font-medium">
           <Activity size={12} className="shrink-0 text-[var(--info)]" aria-hidden="true" />
-          <span className="text-[var(--muted)]">Prod Parity</span>
+          <span className="text-[var(--muted)]">Parity</span>
           <span className="text-[var(--text)]">{summary.parityLabel}</span>
         </span>
+
+        {effectiveWorkerLabel && (
+          <span className="hidden min-w-0 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--raised)] px-2 py-1 font-mono text-[10.5px] text-[var(--muted)] md:inline-flex">
+            {effectiveWorkerLabel}
+          </span>
+        )}
 
         <ArrowRight size={12} className="hidden shrink-0 text-[var(--muted)] sm:inline" aria-hidden="true" />
 

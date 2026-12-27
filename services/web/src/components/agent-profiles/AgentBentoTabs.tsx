@@ -24,8 +24,10 @@ import {
 import { BrandIcon } from '../BrandIcon'
 import { roleOf } from '../RolePictogram'
 import { AgentAvatar, COVER_ACCENTS, EFFORTS, saveAgentPrefs, useAgentPrefs } from './AgentAvatar'
-import { OrgChart, OverviewWidgetGrid } from './OverviewWidgetGrid'
-import { ensureRoutePageDoc } from '@/lib/hub-workspace-doc'
+import { AgentProfileDataContext, OrgChart } from './AgentProfileWidgets'
+import { defaultAgentOverviewBlocks, ensureRoutePageDoc } from '@/lib/hub-workspace-doc'
+import type { TinkerLiveData } from '@/lib/tinker-data'
+import { HubInlineWidgetGrid } from '../studio/HubInlineWidgetGrid'
 import { useHubWorkspace } from '../studio/HubWorkspaceProvider'
 import type { LiveTelemetryResponse } from '@/app/api/v1/agents/live-telemetry/route'
 import type { DataMode } from './useLiveTelemetry'
@@ -680,7 +682,7 @@ export function AgentBentoTabs({
   dataMode,
   liveTelemetry,
 }: AgentBentoTabsProps) {
-  const { doc, setDoc, openStudio } = useHubWorkspace()
+  const { doc, setDoc, studioOpen, openStudio } = useHubWorkspace()
   const agentPrefs = useAgentPrefs(profile.id)
   const open = (modal: BentoModalId) => () => onOpenModal(modal)
   const { work, model, context, harness } = profile
@@ -705,20 +707,81 @@ export function AgentBentoTabs({
     )
   }
 
-  /* ---------------- Overview (12-Col Draggable/Resizable Widget Grid) ---------------- */
+  /* ---------------- Overview (Unified HubInlineWidgetGrid + RightWidgetDrawer) ---------------- */
   if (tab === 'overview') {
+    const routePath = `/agents/${profile.id}`
+    const { page: ensuredPage } = ensureRoutePageDoc(doc, routePath, profile.name)
+    const defaultBlocks = defaultAgentOverviewBlocks(profile.id)
+    const overviewPage =
+      ensuredPage.blocks.length > 0 ? ensuredPage : { ...ensuredPage, blocks: defaultBlocks }
+    const liveDataStub: TinkerLiveData = {
+      runningAgents: stopState === 'running' ? 1 : 0,
+      configuredAgents: 1,
+      openTasks: work.queue.length,
+      chatThreads: 0,
+      pendingApprovals: profile.org.approvalsInbox.length,
+      systemStatus: stopState === 'running' ? 'Healthy' : stopState,
+      systemDetail: `${profile.harness.runtime.isolation}`,
+      factCount: null,
+      entityCount: null,
+      noteCount: null,
+      loopCount: work.loops.length,
+      agents: [{ id: profile.id, name: profile.name, role: profile.role, status: stopState }],
+      recentRuns: work.runs.slice(0, 6).map((r) => ({
+        id: r.id,
+        graph: r.loop,
+        status: r.verdict === 'PASS' ? 'done' : 'failed',
+        updatedAt: r.when,
+      })),
+      infraNodes: [],
+    }
     return (
-      <OverviewWidgetGrid
-        key="overview"
-        onSelectTab={onSelectTab}
-        profile={profile}
-        bio={bio}
-        stopState={stopState}
-        avgFollowRate={avgFollowRate}
-        onOpenModal={onOpenModal}
-        dataMode={dataMode}
-        liveTelemetry={liveTelemetry}
-      />
+      <AgentProfileDataContext.Provider
+        value={{
+          profile,
+          bio,
+          stopState,
+          avgFollowRate,
+          dataMode: dataMode ?? 'mock',
+          liveTelemetry: liveTelemetry ?? null,
+          onOpenModal: (m) => onOpenModal(m as BentoModalId),
+          onSelectTab,
+        }}
+      >
+        <div className="apw-overview-shell" data-testid="agent-overview-unified-editor">
+          {!studioOpen && (
+            <div className="apw-overview-bar">
+              <button
+                type="button"
+                className="hub-chip-btn"
+                data-testid="agent-overview-edit-btn"
+                onClick={() => {
+                  const ensured = ensureRoutePageDoc(doc, routePath, profile.name)
+                  setDoc(
+                    () => ({
+                      ...ensured.doc,
+                      pages: ensured.doc.pages.map((p) =>
+                        p.id === ensured.page.id && p.blocks.length === 0 ? { ...p, blocks: defaultBlocks } : p,
+                      ),
+                    }),
+                    { history: false },
+                  )
+                  openStudio(ensured.page.id)
+                }}
+              >
+                Edit Layout
+              </button>
+            </div>
+          )}
+          <HubInlineWidgetGrid
+            page={overviewPage}
+            liveData={liveDataStub}
+            editable={studioOpen}
+            agentId={profile.id}
+            defaultBlocks={defaultBlocks}
+          />
+        </div>
+      </AgentProfileDataContext.Provider>
     )
   }
 

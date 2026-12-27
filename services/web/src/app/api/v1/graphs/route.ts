@@ -61,9 +61,15 @@ export async function GET() {
       signal: AbortSignal.timeout(TIMEOUT_MS),
     })
     if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as Record<string, unknown>
       return NextResponse.json(
-        { status: 'offline', reason: `upstream_${res.status}`, graphs: [] },
-        { status: 200 },
+        {
+          status: 'error',
+          reason: `upstream_${res.status}`,
+          error: typeof errData.error === 'string' ? errData.error : `loop-engine returned ${res.status}`,
+          graphs: [],
+        },
+        { status: res.status },
       )
     }
     const data = (await res.json()) as Record<string, unknown>
@@ -158,12 +164,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           ok: false,
-          status: 'offline',
+          status: 'error',
           reason: `upstream_${res.status}`,
           error: typeof data.error === 'string' ? data.error : `loop-engine returned ${res.status}`,
           validation,
         },
-        { status: 200 },
+        { status: res.status },
       )
     }
     const savedFilename = extractSavedGraphFilename(data, requestedFilename)

@@ -102,67 +102,87 @@ import { HubBrainWidget } from './HubBrainWidget'
 import { XSignalRadarWidget, type XRadarItem } from '../XSignalRadarWidget'
 import { AgentTraceTimeline, type AgentTraceNode } from '../AgentTraceTimeline'
 
+interface LiveRunSummary {
+  id?: string
+  run_id?: string
+  graph?: string
+  status?: string
+  started_at?: string
+  updated_at?: string
+  created_at?: string
+  dry_run?: boolean
+}
+
+function mapRunStatus(status?: string): AgentTraceNode['status'] {
+  const s = (status || '').toLowerCase()
+  if (s === 'done' || s === 'succeeded' || s === 'completed' || s === 'pass') return 'completed'
+  if (s === 'failed' || s === 'error' || s === 'aborted') return 'failed'
+  return 'running'
+}
+
 function LiveAgentTraceWidget({ title }: { title: string }) {
   const [nodes, setNodes] = useState<AgentTraceNode[]>([])
   const [loaded, setLoaded] = useState(false)
+  const [error, setError] = useState(false)
 
   useEffect(() => {
     let active = true
-    fetch('/api/v1/radar/x?bucket=all&limit=10', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { items?: XRadarItem[] } | null) => {
+    fetch('/api/v1/runs?limit=10', { cache: 'no-store' })
+      .then((res) => {
+        if (!res.ok) {
+          if (active) setError(true)
+          return null
+        }
+        return res.json()
+      })
+      .then((data: { runs?: LiveRunSummary[]; items?: LiveRunSummary[] } | LiveRunSummary[] | null) => {
         if (!active) return
-        const items = Array.isArray(data?.items) ? data.items : []
-        const mapped: AgentTraceNode[] = items.map((item) => {
-          const stripped =
-            (item.sanitizer_audit?.stripped_directives ?? 0) +
-            (item.sanitizer_audit?.stripped_tags ?? 0) +
-            (item.sanitizer_audit?.stripped_zero_width ?? 0)
+        const items = Array.isArray(data)
+          ? data
+          : Array.isArray(data?.runs)
+            ? data.runs
+            : Array.isArray(data?.items)
+              ? data.items
+              : []
+        const mapped: AgentTraceNode[] = items.map((run, idx) => {
+          const runId = run.run_id || run.id || `run-${idx + 1}`
           return {
-            id: item.item_id,
-            label: item.title || item.item_id,
-            role: item.bucket,
-            status: stripped > 0 ? 'sanitized' : 'completed',
-            timestamp: item.created_at,
-            toolName: 'x_distill',
-            toolArgs: JSON.stringify({ bucket: item.bucket, score: item.score }),
-            handoffTo: item.action === 'promote_signal' ? 'signal-intake' : undefined,
-            approval:
-              item.license_status === 'allowed'
-                ? { state: 'approved', label: 'STD-0006 OK' }
-                : item.license_status === 'blocked'
-                  ? { state: 'rejected', label: 'STD-0006 Blocked' }
-                  : undefined,
-            sanitizedCount: stripped,
-            children: (item.github_repos || []).map((repo, idx) => ({
-              id: `${item.item_id}-repo-${idx}`,
-              label: repo.repo,
-              role: 'license-gate',
-              status: repo.license_status === 'blocked' ? 'failed' : 'completed',
-              toolName: 'check_license_std0006',
-              toolArgs: JSON.stringify({ spdx: repo.spdx || 'unknown' }),
-              approval: {
-                state:
-                  repo.license_status === 'allowed'
-                    ? 'approved'
-                    : repo.license_status === 'blocked'
-                      ? 'rejected'
-                      : 'required',
-                label: repo.spdx || repo.license_status,
-              },
-            })),
+            id: runId,
+            label: run.graph ? `${run.graph} (${runId})` : runId,
+            role: run.dry_run ? 'dry-run' : 'live-run',
+            status: mapRunStatus(run.status),
+            timestamp: run.updated_at || run.started_at || run.created_at,
+            toolName: 'loop_run',
+            toolArgs: JSON.stringify({ status: run.status || 'unknown', dry_run: Boolean(run.dry_run) }),
           }
         })
         setNodes(mapped)
         setLoaded(true)
       })
       .catch(() => {
-        if (active) setLoaded(true)
+        if (active) {
+          setError(true)
+          setLoaded(true)
+        }
       })
     return () => {
       active = false
     }
   }, [])
+
+  if (loaded && nodes.length === 0) {
+    return (
+      <div
+        className="rounded-md border border-[var(--border)] bg-[var(--bg-subtle)] px-3 py-4 text-xs text-[var(--muted)]"
+        data-testid="live-agent-trace-empty"
+      >
+        <div className="font-semibold text-[var(--text)]">{title}</div>
+        <p className="mb-0 mt-1">
+          {error ? 'Live runs unavailable (/api/v1/runs offline).' : 'No live runs yet.'}
+        </p>
+      </div>
+    )
+  }
 
   return (
     <AgentTraceTimeline

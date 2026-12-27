@@ -405,13 +405,23 @@ export function HubBrainWidget({ title = 'Hub-Brain Recall & Radar' }: { title?:
           )}
 
           {radar && radar.totalIssues === 0 && radar.proposedAdrs.length === 0 && (
-            <div
-              className="flex items-center gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--accent-soft)] px-3 py-2.5 text-xs font-medium text-[var(--accent)]"
-              data-testid="hub-brain-radar-clean"
-            >
-              <CheckCircle2 size={14} aria-hidden="true" />
-              <span>No staleness or contradictions detected</span>
-            </div>
+            radar.totalScanned === 0 ? (
+              <div
+                className="flex items-center gap-2 rounded-md border border-[var(--border)] bg-[var(--warn-bg)] px-3 py-2.5 text-xs font-medium text-[var(--warn)]"
+                data-testid="hub-brain-radar-not-indexed"
+              >
+                <AlertTriangle size={14} aria-hidden="true" />
+                <span>Not indexed yet</span>
+              </div>
+            ) : (
+              <div
+                className="flex items-center gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--accent-soft)] px-3 py-2.5 text-xs font-medium text-[var(--accent)]"
+                data-testid="hub-brain-radar-clean"
+              >
+                <CheckCircle2 size={14} aria-hidden="true" />
+                <span>No staleness or contradictions detected</span>
+              </div>
+            )
           )}
 
           {radar && radar.contradictions.length > 0 && (

@@ -33,6 +33,7 @@ export function VisualGraphAuthor({
   const [savedFilename, setSavedFilename] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [launching, setLaunching] = useState(false)
+  const [dryRun, setDryRun] = useState(true)
   const [feedback, setFeedback] = useState<ActionFeedback | null>(null)
   const [launchFeedback, setLaunchFeedback] = useState<ActionFeedback | null>(null)
 
@@ -180,7 +181,7 @@ export function VisualGraphAuthor({
           'Content-Type': 'application/json',
           'x-central-hub-action': '1',
         },
-        body: JSON.stringify({ graph: filename, dry_run: true, inputs: {} }),
+        body: JSON.stringify({ graph: filename, dry_run: dryRun, inputs: {} }),
       })
       const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
       if (res.ok && (data.run_id || data.ok === true)) {
@@ -257,6 +258,29 @@ export function VisualGraphAuthor({
             <Save size={13} aria-hidden="true" />
             <span>{saving ? 'Saving…' : 'Save Graph'}</span>
           </button>
+          <label
+            data-testid="graph-dry-run-toggle"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              fontSize: 12,
+              padding: '3px 8px',
+              borderRadius: 6,
+              border: '1px solid var(--border)',
+              background: dryRun ? 'var(--bg)' : 'var(--warn-bg)',
+              color: dryRun ? 'var(--text)' : 'var(--warn)',
+              cursor: 'pointer',
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={!dryRun}
+              onChange={(e) => setDryRun(!e.target.checked)}
+              aria-label="Run live instead of dry run"
+            />
+            <span>{dryRun ? 'Dry Run' : 'Live Run'}</span>
+          </label>
           <button
             type="button"
             className="btn sm"
@@ -268,7 +292,7 @@ export function VisualGraphAuthor({
             style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
           >
             <Play size={13} aria-hidden="true" />
-            <span>{launching ? 'Launching…' : 'Launch Run'}</span>
+            <span>{launching ? 'Launching…' : dryRun ? 'Launch Run' : 'Launch Live'}</span>
           </button>
         </div>
       </div>

@@ -280,6 +280,25 @@ export function toLoopEngineGraphV1(graph: AuthorGraph): Record<string, unknown>
   const deliverId = 'deliver_result'
   const abortId = 'abort_run'
 
+  // Helper: check whether `target` can reach `source` across reachable edges (cycle detection for V05).
+  function closesCycle(source: string, target: string): boolean {
+    if (source === target) return true
+    const seen = new Set<string>([target])
+    const stack = [target]
+    while (stack.length > 0) {
+      const cur = stack.pop()!
+      for (const e of outEdgesByFrom.get(cur) ?? []) {
+        if (!reachable.has(e.to)) continue
+        if (e.to === source) return true
+        if (!seen.has(e.to)) {
+          seen.add(e.to)
+          stack.push(e.to)
+        }
+      }
+    }
+    return false
+  }
+
   for (const node of graph.nodes) {
     if (!reachable.has(node.id)) continue
     const outgoing = (outEdgesByFrom.get(node.id) ?? []).filter((e) => reachable.has(e.to))
@@ -290,12 +309,23 @@ export function toLoopEngineGraphV1(graph: AuthorGraph): Record<string, unknown>
       v1Nodes.push({
         id: node.id,
         kind: 'script',
-        check: node.id,
+        check: 'done_gate',
       })
       const passEdge = outgoing.find((e) => e.condition === 'PASS' || e.condition === 'ALWAYS')
       const failEdge = outgoing.find((e) => e.condition === 'FAIL')
       v1Edges.push({ from: node.id, to: passEdge ? passEdge.to : deliverId, on: 'PASS' })
-      v1Edges.push({ from: node.id, to: failEdge ? failEdge.to : abortId, on: 'FAIL' })
+      if (failEdge && closesCycle(node.id, failEdge.to)) {
+        const maxRounds = Math.min(10, Math.max(1, Math.round(Number(failEdge.max_loops) || 1)))
+        v1Edges.push({
+          from: node.id,
+          to: failEdge.to,
+          on: 'FAIL',
+          max_rounds: maxRounds,
+          on_exhausted: abortId,
+        })
+      } else {
+        v1Edges.push({ from: node.id, to: failEdge ? failEdge.to : abortId, on: 'FAIL' })
+      }
       v1Edges.push({ from: node.id, to: abortId, on: 'BLOCKED' })
     } else {
       v1Nodes.push({

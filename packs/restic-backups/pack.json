@@ -1,0 +1,45 @@
+{
+  "schema_version": "1",
+  "id": "restic-backups",
+  "name": "Restic Backups",
+  "version": "0.1.0",
+  "license": "BSD-2-Clause",
+  "description": "Encrypted, deduplicated backup snapshots and repository integrity checks.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "cli",
+      "command": "restic version"
+    },
+    "auth": {
+      "type": "env",
+      "password": "${RESTIC_PASSWORD}"
+    },
+    "actions": [
+      {
+        "id": "restic_snapshots",
+        "summary": "List recent Restic backup snapshots (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "restic_check_summary",
+        "summary": "Inspect latest repository check status (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "restic-snapshots",
+      "primitive": "data-table",
+      "title": "Restic Snapshots"
+    },
+    {
+      "id": "restic-status",
+      "primitive": "status-list",
+      "title": "Backup Integrity"
+    }
+  ],
+  "skill_path": "SKILL.md"
+}

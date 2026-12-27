@@ -1,0 +1,44 @@
+{
+  "schema_version": "1",
+  "id": "playwright",
+  "name": "Playwright",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "description": "Headless browser automation and screenshot verification runner.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "cli",
+      "command": "playwright --version"
+    },
+    "auth": {
+      "type": "none"
+    },
+    "actions": [
+      {
+        "id": "playwright_browser_check",
+        "summary": "Check installed browser binaries and smoke status (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "playwright_screenshot_audit",
+        "summary": "Summarize recent screenshot verification artifacts (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "playwright-status",
+      "primitive": "status-list",
+      "title": "Playwright Checks"
+    },
+    {
+      "id": "playwright-timeline",
+      "primitive": "timeline",
+      "title": "Audit Timeline"
+    }
+  ],
+  "skill_path": "SKILL.md"
+}

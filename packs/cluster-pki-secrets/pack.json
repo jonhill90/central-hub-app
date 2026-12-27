@@ -1,0 +1,48 @@
+{
+  "schema_version": "1",
+  "id": "cluster-pki-secrets",
+  "name": "Cluster PKI & Secrets",
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "cert-manager certificate lifecycle and External Secrets Operator sync status.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "http",
+      "method": "GET",
+      "path": "/healthz",
+      "expected_status": 200,
+      "env": "CERT_MANAGER_URL"
+    },
+    "auth": {
+      "type": "kubeconfig-or-bearer",
+      "token": "${KUBE_API_TOKEN}"
+    },
+    "actions": [
+      {
+        "id": "pki_certificates",
+        "summary": "List cluster TLS certificates and expiry status (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "eso_external_secrets",
+        "summary": "Inspect ExternalSecret sync health (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "pki-certs",
+      "primitive": "data-table",
+      "title": "Cluster Certificates"
+    },
+    {
+      "id": "eso-status",
+      "primitive": "status-list",
+      "title": "External Secrets Status"
+    }
+  ],
+  "skill_path": "SKILL.md"
+}

@@ -1,0 +1,46 @@
+{
+  "schema_version": "1",
+  "id": "postgresql-facts",
+  "name": "PostgreSQL Facts",
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "Read-only PostgreSQL schema, extension, and row-count telemetry pack.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "tcp",
+      "port": 5432,
+      "env": "POSTGRES_HOST"
+    },
+    "auth": {
+      "type": "dsn",
+      "dsn_env": "${POSTGRES_DSN}"
+    },
+    "actions": [
+      {
+        "id": "pg_schema_status",
+        "summary": "Inspect PostgreSQL schema version and migrations (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "pg_facts_summary",
+        "summary": "Summarize table counts and storage statistics (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "pg-facts-stats",
+      "primitive": "stat-strip",
+      "title": "PostgreSQL Facts"
+    },
+    {
+      "id": "pg-schema-table",
+      "primitive": "data-table",
+      "title": "Schema & Tables"
+    }
+  ],
+  "skill_path": "SKILL.md"
+}

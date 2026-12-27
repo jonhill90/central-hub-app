@@ -1,0 +1,48 @@
+{
+  "schema_version": "1",
+  "id": "model-router",
+  "name": "Model Router",
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "Unified OpenAI-compatible LLM routing gateway across local and cloud pools.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "http",
+      "method": "GET",
+      "path": "/health",
+      "expected_status": 200,
+      "env": "MODEL_ROUTER_URL"
+    },
+    "auth": {
+      "type": "bearer",
+      "token": "${MODEL_ROUTER_API_KEY}"
+    },
+    "actions": [
+      {
+        "id": "router_models",
+        "summary": "List configured model routes and providers (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "router_health",
+        "summary": "Inspect upstream provider health and latency (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "router-models",
+      "primitive": "data-table",
+      "title": "Model Routes"
+    },
+    {
+      "id": "router-health",
+      "primitive": "status-list",
+      "title": "Provider Health"
+    }
+  ],
+  "skill_path": "SKILL.md"
+}

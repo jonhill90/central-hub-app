@@ -8,6 +8,8 @@ Pure Python 3 standard library only (STD-0006).
 Built-ins:
 - `http_facade`: backward-compatible read-only proxy to an upstream memory facade (`memory_providers.http_facade`).
 - `sqlite`: zero-infra local SQLite + FTS5 store (`memory_providers.sqlite`), opt-in writes.
+- `pgvector`: PostgreSQL / pgvector store (`memory_providers.pgvector`), opt-in writes.
+- `qdrant`: Apache-2.0 Qdrant REST API store (`memory_providers.qdrant`), pure stdlib, opt-in writes.
 
 Register a custom provider with `register(name, factory)` (factory takes no args, returns a `MemoryProvider`).
 """
@@ -22,9 +24,18 @@ from typing import Any, Protocol, runtime_checkable
 PROVIDER_ENV = "HUB_MCP_MEMORY_PROVIDER"
 SQLITE_PATH_ENV = "HUB_MCP_MEMORY_SQLITE_PATH"
 SQLITE_WRITE_ENV = "HUB_MCP_MEMORY_SQLITE_WRITE"
+PGVECTOR_DSN_ENV = "HUB_MCP_MEMORY_PGVECTOR_DSN"
+PGVECTOR_TABLE_ENV = "HUB_MCP_MEMORY_PGVECTOR_TABLE"
+PGVECTOR_WRITE_ENV = "HUB_MCP_MEMORY_PGVECTOR_WRITE"
+QDRANT_URL_ENV = "HUB_MCP_MEMORY_QDRANT_URL"
+QDRANT_API_KEY_ENV = "HUB_MCP_MEMORY_QDRANT_API_KEY"
+QDRANT_API_KEY_FILE_ENV = "HUB_MCP_MEMORY_QDRANT_API_KEY_FILE"
+QDRANT_WRITE_ENV = "HUB_MCP_MEMORY_QDRANT_WRITE"
 
 HTTP_FACADE = "http_facade"
 SQLITE = "sqlite"
+PGVECTOR = "pgvector"
+QDRANT = "qdrant"
 DEFAULT_PROVIDER = HTTP_FACADE
 
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
@@ -60,9 +71,23 @@ def _make_sqlite() -> MemoryProvider:
     return LocalSQLiteMemoryProvider()
 
 
+def _make_pgvector() -> MemoryProvider:
+    from hub_mcp.memory_providers.pgvector import PgVectorMemoryProvider
+
+    return PgVectorMemoryProvider()
+
+
+def _make_qdrant() -> MemoryProvider:
+    from hub_mcp.memory_providers.qdrant import QdrantMemoryProvider
+
+    return QdrantMemoryProvider()
+
+
 _REGISTRY: dict[str, Callable[[], MemoryProvider]] = {
     HTTP_FACADE: _make_http_facade,
     SQLITE: _make_sqlite,
+    PGVECTOR: _make_pgvector,
+    QDRANT: _make_qdrant,
 }
 
 
@@ -94,7 +119,16 @@ def get_provider() -> MemoryProvider:
 __all__ = [
     "DEFAULT_PROVIDER",
     "HTTP_FACADE",
+    "PGVECTOR",
+    "PGVECTOR_DSN_ENV",
+    "PGVECTOR_TABLE_ENV",
+    "PGVECTOR_WRITE_ENV",
     "PROVIDER_ENV",
+    "QDRANT",
+    "QDRANT_API_KEY_ENV",
+    "QDRANT_API_KEY_FILE_ENV",
+    "QDRANT_URL_ENV",
+    "QDRANT_WRITE_ENV",
     "SQLITE",
     "SQLITE_PATH_ENV",
     "SQLITE_WRITE_ENV",

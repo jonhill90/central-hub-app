@@ -1,0 +1,44 @@
+{
+  "schema_version": "1",
+  "id": "opentofu-ansible",
+  "name": "OpenTofu & Ansible",
+  "version": "0.1.0",
+  "license": "MPL-2.0",
+  "description": "Infrastructure-as-code provisioning and host configuration management.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "cli",
+      "command": "tofu version"
+    },
+    "auth": {
+      "type": "none"
+    },
+    "actions": [
+      {
+        "id": "iac_plan_summary",
+        "summary": "Inspect OpenTofu plan drift summary (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "ansible_inventory_check",
+        "summary": "Validate Ansible inventory syntax and reachability (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "iac-status",
+      "primitive": "status-list",
+      "title": "IaC & Ansible Status"
+    },
+    {
+      "id": "iac-summary",
+      "primitive": "stat-strip",
+      "title": "Plan Drift Summary"
+    }
+  ],
+  "skill_path": "SKILL.md"
+}

@@ -1,0 +1,49 @@
+{
+  "schema_version": "1",
+  "id": "opnsense",
+  "name": "OPNsense",
+  "version": "0.1.0",
+  "license": "BSD-2-Clause",
+  "description": "Open-source firewall, routing, and Unbound split-DNS appliance.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "http",
+      "method": "GET",
+      "path": "/api/core/firmware/status",
+      "expected_status": 200,
+      "env": "OPNSENSE_URL"
+    },
+    "auth": {
+      "type": "basic",
+      "api_key": "${OPNSENSE_API_KEY}",
+      "api_secret": "${OPNSENSE_API_SECRET}"
+    },
+    "actions": [
+      {
+        "id": "opnsense_dns_overrides",
+        "summary": "List Unbound DNS host overrides (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "opnsense_firewall_status",
+        "summary": "Inspect firewall service and firmware status (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "opnsense-dns",
+      "primitive": "data-table",
+      "title": "Unbound DNS Overrides"
+    },
+    {
+      "id": "opnsense-status",
+      "primitive": "status-list",
+      "title": "Firewall Status"
+    }
+  ],
+  "skill_path": "SKILL.md"
+}

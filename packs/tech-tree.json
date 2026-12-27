@@ -204,6 +204,110 @@
       "title": "Paperclip",
       "summary": "Multi-agent task coordination spoke hub.",
       "requires": ["hermes", "t3-code"]
+    },
+    {
+      "id": "argocd",
+      "pack_id": "argocd",
+      "tier": 1,
+      "title": "Argo CD",
+      "summary": "Declarative GitOps continuous delivery controller for Kubernetes applications.",
+      "requires": ["kubernetes", "github"]
+    },
+    {
+      "id": "opnsense",
+      "pack_id": "opnsense",
+      "tier": 1,
+      "title": "OPNsense",
+      "summary": "Open-source firewall, routing, and Unbound split-DNS appliance.",
+      "requires": ["tailscale-dns", "proxmox"]
+    },
+    {
+      "id": "postgresql-facts",
+      "pack_id": "postgresql-facts",
+      "tier": 1,
+      "title": "PostgreSQL Facts",
+      "summary": "Read-only PostgreSQL schema, extension, and row-count telemetry pack.",
+      "requires": ["kubernetes"]
+    },
+    {
+      "id": "valkey",
+      "pack_id": "valkey",
+      "tier": 1,
+      "title": "Valkey",
+      "summary": "Strict-FOSS in-memory key-value store for caching, queues, and coordination.",
+      "requires": ["kubernetes"]
+    },
+    {
+      "id": "caddy",
+      "pack_id": "caddy",
+      "tier": 1,
+      "title": "Caddy",
+      "summary": "Automatic HTTPS reverse proxy and edge router.",
+      "requires": ["tailscale-dns", "openbao"]
+    },
+    {
+      "id": "playwright",
+      "pack_id": "playwright",
+      "tier": 2,
+      "title": "Playwright",
+      "summary": "Headless browser automation and screenshot verification runner.",
+      "requires": ["github", "docker"]
+    },
+    {
+      "id": "orca",
+      "pack_id": "orca",
+      "tier": 2,
+      "title": "Orca",
+      "summary": "Git worktree, terminal, and multi-agent session orchestrator.",
+      "requires": ["github", "rex"]
+    },
+    {
+      "id": "observability-stack",
+      "pack_id": "observability-stack",
+      "tier": 1,
+      "title": "Observability Stack",
+      "summary": "Prometheus metrics, alerting, and telemetry health integration.",
+      "requires": ["kubernetes"]
+    },
+    {
+      "id": "cluster-pki-secrets",
+      "pack_id": "cluster-pki-secrets",
+      "tier": 1,
+      "title": "Cluster PKI & Secrets",
+      "summary": "cert-manager certificate lifecycle and External Secrets Operator sync status.",
+      "requires": ["kubernetes", "openbao"]
+    },
+    {
+      "id": "cilium",
+      "pack_id": "cilium",
+      "tier": 1,
+      "title": "Cilium",
+      "summary": "eBPF-based Kubernetes CNI networking, policy enforcement, and Hubble observability.",
+      "requires": ["kubernetes"]
+    },
+    {
+      "id": "model-router",
+      "pack_id": "model-router",
+      "tier": 2,
+      "title": "Model Router",
+      "summary": "Unified OpenAI-compatible LLM routing gateway across local and cloud pools.",
+      "requires": ["local-gpu", "openbao"]
+    },
+    {
+      "id": "opentofu-ansible",
+      "pack_id": "opentofu-ansible",
+      "tier": 1,
+      "title": "OpenTofu & Ansible",
+      "summary": "Infrastructure-as-code provisioning and host configuration management.",
+      "requires": ["proxmox", "github"]
+    },
+    {
+      "id": "restic-backups",
+      "pack_id": "restic-backups",
+      "tier": 1,
+      "title": "Restic Backups",
+      "summary": "Encrypted, deduplicated backup snapshots and repository integrity checks.",
+      "requires": ["proxmox", "openbao"]
     }
   ]
 }

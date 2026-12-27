@@ -317,7 +317,7 @@ export function Shell({
 }) {
   const path = usePathname()
   const router = useRouter()
-  const { doc, setDoc, studioOpen, studioPageId, setStudioPageId, studioSuspended, widgetDrawerOpen, openWidgetDrawer, closeWidgetDrawer, openStudioDock, closeStudio } = useHubWorkspace()
+  const { doc, setDoc, studioOpen, studioPageId, setStudioPageId, studioSuspended, widgetDrawerOpen, openWidgetDrawer, setDrawerTab, closeWidgetDrawer, openStudioDock, closeStudio } = useHubWorkspace()
 
   const [js, setJs] = useState(false)
   const [drawer, setDrawer] = useState(false)
@@ -622,7 +622,7 @@ export function Shell({
             aria-label="Edit sidebar navigation"
             onClick={() => {
               openWidgetDrawer()
-              window.setTimeout(() => window.dispatchEvent(new CustomEvent('hub:open-nav-editor')), 30)
+              setDrawerTab('nav')
             }}
           >
             <Sparkles size={15} className="text-[var(--accent)]" aria-hidden="true" />

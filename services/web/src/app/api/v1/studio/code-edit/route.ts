@@ -110,12 +110,13 @@ export async function POST(req: Request) {
     )
   }
 
+  const reply = scrubSecrets(run.stdout).trim().slice(0, 1000) || 'Applied local edit.'
   try {
     const diff = getWorktreeDiff(gate.worktree)
     return NextResponse.json(
       {
         ok: true,
-        reply: run.stdout.trim().slice(0, 1000) || 'Applied local edit.',
+        reply,
         model: process.env.STUDIO_CODE_EDIT_MODEL?.trim() || null,
         elapsed_ms: run.elapsedMs,
         worktree: gate.worktree,
@@ -131,7 +132,7 @@ export async function POST(req: Request) {
     return NextResponse.json(
       {
         ok: true,
-        reply: run.stdout.trim().slice(0, 1000) || 'Applied local edit.',
+        reply,
         model: process.env.STUDIO_CODE_EDIT_MODEL?.trim() || null,
         elapsed_ms: run.elapsedMs,
         worktree: gate.worktree,

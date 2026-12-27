@@ -121,7 +121,7 @@ describe('the knowledge routes in the IA v6 Knowledge drawer (schemaVersion 6)',
   })
 
   it('passes a v6 doc through, and refuses anything that is not a v1..v6 doc with pages', () => {
-    const doc = { ...DEFAULT_WORKSPACE_DOC, theme: 'light' as const }
+    const doc = { ...DEFAULT_WORKSPACE_DOC, theme: 'hill90-light' as const }
     expect(migrateWorkspaceDoc(doc)).toBe(doc)
     expect(migrateWorkspaceDoc(null)).toBeNull()
     expect(migrateWorkspaceDoc('x')).toBeNull()

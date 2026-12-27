@@ -1,4 +1,4 @@
-"""Local Clock-1 lane. No inherited platform credentials or remote endpoints."""
+"""SPEC-0124 local Clock-1 lane. No inherited platform credentials or remote endpoints."""
 import fcntl
 import json
 import os
@@ -194,7 +194,7 @@ def worktree(action, name):
         receipt.write_text(output("git", "-C", target, "rev-parse", "--absolute-git-dir", "HEAD"))
         run("cp", "-cR", WEB / "node_modules", target / "services/web")
     else:
-        if target.is_symlink() or receipt.read_text() != output("git", "-C", target, "rev-parse", "--absolute-git-dir", "HEAD"):
+        if target.is_symlink() or not receipt.is_file() or receipt.read_text() != output("git", "-C", target, "rev-parse", "--absolute-git-dir", "HEAD"):
             raise SystemExit("unmanaged worktree")
         if output("git", "-C", target, "branch", "--show-current"):
             raise SystemExit("refusing to remove a checkout on a branch")

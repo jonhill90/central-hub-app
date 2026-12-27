@@ -128,8 +128,8 @@ export function queryDictionary(query: DictQuery = {}): DictResult {
   const source: DictSource = (DICT_SOURCES as readonly string[]).includes(String(query.source)) ? (query.source as DictSource) : 'all'
   const q = normalizeQuery(String(query.q ?? ''))
   const category = String(query.category ?? '').slice(0, 200)
-  const rawSize = Number(query.pageSize)
-  const pageSize = Number.isFinite(rawSize) && rawSize >= 1 ? Math.min(48, Math.max(4, Math.floor(rawSize))) : PAGE_SIZE
+  const rawSize = Number(String(query.pageSize ?? '').trim() || PAGE_SIZE)
+  const pageSize = Number.isFinite(rawSize) ? Math.min(48, Math.max(4, Math.floor(rawSize))) : PAGE_SIZE
   const pool = CARDS.filter((c) => inSource(c, source) && (!category || c.category === category))
   const found = searchCards(pool, q)
   const pages = Math.max(1, Math.ceil(found.length / pageSize))

@@ -18,6 +18,7 @@ import {
   makeBlock,
   moveBlockBetweenPages,
   moveNavItem,
+  migrateWorkspaceDoc,
   normalizeThemePreset,
   resetPageBlocksDoc,
   savePageAsBlueprint,
@@ -82,6 +83,9 @@ describe('Matrix A — Positive Natural-Language Capabilities', () => {
     expect(customRes.cards.length).toBe(12)
 
     const lowClamp = queryDictionary({ pageSize: 1 })
+    expect(queryDictionary({ pageSize: '-1' }).pageSize).toBe(4)
+    expect(queryDictionary({ pageSize: 0 }).pageSize).toBe(4)
+    expect(queryDictionary({ pageSize: ' ' }).pageSize).toBe(PAGE_SIZE)
     expect(lowClamp.pageSize).toBe(4)
 
     const highClamp = queryDictionary({ pageSize: 999 })
@@ -114,6 +118,10 @@ describe('Matrix A — Positive Natural-Language Capabilities', () => {
     for (const vendorId of ['claude', 'openai', 'chatgpt', 'anthropic', 'gemini', 'cursor', 'vercel']) {
       expect(HUB_THEME_PRESET_IDS).not.toContain(vendorId)
       expect(normalizeThemePreset(vendorId)).toBe('hill90')
+    }
+    expect(migrateWorkspaceDoc({ ...DEFAULT_WORKSPACE_DOC, theme: 'light' })?.theme).toBe('hill90-light')
+    for (const theme of LIGHT_THEME_PRESETS) {
+      expect(migrateWorkspaceDoc({ ...DEFAULT_WORKSPACE_DOC, theme })?.theme).toBe(theme)
     }
     expect(LIGHT_THEME_PRESETS.size).toBe(3)
     expect(isLightThemePreset('catppuccin-latte')).toBe(true)

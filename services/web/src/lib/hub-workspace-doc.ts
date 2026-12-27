@@ -36,6 +36,7 @@ export function isLightThemePreset(theme: HubThemePreset): boolean {
 }
 
 export function normalizeThemePreset(raw: unknown): HubThemePreset {
+  if (raw === 'light') return 'hill90-light'
   if (typeof raw === 'string' && (HUB_THEME_PRESET_IDS as readonly string[]).includes(raw)) {
     return raw as HubThemePreset
   }
@@ -1892,7 +1893,8 @@ function addKnowledgeDrawer(doc: HubWorkspaceDoc): HubWorkspaceDoc {
  */
 export function migrateWorkspaceDoc(input: unknown): HubWorkspaceDoc | null {
   if (!input || typeof input !== 'object') return null
-  const raw = input as Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { schemaVersion?: number }
+  let raw = input as Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { schemaVersion?: number }
+  if ('theme' in input && input.theme === 'light') raw = { ...raw, theme: normalizeThemePreset(input.theme) }
   const v = raw.schemaVersion
   if (v !== 1 && v !== 2 && v !== 3 && v !== 4 && v !== 5 && v !== 6) return null
   if (!Array.isArray(raw.pages) || raw.pages.length === 0) return null

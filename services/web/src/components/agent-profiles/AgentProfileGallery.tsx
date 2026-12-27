@@ -565,7 +565,6 @@ export function AgentProfileView({ c, sections = [], raw, footnote }: AgentProfi
             onSelectTab={selectTab}
             dataMode={mode}
             liveTelemetry={telemetry}
-            heroBanner={heroBanner}
           />
         )}
       </div>

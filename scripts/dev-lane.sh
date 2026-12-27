@@ -16,7 +16,7 @@ BIND_HOST="127.0.0.1"
 usage() {
   cat <<'EOF'
 Usage:
-  scripts/dev-lane.sh up|down|status|verify  (Clock-1 on 127.0.0.1:3000)
+  scripts/dev-lane.sh up|down|status|verify  (SPEC-0124 Clock-1 on 127.0.0.1:3000)
   scripts/dev-lane.sh worktree|worktree-rm <name>
   scripts/dev-lane.sh up <lane:1|2|3> [worktree_dir]
   scripts/dev-lane.sh down <lane:1|2|3|all>

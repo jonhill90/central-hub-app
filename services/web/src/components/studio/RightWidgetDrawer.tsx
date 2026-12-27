@@ -35,21 +35,14 @@ export function RightWidgetDrawer({
   pageId: string
   onClose: () => void
 }) {
-  const { doc, setDoc, savePageBlueprint, applyPageBlueprint, deletePageBlueprint } = useHubWorkspace()
+  const { doc, setDoc, drawerTab, setDrawerTab, savePageBlueprint, applyPageBlueprint, deletePageBlueprint } = useHubWorkspace()
   const { packs, source } = usePackWidgetsCatalog()
-  const [drawerTab, setDrawerTab] = useState<'widgets' | 'nav'>('widgets')
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<CategoryFilter>('All')
   const [addedNotice, setAddedNotice] = useState<string | null>(null)
   const [bpName, setBpName] = useState('')
   const [newGroupName, setNewGroupName] = useState('')
   const blueprints = doc.blueprints ?? []
-
-  useEffect(() => {
-    const onOpenNav = () => setDrawerTab('nav')
-    window.addEventListener('hub:open-nav-editor', onOpenNav)
-    return () => window.removeEventListener('hub:open-nav-editor', onOpenNav)
-  }, [])
 
   const updateNavItem = (id: string, patch: Partial<HubNavItem>) => {
     setDoc((prev) => ({
@@ -83,7 +76,7 @@ export function RightWidgetDrawer({
     const label = newGroupName.trim()
     if (!label) return
     const id = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `group-${Date.now()}`
-    if (doc.navGroups.some((g) => g.id === id)) return
+    if (id === 'top' || doc.navGroups.some((g) => g.id === id)) return
     setDoc((prev) => ({
       ...prev,
       navGroups: [...prev.navGroups, { id, label, icon: 'Folder' }],

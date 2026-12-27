@@ -61,7 +61,7 @@
       "status": "TRUSTED",
       "audited_at_utc": "2026-12-27T09:08:00Z",
       "ttl_hours": 168,
-      "proof_cmd": "npm --prefix services/web test -- --run src/components/studio",
+      "proof_cmd": "npm --prefix services/web test -- tests/spec0076-studio.test.ts",
       "last_exit_code": 0,
       "provenance": "central-hub-app@f15b20ad c1 live check (0 web touches)"
     },
@@ -88,7 +88,7 @@
       "status": "TRUSTED",
       "audited_at_utc": "2026-12-27T09:08:00Z",
       "ttl_hours": 72,
-      "proof_cmd": "curl -sf ${HUB_BASE_URL:-http://127.0.0.1:3000}/api/v1/health",
+      "proof_cmd": "c1-read get applications -n argocd -o jsonpath='{range .items[*]}{.metadata.name}={.status.sync.status}/{.status.health.status}{\"\\n\"}{end}' | grep -cE '^(central-hub-app|loop-engine|hub-mcp)=Synced/Healthy$' | grep -qx 3",
       "last_exit_code": 0,
       "provenance": "c1 live 3/3 Synced / Healthy (2026-12-27T09:08Z)"
     }

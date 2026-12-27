@@ -464,8 +464,15 @@ class _PgBase:
                 raise
 
     def ensure_schema(self) -> None:
-        with self._lock, self._db.transaction():
-            self._db.execute(_PG_STORES_DDL)
+        try:
+            with self._lock, self._db.transaction():
+                self._db.execute(_PG_STORES_DDL)
+        except self._psycopg.Error as exc:
+            # Least-privilege runtime roles (e.g. facts_loader on c1) hold USAGE on
+            # schema loop without CREATE; tables are pre-created by the DB owner.
+            if exc.sqlstate == "42501":
+                return
+            raise
 
     def _exec(self, sql: str, params: tuple[Any, ...] = ()) -> Any:
         try:

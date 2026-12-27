@@ -2790,8 +2790,8 @@ def make_handler(
                         after_id = int(params["after_id"][0])
                     except ValueError:
                         raise _Refused(400, "after_id must be a non-negative integer") from None
-                    if after_id < 0:
-                        raise _Refused(400, "after_id must be a non-negative integer")
+                    if after_id < 0 or after_id > (1 << 63) - 1:
+                        raise _Refused(400, "after_id must be a non-negative 64-bit integer")
                 try:
                     result = store.list_events(
                         harness=params.get("harness", [None])[0],
@@ -3093,8 +3093,8 @@ def make_handler(
                         after_id = int(params["after_id"][0])
                     except ValueError:
                         raise _Refused(400, "after_id must be a non-negative integer") from None
-                    if after_id < 0:
-                        raise _Refused(400, "after_id must be a non-negative integer")
+                    if after_id < 0 or after_id > (1 << 63) - 1:
+                        raise _Refused(400, "after_id must be a non-negative 64-bit integer")
                 needs_ack_only = params.get("needs_ack_only", ["false"])[0].lower() in ("true", "1", "yes")
                 events_res = store.list_events(
                     harness=params.get("harness", [None])[0],

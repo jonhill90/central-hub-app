@@ -14,8 +14,10 @@ def test_lean_profile_env_filters_to_at_most_18_tools(monkeypatch) -> None:
 
     monkeypatch.setenv(profile.PROFILE_ENV, "lean")
     lean_tools = asyncio.run(server.mcp.list_tools())
+    assert len(lean_tools) == 15
     assert 1 <= len(lean_tools) <= 18
     assert len(lean_tools) < len(full_tools)
+    assert profile.LEAN_TOOL_SET.issubset({t.name for t in full_tools})
     for t in lean_tools:
         assert t.name in profile.LEAN_TOOL_SET
 

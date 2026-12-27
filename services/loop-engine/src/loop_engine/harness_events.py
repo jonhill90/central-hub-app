@@ -311,54 +311,39 @@ class HarnessEventsStore:
         recorded_at = _utc_now()
         metadata_json = json.dumps(event["metadata"]) if event["metadata"] is not None else None
         with self._lock:
-            self._conn.execute(
-                """
-                INSERT INTO harness_events (
-                    event_id, harness, session_id, event_type, tool_name,
-                    summary, message, metadata_json, actor,
-                    brief, build, review, ci, tokens_per_sec, host, model,
-                    occurred_at, recorded_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(event_id) DO UPDATE SET
-                    harness = excluded.harness,
-                    session_id = excluded.session_id,
-                    event_type = excluded.event_type,
-                    tool_name = excluded.tool_name,
-                    summary = excluded.summary,
-                    message = excluded.message,
-                    metadata_json = excluded.metadata_json,
-                    actor = excluded.actor,
-                    brief = excluded.brief,
-                    build = excluded.build,
-                    review = excluded.review,
-                    ci = excluded.ci,
-                    tokens_per_sec = excluded.tokens_per_sec,
-                    host = excluded.host,
-                    model = excluded.model,
-                    occurred_at = excluded.occurred_at,
-                    recorded_at = excluded.recorded_at
-                """,
-                (
-                    event["event_id"],
-                    event["harness"],
-                    event["session_id"],
-                    event["event_type"],
-                    event["tool_name"],
-                    event["summary"],
-                    event["message"],
-                    metadata_json,
-                    actor,
-                    event["brief"],
-                    event["build"],
-                    event["review"],
-                    event["ci"],
-                    event["tokens_per_sec"],
-                    event["host"],
-                    event["model"],
-                    event["occurred_at"],
-                    recorded_at,
-                ),
-            )
+            try:
+                self._conn.execute(
+                    """
+                    INSERT INTO harness_events (
+                        event_id, harness, session_id, event_type, tool_name,
+                        summary, message, metadata_json, actor,
+                        brief, build, review, ci, tokens_per_sec, host, model,
+                        occurred_at, recorded_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        event["event_id"],
+                        event["harness"],
+                        event["session_id"],
+                        event["event_type"],
+                        event["tool_name"],
+                        event["summary"],
+                        event["message"],
+                        metadata_json,
+                        actor,
+                        event["brief"],
+                        event["build"],
+                        event["review"],
+                        event["ci"],
+                        event["tokens_per_sec"],
+                        event["host"],
+                        event["model"],
+                        event["occurred_at"],
+                        recorded_at,
+                    ),
+                )
+            except sqlite3.IntegrityError:
+                raise HarnessEventInvalid("event_id already exists") from None
             row = self._conn.execute(
                 "SELECT rowid FROM harness_events WHERE event_id = ?",
                 (event["event_id"],),
@@ -391,8 +376,8 @@ class HarnessEventsStore:
             clauses.append("session_id = ?")
             args.append(session_id.strip())
         if after_id is not None:
-            if isinstance(after_id, bool) or int(after_id) < 0:
-                raise HarnessEventInvalid("after_id must be a non-negative integer")
+            if isinstance(after_id, bool) or int(after_id) < 0 or int(after_id) > (1 << 63) - 1:
+                raise HarnessEventInvalid("after_id must be a non-negative 64-bit integer")
             clauses.append("rowid > ?")
             args.append(int(after_id))
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""

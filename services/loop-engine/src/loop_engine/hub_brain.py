@@ -54,6 +54,10 @@ EXCLUDED_DIRS = frozenset(
         ".ruff_cache",
         ".mypy_cache",
         ".obsidian",
+        ".ssh",
+        ".aws",
+        ".gnupg",
+        ".kube",
     }
 )
 
@@ -100,7 +104,6 @@ INDEXABLE_EXTENSIONS = frozenset(
         ".yaml",
         ".yml",
         ".json",
-        ".jsonl",
         ".toml",
         ".py",
         ".ts",
@@ -193,10 +196,10 @@ def is_excluded_path(path: Path | str) -> bool:
     return False
 
 
-def _is_indexable_file(path: Path) -> bool:
+def _is_indexable_file(path: Path, *, allowed_extensions: frozenset[str] = INDEXABLE_EXTENSIONS) -> bool:
     if is_excluded_path(path):
         return False
-    return path.suffix.lower() in INDEXABLE_EXTENSIONS
+    return path.suffix.lower() in allowed_extensions
 
 
 def scrub_document_text(text: str) -> str:
@@ -547,6 +550,7 @@ class HubBrain:
         *,
         embed: bool = False,
         delete_missing: bool = True,
+        allowed_extensions: frozenset[str] = INDEXABLE_EXTENSIONS,
     ) -> IndexStats:
         """Incrementally index all eligible text files under ``roots``."""
         t0 = time.perf_counter()
@@ -596,7 +600,7 @@ class HubBrain:
                     except (OSError, ValueError):
                         stats.excluded += 1
                         continue
-                    if not _is_indexable_file(fpath):
+                    if not _is_indexable_file(fpath, allowed_extensions=allowed_extensions):
                         stats.excluded += 1
                         continue
                     try:
@@ -815,6 +819,7 @@ class HubBrain:
             [("transcripts", root)],
             embed=embed,
             delete_missing=delete_missing,
+            allowed_extensions=TRANSCRIPT_EXTENSIONS,
         )
 
     def index_paths(

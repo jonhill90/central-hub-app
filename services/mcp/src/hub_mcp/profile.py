@@ -17,24 +17,24 @@ PROFILE_ENV = "HUB_MCP_PROFILE"
 DEFAULT_PROFILE = "full"
 VALID_PROFILES = frozenset({"full", "lean"})
 
-# Curated core set of 15 high-frequency tools covering orient/health, trust_ledger,
-# brain_search/radar, events, graph/loop, pack_action, box_exec, preferences, and work/signals.
+# Curated core set of 15 high-frequency tools registered on hub-mcp covering
+# orient, fact graph/ontology, RAG/notebook, loops, work board, and dynamic pack gateway.
 LEAN_TOOLS: tuple[str, ...] = (
     "hub_orient",
-    "trust_ledger",
-    "brain_search",
-    "brain_radar",
-    "events_recent",
     "graph_query",
+    "graph_stats",
+    "ontology_read",
+    "rag_search",
+    "notebook_search",
+    "notebook_read",
     "loop_runs",
     "loop_start",
-    "pack_action",
-    "box_exec",
-    "preferences_list",
+    "loop_graphs",
     "work_list",
     "work_create",
-    "signals_list",
-    "notebook_search",
+    "work_claim",
+    "gateway_list_tools",
+    "gateway_invoke",
 )
 
 LEAN_TOOL_SET: frozenset[str] = frozenset(LEAN_TOOLS)
@@ -45,6 +45,19 @@ _active_profile: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 
 ToolsChangedListener = Callable[[dict[str, Any]], Any]
 _tools_changed_listeners: list[ToolsChangedListener] = []
+_active_sessions: list[Any] = []
+
+
+def register_mcp_session(session: Any) -> None:
+    """Track an active MCP server session for notifications/tools/list_changed delivery."""
+    if session not in _active_sessions:
+        _active_sessions.append(session)
+
+
+def unregister_mcp_session(session: Any) -> None:
+    """Stop tracking a disconnected MCP server session."""
+    if session in _active_sessions:
+        _active_sessions.remove(session)
 
 
 def resolve_profile(query_profile: str | None = None, env: dict[str, str] | None = None) -> str:
@@ -115,6 +128,10 @@ def notify_tools_list_changed(reason: str = "packs_updated") -> dict[str, Any]:
     }
     for listener in list(_tools_changed_listeners):
         listener(payload)
+    for session in list(_active_sessions):
+        sender = getattr(session, "send_tool_list_changed", None)
+        if callable(sender):
+            sender()
     return payload
 
 

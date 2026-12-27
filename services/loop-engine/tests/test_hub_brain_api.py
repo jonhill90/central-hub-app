@@ -111,8 +111,32 @@ def test_brain_api_index_search_stats_radar_and_privacy(tmp_path: Path, monkeypa
         encoding="utf-8",
     )
 
+    monkeypatch.setenv("HUB_BRAIN_ROOTS", f"demo-repo={repo},private={private_dir}")
+
     srv, base_url, token = _start_server(tmp_path)
     try:
+        # Outside configured HUB_BRAIN_ROOTS must be refused (403)
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        code, _ = _req(
+            base_url,
+            "/api/v1/brain/index",
+            method="POST",
+            token=token,
+            body={"roots": [{"name": "outside", "path": str(outside)}]},
+        )
+        assert code == 403
+
+        # String booleans like "false" must be refused (400)
+        code, _ = _req(
+            base_url,
+            "/api/v1/brain/index",
+            method="POST",
+            token=token,
+            body={"delete_missing": "false"},
+        )
+        assert code == 400
+
         code, idx = _req(
             base_url,
             "/api/v1/brain/index",

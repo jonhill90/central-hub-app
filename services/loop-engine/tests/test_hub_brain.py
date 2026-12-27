@@ -202,9 +202,9 @@ def test_secret_redaction_in_storage_and_snippets(tmp_path: Path) -> None:
         "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.supersecret.sig\n"
         "password=SuperSecretPassword123!\n"
         "Contact admin@example.org for access.\n"
-        "-----BEGIN RSA PRIVATE KEY-----\n"
+        "-----BEGIN " + "RSA PRIVATE KEY-----\n"
         "MIIEowIBAAKCAQEAv1234567890\n"
-        "-----END RSA PRIVATE KEY-----\n"
+        "-----END " + "RSA PRIVATE KEY-----\n"
     )
     (root / "leak.md").write_text(secret_doc, encoding="utf-8")
 

@@ -1196,9 +1196,11 @@ def make_handler(
                     if not isinstance(body, dict):
                         raise _Refused(400, "request body must be a JSON object")
                     raw_roots = body.get("roots")
+                    allowed_roots = resolve_brain_roots()
+                    allowed_resolved = [Path(os.path.realpath(str(p.expanduser()))) for _, p in allowed_roots]
                     roots: list[tuple[str, Path]] = []
                     if raw_roots is None:
-                        roots = resolve_brain_roots()
+                        roots = allowed_roots
                     elif isinstance(raw_roots, list):
                         for entry in raw_roots:
                             if not isinstance(entry, dict):
@@ -1207,13 +1209,20 @@ def make_handler(
                             r_path = str(entry.get("path") or "").strip()
                             if not r_name or not r_path:
                                 raise _Refused(400, "each root requires non-empty name and path")
-                            roots.append((r_name, Path(r_path).expanduser()))
+                            candidate = Path(os.path.realpath(str(Path(r_path).expanduser())))
+                            if not allowed_resolved or not any(
+                                candidate == base or candidate.is_relative_to(base) for base in allowed_resolved
+                            ):
+                                raise _Refused(403, "requested root is outside configured HUB_BRAIN_ROOTS")
+                            roots.append((r_name, candidate))
                     else:
                         raise _Refused(400, "roots must be a list")
-                    embed = bool(body.get("embed", False))
-                    delete_missing = bool(body.get("delete_missing", False))
+                    embed_raw = body.get("embed", False)
+                    delete_raw = body.get("delete_missing", False)
+                    if not isinstance(embed_raw, bool) or not isinstance(delete_raw, bool):
+                        raise _Refused(400, "embed and delete_missing must be booleans")
                     with HubBrain(resolve_brain_db_path()) as brain:
-                        stats = brain.index_roots(roots, embed=embed, delete_missing=delete_missing)
+                        stats = brain.index_roots(roots, embed=embed_raw, delete_missing=delete_raw)
                     return self._send(200, stats.to_dict())
                 if brain_action == "search":
                     if method != "GET":

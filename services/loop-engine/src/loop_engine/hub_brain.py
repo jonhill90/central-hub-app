@@ -582,6 +582,12 @@ class HubBrain:
                     if is_excluded_path(fpath):
                         stats.excluded += 1
                         continue
+                    try:
+                        fpath_real = Path(os.path.realpath(str(fpath)))
+                        fpath_real.relative_to(root_real)
+                    except (OSError, ValueError):
+                        stats.excluded += 1
+                        continue
                     if not _is_indexable_file(fpath):
                         stats.excluded += 1
                         continue

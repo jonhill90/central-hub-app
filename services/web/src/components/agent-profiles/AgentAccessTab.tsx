@@ -124,6 +124,10 @@ function AccessConsole({ profile, stopState, onChangeStopState }: AgentAccessTab
           return
         }
         if (!res.ok || !data || typeof data.state !== 'string') return
+        const validStates: readonly StopState[] = ['running', 'paused', 'draining', 'killed', 'quarantined']
+        if (validStates.includes(data.state as StopState)) {
+          onChangeStopState(data.state as StopState)
+        }
         setStopReceipt({
           state: data.state,
           halted_boxes: Number(data.halted_boxes ?? 0),
@@ -519,30 +523,36 @@ function AccessConsole({ profile, stopState, onChangeStopState }: AgentAccessTab
           </Panel>
 
           <Panel title="Change history" meta="Human and agent">
-            {governance.changeHistory.map((change) => {
-              const undone = rolledBack.includes(change.id)
-              return (
-                <div key={change.id} className="apg-list-row">
-                  <div className="apg-grow">
-                    <strong>{change.target}</strong>{' '}
-                    <span className="apg-muted">{change.actor === 'operator' ? 'Human' : 'Agent'} · {change.when}</span>
-                    <div>{change.summary}</div>
-                    {undone && <div style={{ color: 'var(--warn)' }}>Marked for rollback in this view only.</div>}
+            {governance.changeHistory.length === 0 ? (
+              <div className="apg-list-row" data-testid="access-change-history-empty">
+                <span className="apg-muted">No governance events recorded</span>
+              </div>
+            ) : (
+              governance.changeHistory.map((change) => {
+                const undone = rolledBack.includes(change.id)
+                return (
+                  <div key={change.id} className="apg-list-row">
+                    <div className="apg-grow">
+                      <strong>{change.target}</strong>{' '}
+                      <span className="apg-muted">{change.actor === 'operator' ? 'Human' : 'Agent'} · {change.when}</span>
+                      <div>{change.summary}</div>
+                      {undone && <div style={{ color: 'var(--warn)' }}>Marked for rollback in this view only.</div>}
+                    </div>
+                    {change.reversible ? (
+                      <button
+                        type="button"
+                        className="apg-btn apg-btn-sm"
+                        onClick={() => setRolledBack((p) => (undone ? p.filter((id) => id !== change.id) : [...p, change.id]))}
+                      >
+                        {undone ? 'Undo' : 'Roll back'}
+                      </button>
+                    ) : (
+                      <span className="apg-muted">Not reversible</span>
+                    )}
                   </div>
-                  {change.reversible ? (
-                    <button
-                      type="button"
-                      className="apg-btn apg-btn-sm"
-                      onClick={() => setRolledBack((p) => (undone ? p.filter((id) => id !== change.id) : [...p, change.id]))}
-                    >
-                      {undone ? 'Undo' : 'Roll back'}
-                    </button>
-                  ) : (
-                    <span className="apg-muted">Not reversible</span>
-                  )}
-                </div>
-              )
-            })}
+                )
+              })
+            )}
           </Panel>
         </div>
       </div>

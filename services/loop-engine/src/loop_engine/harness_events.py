@@ -33,6 +33,7 @@ ALLOWED_HARNESSES: tuple[str, ...] = (
     "rex",
     "t3",
     "grok",
+    "loop-engine",
     "unknown",
 )
 ALLOWED_EVENT_TYPES: tuple[str, ...] = (
@@ -44,6 +45,7 @@ ALLOWED_EVENT_TYPES: tuple[str, ...] = (
     "error",
     "heartbeat",
     "note",
+    "screen_takeover",
 )
 
 ALLOWED_ACK_ACTIONS: tuple[str, ...] = ("ack", "reply", "spawn_fresh")

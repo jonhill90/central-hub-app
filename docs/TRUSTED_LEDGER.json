@@ -1,11 +1,11 @@
 {
   "schema_version": "1.0",
-  "updated_at_utc": "2026-12-27T09:12:00Z",
+  "updated_at_utc": "2026-12-27T19:50:00Z",
   "subsystems": [
     {
       "id": "hub-mcp-routes",
       "status": "TRUSTED",
-      "audited_at_utc": "2026-12-27T09:08:00Z",
+      "audited_at_utc": "2026-12-27T19:50:00Z",
       "ttl_hours": 168,
       "proof_cmd": "pytest services/mcp/tests -q",
       "last_exit_code": 0,
@@ -14,7 +14,7 @@
     {
       "id": "box-exec-runner",
       "status": "TRUSTED",
-      "audited_at_utc": "2026-12-27T09:08:00Z",
+      "audited_at_utc": "2026-12-27T19:50:00Z",
       "ttl_hours": 168,
       "proof_cmd": "pytest services/loop-engine/tests -k box_exec -q",
       "last_exit_code": 0,
@@ -23,7 +23,7 @@
     {
       "id": "loop-engine-pg-stores",
       "status": "TRUSTED",
-      "audited_at_utc": "2026-12-27T09:08:00Z",
+      "audited_at_utc": "2026-12-27T19:50:00Z",
       "ttl_hours": 168,
       "proof_cmd": "pytest services/loop-engine/tests -k store -q",
       "last_exit_code": 0,
@@ -32,7 +32,7 @@
     {
       "id": "pack-telemetry-e2e",
       "status": "TRUSTED",
-      "audited_at_utc": "2026-12-27T09:08:00Z",
+      "audited_at_utc": "2026-12-27T19:50:00Z",
       "ttl_hours": 168,
       "proof_cmd": "pytest services/loop-engine/tests -k pack -q",
       "last_exit_code": 0,
@@ -41,7 +41,7 @@
     {
       "id": "screens-4mode",
       "status": "TRUSTED",
-      "audited_at_utc": "2026-12-27T09:08:00Z",
+      "audited_at_utc": "2026-12-27T19:50:00Z",
       "ttl_hours": 168,
       "proof_cmd": "pytest services/loop-engine/tests -k screen -q",
       "last_exit_code": 0,
@@ -50,7 +50,7 @@
     {
       "id": "wave-graph-runner",
       "status": "TRUSTED",
-      "audited_at_utc": "2026-12-27T09:08:00Z",
+      "audited_at_utc": "2026-12-27T19:50:00Z",
       "ttl_hours": 168,
       "proof_cmd": "pytest services/loop-engine/tests -k wave -q",
       "last_exit_code": 0,
@@ -59,7 +59,7 @@
     {
       "id": "studio-unified-editor",
       "status": "TRUSTED",
-      "audited_at_utc": "2026-12-27T09:08:00Z",
+      "audited_at_utc": "2026-12-27T19:50:00Z",
       "ttl_hours": 168,
       "proof_cmd": "npm --prefix services/web test -- tests/spec0076-studio.test.ts",
       "last_exit_code": 0,
@@ -68,7 +68,7 @@
     {
       "id": "codex-static-guards",
       "status": "TRUSTED",
-      "audited_at_utc": "2026-12-27T09:08:00Z",
+      "audited_at_utc": "2026-12-27T19:50:00Z",
       "ttl_hours": 168,
       "proof_cmd": "python3 scripts/codex_lint.py && python3 scripts/check_adr_guards.py",
       "last_exit_code": 0,
@@ -76,17 +76,17 @@
     },
     {
       "id": "hub-brain-recall",
-      "status": "UNVERIFIED",
-      "audited_at_utc": null,
+      "status": "TRUSTED",
+      "audited_at_utc": "2026-12-27T19:50:00Z",
       "ttl_hours": 168,
-      "proof_cmd": "pytest services/loop-engine/tests -k brain -q",
-      "last_exit_code": null,
-      "provenance": "W52 prebuild pending merge (prebuild/w52-hub-brain 0a0d8da)"
+      "proof_cmd": "PYTHONPATH=services/loop-engine/src python3 -m pytest services/loop-engine/tests/test_hub_brain.py -q",
+      "last_exit_code": 0,
+      "provenance": "W61-S1a measured live pytest PASS (services/loop-engine/tests/test_hub_brain.py)"
     },
     {
       "id": "c1-gitops-sync",
       "status": "TRUSTED",
-      "audited_at_utc": "2026-12-27T09:08:00Z",
+      "audited_at_utc": "2026-12-27T19:50:00Z",
       "ttl_hours": 72,
       "proof_cmd": "out=$(c1-read get applications -n argocd -o jsonpath='{range .items[*]}{.metadata.name}={.status.sync.status}/{.status.health.status}{\"\\n\"}{end}') && printf '%s\\n' \"$out\" | grep -cE '^(central-hub-app|loop-engine|hub-mcp)=Synced/Healthy$' | grep -qx 3",
       "last_exit_code": 0,

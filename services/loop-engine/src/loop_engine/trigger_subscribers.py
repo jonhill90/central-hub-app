@@ -44,6 +44,19 @@ DEFAULT_DEDUP_MAX_ENTRIES = 4096
 DEFAULT_HISTORY_LIMIT = 200
 MAX_GRAPH_INPUTS = 32
 MAX_GRAPH_INPUT_LEN = 4000
+TRIGGERS_DRY_RUN_ENV = "HUB_TRIGGERS_DRY_RUN"
+
+
+def triggers_dry_run_from_env(default: bool = True) -> bool:
+    """Resolve trigger subscriber ``dry_run`` default from ``HUB_TRIGGERS_DRY_RUN``."""
+    import os
+
+    raw = str(os.environ.get(TRIGGERS_DRY_RUN_ENV, "") or "").strip().lower()
+    if raw in ("0", "false", "no", "off"):
+        return False
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    return default
 
 _SUB_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
 _INPUT_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
@@ -252,7 +265,7 @@ class TriggerSubscriberManager:
         max_concurrent: int = DEFAULT_MAX_CONCURRENT,
         dedup_max_entries: int = DEFAULT_DEDUP_MAX_ENTRIES,
         history_limit: int = DEFAULT_HISTORY_LIMIT,
-        default_dry_run: bool = True,
+        default_dry_run: bool | None = None,
         concurrency_timeout_s: float = 0.0,
     ) -> None:
         if isinstance(max_concurrent, bool) or not isinstance(max_concurrent, int):
@@ -273,7 +286,9 @@ class TriggerSubscriberManager:
         self._max_concurrent = max_concurrent
         self._dedup_max_entries = dedup_max_entries
         self._history_limit = history_limit
-        self._default_dry_run = bool(default_dry_run)
+        self._default_dry_run = (
+            triggers_dry_run_from_env(True) if default_dry_run is None else bool(default_dry_run)
+        )
         self._concurrency_timeout_s = max(0.0, float(concurrency_timeout_s))
 
         self._lock = threading.RLock()
@@ -289,6 +304,16 @@ class TriggerSubscriberManager:
         initial = PRODUCTION_SUBSCRIPTIONS if subscriptions is None else tuple(subscriptions)
         for spec in initial:
             validated = _validate_spec(spec)
+            if subscriptions is None and not self._default_dry_run and validated.dry_run:
+                validated = SubscriptionSpec(
+                    subscription_id=validated.subscription_id,
+                    event_type=validated.event_type,
+                    graph=validated.graph,
+                    description=validated.description,
+                    dry_run=False,
+                    enabled=validated.enabled,
+                    timing_category=validated.timing_category,
+                )
             if validated.subscription_id in self._specs:
                 raise TriggerBusInvalid(f"duplicate subscription_id: {validated.subscription_id}")
             self._specs[validated.subscription_id] = validated

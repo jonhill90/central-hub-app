@@ -943,7 +943,7 @@ def _obsidian_notebook_recent(ex: PackActionExecutor, raw_params: Mapping[str, A
 def _resolve_memory_db(ex: PackActionExecutor) -> Path | None:
     if ex.memory_db_path is not None:
         return Path(ex.memory_db_path)
-    for var in ("HUB_BRAIN_DB", "MEMORY_SQLITE_PATH"):
+    for var in ("HUB_BRAIN_DB_PATH", "HUB_BRAIN_DB", "MEMORY_SQLITE_PATH"):
         raw = (ex.env_get(var) or "").strip()
         if raw:
             return Path(raw)

@@ -16,7 +16,7 @@ import type { RunEvent, RunStep } from '@/lib/hub'
 import type { StepOrigin } from '@/lib/run-diagnostics'
 import { originOf } from '@/lib/acpx'
 
-export type TraceSpanStatus = 'running' | 'completed' | 'failed' | 'sanitized'
+export type TraceSpanStatus = 'running' | 'completed' | 'failed' | 'sanitized' | 'paused'
 
 export interface AgentTraceNode {
   id: string
@@ -52,6 +52,11 @@ const STATUS_META: Record<TraceSpanStatus, { label: string; className: string }>
     label: 'failed',
     className:
       'border-[color-mix(in_srgb,var(--danger)_50%,transparent)] bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] text-[var(--danger)]',
+  },
+  paused: {
+    label: 'paused',
+    className:
+      'border-[color-mix(in_srgb,var(--warn)_45%,transparent)] bg-[color-mix(in_srgb,var(--warn)_12%,transparent)] text-[var(--warn)]',
   },
   sanitized: {
     label: 'sanitized',

@@ -155,6 +155,7 @@ class WorkbenchNodeExecutor:
         store_factory: Callable[[], Any] | None = None,
         judge_agents: frozenset[str] = frozenset(),
         policy: PolicySpec | None = None,
+        governance_factory: Callable[[], Any] | None = None,
     ) -> None:
         self._factory = workbench_factory
         self._gate = gate
@@ -170,6 +171,7 @@ class WorkbenchNodeExecutor:
         self._store = store_factory
         self._judge_agents = judge_agents
         self._policy_override = policy
+        self._governance_factory = governance_factory
 
     def execute(self, request: NodeRequest) -> NodeResult:
         if request.kind == "script":
@@ -230,13 +232,44 @@ class WorkbenchNodeExecutor:
             return store.get_agent(request.agent), note
         return store.get_agent(request.agent), {}
 
+    def _check_governance(self, agent_id: str | None, request: NodeRequest) -> None:
+        """Enforce emergency-stop states and hard_exclusion rules on every resolved/fallback node agent."""
+        if self._governance_factory is None or not isinstance(agent_id, str) or not agent_id.strip():
+            return
+        from .agent_governance import AgentGovernanceInvalid, check_launch_allowed
+
+        domain = request.inputs.get("domain")
+        gov_domain = domain.strip() if isinstance(domain, str) and domain.strip() else None
+        try:
+            with contextlib.closing(self._governance_factory()) as gov_store:
+                blocked = check_launch_allowed(gov_store, agent_id.strip(), domain=gov_domain)
+        except AgentGovernanceInvalid:
+            return
+        if blocked is not None:
+            extra: dict[str, Any] = {
+                "reason": blocked["error"],
+                "agent_id": blocked["agent_id"],
+                "detail": blocked["detail"],
+            }
+            if "state" in blocked:
+                extra["state"] = blocked["state"]
+            if "rule" in blocked:
+                extra["rule"] = blocked["rule"]
+            raise _Refused("crash", blocked["detail"], code=blocked["error"], extra=extra)
+
     def _call(self, request: NodeRequest) -> tuple[str, int, int, dict]:
         if not request.agent:
             raise _Refused("crash", "the node names no workbench agent", code="no_agent")
+        self._check_governance(request.agent, request)
         with contextlib.closing(self._factory()) as store:
             agent, assigned = self._agent_for(request, store)
             if agent is None:
                 raise _Refused("crash", "the node's workbench agent does not exist", code="agent_not_found")
+            resolved_id = str(agent.get("agent_id") or request.agent)
+            if resolved_id != request.agent:
+                self._check_governance(resolved_id, request)
+            if assigned.get("assignee"):
+                self._check_governance(str(assigned["assignee"]), request)
             model_id = agent.get("primary_model")
             if not model_id:
                 raise _Refused("crash", "the node's workbench agent has no primary model", code="no_model_configured")
@@ -608,6 +641,7 @@ class WorkbenchLive:
         harness_interval: float = 0.5,
         repo_gate: Any = None,
         connectors: Any = None,
+        governance_factory: Callable[[], Any] | None = None,
     ) -> None:
         self.repo_gate = repo_gate  # spec 0056: serve's --repo-gate-config, or None (repo_gate stays BLOCKED)
         self._connectors = connectors  # spec 0056: a ConnectorExecutor for workers' tool calls, or None
@@ -620,6 +654,7 @@ class WorkbenchLive:
         self._facts = facts_factory
         self._harness_wait = harness_wait
         self._harness_interval = harness_interval
+        self._governance_factory = governance_factory
 
     def __call__(self, data: dict, run_id: str | None) -> tuple[Executors, ReplyArtifact]:
         with contextlib.closing(self._workbench()) as store:
@@ -637,5 +672,6 @@ class WorkbenchLive:
                                          environ=self._environ, secrets_dir=self._secrets_dir,
                                          facts_factory=self._facts, harness_wait=self._harness_wait,
                                          harness_interval=self._harness_interval, repo_gate=self.repo_gate,
-                                         connectors=self._connectors, store_factory=self._store, judge_agents=judges)
+                                         connectors=self._connectors, store_factory=self._store, judge_agents=judges,
+                                         governance_factory=self._governance_factory)
         return Executors(executor, executor, executor), artifact

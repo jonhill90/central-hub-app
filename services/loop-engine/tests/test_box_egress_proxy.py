@@ -66,6 +66,8 @@ def env_fixture():
         tokens,
         environ={ALLOWED_HOSTS_ENV: "127.0.0.1"},
         upstream_headers={"127.0.0.1": {"Authorization": "Bearer upstream-brokered-secret"}},
+        allowed_connect_ports=frozenset({upstream_port}),
+        allowed_http_ports=frozenset({upstream_port}),
     )
     proxy = BoxEgressProxyServer(("127.0.0.1", 0), config)
     proxy_port = proxy.server_address[1]
@@ -206,3 +208,64 @@ def test_connect_tunnel_allowlisted_relays_traffic(env_fixture):
         raw = b"".join(chunks).decode("utf-8")
         assert "200 OK" in raw
         assert "/tunneled" in raw
+
+
+def test_default_ports_block_connect_80_and_loopback_bypass():
+    tokens = BoxTokens(b"y" * 32)
+    upstream = ThreadingHTTPServer(("127.0.0.1", 0), _EchoHandler)
+    upstream_port = upstream.server_address[1]
+    _start_server(upstream)
+
+    config = BrokeredEgressConfig.from_env(
+        tokens,
+        environ={ALLOWED_HOSTS_ENV: "127.0.0.1,api.example.test"},
+    )
+    assert config.allowed_connect_ports == frozenset({443})
+    assert config.allowed_http_ports == frozenset({80, 443})
+
+    proxy = BoxEgressProxyServer(("127.0.0.1", 0), config)
+    proxy_port = proxy.server_address[1]
+    _start_server(proxy)
+    token, _ = tokens.mint("bx-1234abcd", "agent-a", run_id="run-1")
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", proxy_port, timeout=5)
+        try:
+            # CONNECT to port 80 must be rejected under default config
+            conn.request(
+                "CONNECT",
+                "api.example.test:80",
+                headers={"Proxy-Authorization": f"Bearer {token}"},
+            )
+            resp = conn.getresponse()
+            body = json.loads(resp.read().decode("utf-8"))
+            assert resp.status == 403
+            assert body["error"] == "connect_port_not_allowed"
+
+            # Plain HTTP to non-allowlisted loopback port must be rejected (no loopback bypass)
+            conn.request(
+                "GET",
+                f"http://127.0.0.1:{upstream_port}/ping",
+                headers={"Proxy-Authorization": f"Bearer {token}"},
+            )
+            resp = conn.getresponse()
+            body = json.loads(resp.read().decode("utf-8"))
+            assert resp.status == 403
+            assert body["error"] == "connect_port_not_allowed"
+
+            # CONNECT to non-allowlisted loopback port must be rejected (no loopback bypass)
+            conn.request(
+                "CONNECT",
+                f"127.0.0.1:{upstream_port}",
+                headers={"Proxy-Authorization": f"Bearer {token}"},
+            )
+            resp = conn.getresponse()
+            body = json.loads(resp.read().decode("utf-8"))
+            assert resp.status == 403
+            assert body["error"] == "connect_port_not_allowed"
+        finally:
+            conn.close()
+    finally:
+        proxy.shutdown()
+        proxy.server_close()
+        upstream.shutdown()
+        upstream.server_close()

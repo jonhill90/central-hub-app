@@ -36,7 +36,7 @@ describe('W58-S1a A11 governance proxy routes (unconfigured)', () => {
     expect(ch).toMatchObject({ agent_id: 'coder-a', channels: [], count: 0, configured: false })
 
     const st = await (await getEmergencyStop(req, ctx())).json()
-    expect(st).toMatchObject({ agent_id: 'coder-a', state: 'running', configured: false })
+    expect(st).toMatchObject({ agent_id: 'coder-a', state: 'unknown', configured: false })
   })
 
   it('returns 503 on mutations when loop-engine is unconfigured', async () => {

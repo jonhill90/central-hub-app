@@ -27,10 +27,13 @@ from urllib.parse import urlsplit
 from .box_auth import BoxTokenInvalid, BoxTokens
 
 ALLOWED_HOSTS_ENV = "HUB_BOX_ALLOWED_HOSTS"
+UPSTREAM_HEADERS_JSON_ENV = "HUB_BOX_EGRESS_UPSTREAM_HEADERS_JSON"
+UPSTREAM_HEADERS_FILE_ENV = "HUB_BOX_EGRESS_UPSTREAM_HEADERS_FILE"
 DEFAULT_TIMEOUT = 15.0
 MAX_BODY_BYTES = 10 * 1024 * 1024
 RELAY_CHUNK_BYTES = 65536
 RELAY_IDLE_SECONDS = 30.0
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 HOP_BY_HOP_HEADERS = frozenset({
     "connection",
@@ -99,6 +102,47 @@ def extract_box_token(headers: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _parse_header_scope_key(raw_key: str) -> tuple[str | None, str, int | None]:
+    """Parse an upstream_headers key: ``host``, ``scheme://host``, or ``scheme://host:port``."""
+    key = raw_key.strip().lower()
+    if not key:
+        return None, "", None
+    if "://" in key:
+        parsed = urlsplit(key)
+        scheme = parsed.scheme.lower()
+        host = (parsed.hostname or "").lower().rstrip(".")
+        port = parsed.port
+        return scheme if scheme in ("http", "https") else None, host, port
+    host = key.rstrip(".")
+    return None, host, None
+
+
+def _load_upstream_headers_from_env(environ: Mapping[str, str]) -> dict[str, dict[str, str]]:
+    raw_json = str(environ.get(UPSTREAM_HEADERS_JSON_ENV, "") or "").strip()
+    if not raw_json:
+        file_path = str(environ.get(UPSTREAM_HEADERS_FILE_ENV, "") or "").strip()
+        if file_path:
+            try:
+                with open(file_path, encoding="utf-8") as fh:
+                    raw_json = fh.read().strip()
+            except OSError as exc:
+                raise ValueError(f"failed to read {UPSTREAM_HEADERS_FILE_ENV}: {exc.__class__.__name__}") from None
+    if not raw_json:
+        return {}
+    try:
+        parsed = json.loads(raw_json)
+    except ValueError:
+        raise ValueError(f"{UPSTREAM_HEADERS_JSON_ENV} must be valid JSON") from None
+    if not isinstance(parsed, dict):
+        raise ValueError(f"{UPSTREAM_HEADERS_JSON_ENV} must be a JSON object mapping host to header dict")
+    out: dict[str, dict[str, str]] = {}
+    for raw_host, hdrs in parsed.items():
+        if not isinstance(raw_host, str) or not isinstance(hdrs, dict):
+            raise ValueError(f"{UPSTREAM_HEADERS_JSON_ENV} entries must map host string to header object")
+        out[raw_host] = {str(k): str(v) for k, v in hdrs.items()}
+    return out
+
+
 @dataclass(frozen=True)
 class BrokeredEgressConfig:
     """Runtime configuration for `BoxEgressProxyServer`."""
@@ -107,16 +151,24 @@ class BrokeredEgressConfig:
     allowed_hosts: frozenset[str] = field(default_factory=frozenset)
     upstream_headers: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     allowed_connect_ports: frozenset[int] = field(default_factory=lambda: frozenset({443}))
+    allowed_http_ports: frozenset[int] = field(default_factory=lambda: frozenset({80, 443}))
     timeout: float = DEFAULT_TIMEOUT
     max_body_bytes: int = MAX_BODY_BYTES
 
     def __post_init__(self) -> None:
         norm_hosts = frozenset(h.strip().lower().rstrip(".") for h in self.allowed_hosts if h.strip())
         norm_headers: dict[str, dict[str, str]] = {}
-        for host, hdrs in self.upstream_headers.items():
-            key = host.strip().lower().rstrip(".")
-            if key:
-                norm_headers[key] = {str(k): str(v) for k, v in hdrs.items()}
+        for raw_key, hdrs in self.upstream_headers.items():
+            scheme, host, port = _parse_header_scope_key(str(raw_key))
+            if not host:
+                continue
+            if scheme is not None and port is not None:
+                norm_key = f"{scheme}://{host}:{port}"
+            elif scheme is not None:
+                norm_key = f"{scheme}://{host}"
+            else:
+                norm_key = host
+            norm_headers[norm_key] = {str(k): str(v) for k, v in hdrs.items()}
         object.__setattr__(self, "allowed_hosts", norm_hosts)
         object.__setattr__(self, "upstream_headers", norm_headers)
 
@@ -127,24 +179,64 @@ class BrokeredEgressConfig:
         environ: Mapping[str, str] | None = None,
         *,
         upstream_headers: Mapping[str, Mapping[str, str]] | None = None,
+        allowed_connect_ports: frozenset[int] | None = None,
+        allowed_http_ports: frozenset[int] | None = None,
         timeout: float = DEFAULT_TIMEOUT,
         max_body_bytes: int = MAX_BODY_BYTES,
     ) -> BrokeredEgressConfig:
         env = os.environ if environ is None else environ
         allowed = parse_allowed_hosts(env.get(ALLOWED_HOSTS_ENV))
-        return cls(
-            box_tokens=box_tokens,
-            allowed_hosts=allowed,
-            upstream_headers=upstream_headers or {},
-            timeout=timeout,
-            max_body_bytes=max_body_bytes,
+        resolved_headers = (
+            upstream_headers
+            if upstream_headers is not None
+            else _load_upstream_headers_from_env(env)
         )
+        kwargs: dict[str, Any] = {
+            "box_tokens": box_tokens,
+            "allowed_hosts": allowed,
+            "upstream_headers": resolved_headers,
+            "timeout": timeout,
+            "max_body_bytes": max_body_bytes,
+        }
+        if allowed_connect_ports is not None:
+            kwargs["allowed_connect_ports"] = allowed_connect_ports
+        if allowed_http_ports is not None:
+            kwargs["allowed_http_ports"] = allowed_http_ports
+        return cls(**kwargs)
 
     def is_host_allowed(self, host: str) -> bool:
         return host.strip().lower().rstrip(".") in self.allowed_hosts
 
-    def headers_for_host(self, host: str) -> dict[str, str]:
-        return dict(self.upstream_headers.get(host.strip().lower().rstrip("."), {}))
+    def headers_for_host(
+        self,
+        host: str,
+        scheme: str = "https",
+        port: int | None = None,
+    ) -> dict[str, str]:
+        """Return brokered upstream headers strictly scoped to ``(scheme, host, port)``.
+
+        Bare host keys (``"api.example.test"``) are treated as HTTPS port 443 only
+        (except loopback hosts used by local unit test harnesses).
+        """
+        norm_host = host.strip().lower().rstrip(".")
+        norm_scheme = scheme.strip().lower()
+        effective_port = port if port is not None else (443 if norm_scheme == "https" else 80)
+
+        exact = self.upstream_headers.get(f"{norm_scheme}://{norm_host}:{effective_port}")
+        if exact is not None:
+            return dict(exact)
+        default_port = 443 if norm_scheme == "https" else 80
+        if effective_port == default_port:
+            scheme_match = self.upstream_headers.get(f"{norm_scheme}://{norm_host}")
+            if scheme_match is not None:
+                return dict(scheme_match)
+        bare = self.upstream_headers.get(norm_host)
+        if bare is not None:
+            if norm_host in LOOPBACK_HOSTS:
+                return dict(bare)
+            if norm_scheme == "https" and effective_port == 443:
+                return dict(bare)
+        return {}
 
 
 def _parse_connect_target(target: str) -> tuple[str, int]:
@@ -256,7 +348,7 @@ class BoxEgressHandler(BaseHTTPRequestHandler):
             return
         if not self._check_allowlist(host, claims):
             return
-        if port not in self._config.allowed_connect_ports and host not in ("127.0.0.1", "localhost", "::1"):
+        if port not in self._config.allowed_connect_ports:
             self._send_json(403, {"error": "connect_port_not_allowed", "port": port})
             return
         try:
@@ -307,6 +399,9 @@ class BoxEgressHandler(BaseHTTPRequestHandler):
             return
 
         port = split.port or (443 if scheme == "https" else 80)
+        if port not in self._config.allowed_http_ports:
+            self._send_json(403, {"error": "connect_port_not_allowed", "port": port})
+            return
         target_path = split.path or "/"
         if split.query:
             target_path = f"{target_path}?{split.query}"
@@ -319,12 +414,16 @@ class BoxEgressHandler(BaseHTTPRequestHandler):
             upstream_headers[key] = value
         upstream_headers["Host"] = f"{host}:{port}" if split.port else host
 
-        # Inject brokered upstream headers strictly outside the sandbox for allowlisted host.
+        # Inject brokered upstream headers strictly outside the sandbox for matching (scheme, host, port).
         # Never leak brokered secrets over cleartext HTTP to non-loopback hosts.
-        injected = self._config.headers_for_host(host)
-        if injected and scheme != "https" and host not in ("127.0.0.1", "localhost", "::1"):
-            self._send_json(403, {"error": "https_required_for_brokered_secret", "host": host})
-            return
+        if scheme != "https" and host not in LOOPBACK_HOSTS:
+            if (
+                self._config.headers_for_host(host, scheme="https", port=443)
+                or self._config.headers_for_host(host, scheme=scheme, port=port)
+            ):
+                self._send_json(403, {"error": "https_required_for_brokered_secret", "host": host})
+                return
+        injected = self._config.headers_for_host(host, scheme=scheme, port=port)
         for key, value in injected.items():
             upstream_headers[key] = value
 

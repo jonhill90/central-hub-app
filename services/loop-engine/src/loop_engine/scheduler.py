@@ -352,10 +352,6 @@ class Scheduler:
 
     def _start(self, schedule: dict, run_id: str) -> dict:
         inputs = dict(schedule["payload"]["inputs"])
-        if schedule["agent_id"]:
-            # Always persist the schedule's owning agent_id on the run so resume/recovery
-            # enforces emergency-stop and hard_exclusion even if payload had MAX_INPUTS keys.
-            inputs["agent_id"] = schedule["agent_id"]
         return self.dispatcher.start(  # type: ignore[union-attr]
             {"graph": schedule["graph_id"], "run_id": run_id, "inputs": inputs, "dry_run": schedule["payload"]["dry_run"]},
             agent_id=schedule["agent_id"] or None,

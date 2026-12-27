@@ -651,14 +651,24 @@ export function PackWidgetBlock({
   const packName = livePack?.name ?? String(p.packName || packId)
   const title = String(p.title || liveSpec?.title || `${packName}: ${widgetId}`)
   const description = String(p.description || '')
-  const resolvedSource = livePack ? source : 'pack-manifests'
+  const isCatalogUnavailable = !initialPacks && source === 'unavailable' && !livePack
+  const resolvedSource = livePack ? source : isCatalogUnavailable ? 'unavailable' : 'pack-manifests'
   const telemetry = normalizePackTelemetry(livePack, resolvedSource)
-  const freshness = computeTelemetryFreshness(
-    telemetry,
-    Boolean(livePack?.measured),
-    livePack?.status || 'manifest_ready',
-    nowMs ?? tickNow,
-  )
+  const freshness = isCatalogUnavailable
+    ? {
+        label: 'error',
+        modeLabel: 'error' as const,
+        isLive: false,
+        isStale: true,
+        expiresAtMs: null,
+        detail: 'Failed to load /api/v1/packs/widgets.',
+      }
+    : computeTelemetryFreshness(
+        telemetry,
+        Boolean(livePack?.measured),
+        livePack?.status || 'manifest_ready',
+        nowMs ?? tickNow,
+      )
   const KindIcon = KIND_ICONS[kind]
 
   useEffect(() => {

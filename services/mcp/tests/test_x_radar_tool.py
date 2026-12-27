@@ -10,7 +10,8 @@ def test_x_distill_disabled_by_default(monkeypatch) -> None:
     assert x_radar.enabled() is False
     monkeypatch.setenv(x_radar.ENABLED_ENV, "1")
     assert x_radar.enabled() is True
-    assert "x_distill" not in profile.LEAN_TOOL_SET
+    # W61 (F-06): x_distill is now intentionally included in the curated LEAN_TOOL_SET (<= 20 tools).
+    assert "x_distill" in profile.LEAN_TOOL_SET
 
 
 def test_x_distill_list_and_ingest_routing(monkeypatch) -> None:

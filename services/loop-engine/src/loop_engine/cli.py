@@ -866,7 +866,8 @@ def _serve(args: argparse.Namespace) -> int:
                     limit,
                     # Spec 0040: live runs only when asked for, through the workbench and /chat's own policy gate.
                     live=WorkbenchLive(workbench, factory, chat.gate, facts_factory=facts, repo_gate=repo_gate,
-                                       connectors=ConnectorExecutor(vault=vault)) if live_on else None,
+                                       connectors=ConnectorExecutor(vault=vault),
+                                       governance_factory=agent_governance) if live_on else None,
                     pressure=linux_probes() if gate else None,
                     reclaim_probes=linux_reclaim_probes(),
                     runtime_facts=facts,

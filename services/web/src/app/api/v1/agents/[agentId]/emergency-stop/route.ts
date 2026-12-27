@@ -25,7 +25,7 @@ export async function GET(
   const env = process.env
   if (!configured(env)) {
     return NextResponse.json(
-      { agent_id: agentId, state: 'running', halted_boxes: 0, configured: false },
+      { agent_id: agentId, state: 'unknown', halted_boxes: 0, configured: false },
       { status: 200, headers: { 'cache-control': 'no-store' } },
     )
   }

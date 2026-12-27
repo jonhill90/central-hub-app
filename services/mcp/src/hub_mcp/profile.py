@@ -20,8 +20,9 @@ PROFILE_ENV = "HUB_MCP_PROFILE"
 DEFAULT_PROFILE = "full"
 VALID_PROFILES = frozenset({"full", "lean"})
 
-# Curated core set of 15 high-frequency tools registered on hub-mcp covering
-# orient, fact graph/ontology, RAG/notebook, loops, work board, and dynamic pack gateway.
+# Curated core set of 20 high-frequency tools registered on hub-mcp covering
+# orient, fact graph/ontology, RAG/notebook, loops, work board, trust/brain/radar/box,
+# and dynamic pack gateway. (15 default tools when opt-in flags are unset; <= 20 total.)
 LEAN_TOOLS: tuple[str, ...] = (
     "hub_orient",
     "graph_query",
@@ -38,6 +39,11 @@ LEAN_TOOLS: tuple[str, ...] = (
     "work_claim",
     "gateway_list_tools",
     "gateway_invoke",
+    "trust_ledger",
+    "brain_search",
+    "brain_radar",
+    "x_distill",
+    "box_delegate",
 )
 
 LEAN_TOOL_SET: frozenset[str] = frozenset(LEAN_TOOLS)

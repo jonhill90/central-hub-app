@@ -172,10 +172,17 @@ def test_end_to_end_brokered_egress_negative_security_checks():
     upstream_port = upstream.server_address[1]
     _serve_bg(upstream)
 
-    config = BrokeredEgressConfig.from_env(
+    base_config = BrokeredEgressConfig.from_env(
         tokens,
         environ={ALLOWED_HOSTS_ENV: "127.0.0.1"},
-        upstream_headers={"127.0.0.1": {"Authorization": f"Bearer {UPSTREAM_SECRET}"}},
+        upstream_headers={f"http://127.0.0.1:{upstream_port}": {"Authorization": f"Bearer {UPSTREAM_SECRET}"}},
+    )
+    config = BrokeredEgressConfig(
+        box_tokens=base_config.box_tokens,
+        allowed_hosts=base_config.allowed_hosts,
+        upstream_headers=base_config.upstream_headers,
+        allowed_connect_ports=base_config.allowed_connect_ports,
+        allowed_http_ports=frozenset({80, 443, upstream_port}),
     )
     proxy = BoxEgressProxyServer(("127.0.0.1", 0), config)
     proxy_port = proxy.server_address[1]

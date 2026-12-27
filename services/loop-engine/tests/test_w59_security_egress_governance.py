@@ -299,9 +299,16 @@ def test_egress_proxy_enforces_scope_per_box_hosts_and_basic_auth() -> None:
     upstream_port = upstream.server_address[1]
     threading.Thread(target=upstream.serve_forever, daemon=True).start()
 
-    config = BrokeredEgressConfig.from_env(
+    base_config = BrokeredEgressConfig.from_env(
         tokens,
         environ={ALLOWED_HOSTS_ENV: "127.0.0.1,localhost"},
+    )
+    config = BrokeredEgressConfig(
+        box_tokens=base_config.box_tokens,
+        allowed_hosts=base_config.allowed_hosts,
+        upstream_headers=base_config.upstream_headers,
+        allowed_connect_ports=base_config.allowed_connect_ports,
+        allowed_http_ports=frozenset({80, 443, upstream_port}),
     )
     proxy = BoxEgressProxyServer(("127.0.0.1", 0), config)
     proxy_port = proxy.server_address[1]

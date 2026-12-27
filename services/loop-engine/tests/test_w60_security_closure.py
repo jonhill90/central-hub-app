@@ -404,10 +404,22 @@ def test_schedule_with_max_inputs_cannot_drop_agent_id(tmp_path: Path) -> None:
         "agent_id": "agent-w60",
         "payload": {"inputs": full_inputs, "dry_run": True},
     }
-    # Adding schedule's agent_id exceeds MAX_INPUTS, so the run is refused rather than persisted without agent_id
+    # F-09 (W61): agent_id is passed explicitly to Dispatcher.start(..., agent_id=...)
+    # rather than stuffed as a 33rd key into inputs, so a 32-input schedule succeeds
+    # while still enforcing governance on agent_id.
+    res = scheduler._start(fake_schedule, "run-full-inputs")
+    assert res["status"] == "RUNNING"
+    dispatcher.join(5.0)
+
+    gov = AgentGovernanceStore(gov_path)
+    try:
+        gov.set_stop_state("agent-w60", "quarantined", actor="tester")
+    finally:
+        gov.close()
     with pytest.raises(DispatchRefused) as exc_info:
-        scheduler._start(fake_schedule, "run-full-inputs")
-    assert exc_info.value.status == 400
+        scheduler._start(fake_schedule, "run-full-inputs-blocked")
+    assert exc_info.value.status == 409
+    assert exc_info.value.extra.get("agent_id") == "agent-w60"
 
 
 def test_entrypoint_heartbeat_bypasses_proxy_and_exec_mode_injects_proxy_auth(tmp_path: Path) -> None:
@@ -547,6 +559,8 @@ def test_entrypoint_rewritten_http_proxy_e2e_with_box_egress_proxy(tmp_path: Pat
         tokens,
         environ={ALLOWED_HOSTS_ENV: "127.0.0.1"},
         upstream_headers={"127.0.0.1": {"Authorization": "Bearer brokered-upstream-token"}},
+        allowed_connect_ports=frozenset({upstream_port}),
+        allowed_http_ports=frozenset({upstream_port}),
     )
     proxy = BoxEgressProxyServer(("127.0.0.1", 0), config)
     proxy_port = proxy.server_address[1]

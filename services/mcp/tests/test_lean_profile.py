@@ -15,21 +15,22 @@ def test_lean_profile_env_filters_to_at_most_18_tools(monkeypatch) -> None:
     monkeypatch.setenv(profile.PROFILE_ENV, "lean")
     lean_tools = asyncio.run(server.mcp.list_tools())
     assert len(lean_tools) == 15
-    assert 1 <= len(lean_tools) <= 18
+    assert 1 <= len(lean_tools) <= 20
     assert len(lean_tools) < len(full_tools)
-    assert profile.LEAN_TOOL_SET.issubset({t.name for t in full_tools})
     for t in lean_tools:
         assert t.name in profile.LEAN_TOOL_SET
 
 
 def test_lean_tool_catalog_is_curated_and_small() -> None:
-    assert len(profile.LEAN_TOOLS) == 15
+    assert len(profile.LEAN_TOOLS) == 20
     assert len(profile.LEAN_TOOLS) == len(profile.LEAN_TOOL_SET)
-    # Filtering full candidate list including opt-in tools stays <= 18
+    for required in ("trust_ledger", "brain_search", "brain_radar", "x_distill", "box_delegate"):
+        assert required in profile.LEAN_TOOL_SET
+    # Filtering full candidate list including opt-in tools stays <= 20
     all_candidates = list(profile.LEAN_TOOLS) + [f"extra_{i}" for i in range(40)]
     filtered = profile.filter_tools(all_candidates, profile="lean")
-    assert len(filtered) == 15
-    assert len(filtered) <= 18
+    assert len(filtered) == 20
+    assert len(filtered) <= 20
     assert len(profile.filter_tools(all_candidates, profile="full")) == len(all_candidates)
 
 

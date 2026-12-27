@@ -554,7 +554,7 @@ export function ScreensWallWidget({ title = 'Screens Wall' }: { title?: string }
               <iframe
                 title={`${String(expandedScreen.agentName ?? expandedScreen.laneLabel ?? 'Screen')} stream`}
                 src={expandedEmbedUrl}
-                sandbox="allow-scripts allow-same-origin"
+                sandbox="allow-scripts allow-forms"
                 loading="lazy"
                 className="h-80 w-full rounded border border-[var(--border)] bg-[var(--bg)]"
               />

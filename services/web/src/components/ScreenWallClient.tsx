@@ -381,7 +381,7 @@ export function ScreenWallClient({ initialData }: ScreenWallClientProps) {
               <iframe
                 title={`${expandedTile.agentName} live stream`}
                 src={expandedEmbedUrl}
-                sandbox="allow-scripts allow-same-origin"
+                sandbox="allow-scripts allow-forms"
                 loading="lazy"
                 style={{
                   width: '100%',

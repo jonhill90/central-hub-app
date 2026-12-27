@@ -293,7 +293,7 @@ export const defaultScreenPacksAdapter: ScreenSourceAdapter = {
   id: 'screen-packs',
   async probe(baseUrl, fetcher, env) {
     if (!baseUrl) return []
-    const res = await fetcher(`${baseUrl}/api/v1/packs`, {
+    const res = await fetcher(`${baseUrl}/api/v1/packs/widgets`, {
       method: 'GET',
       headers: loopEngineHeaders(env),
       cache: 'no-store',
@@ -339,15 +339,35 @@ export const defaultScreenPacksAdapter: ScreenSourceAdapter = {
             : ''
       if (coreSlot !== 'screen-provider' && !SCREEN_PROVIDER_IDS.has(packId)) continue
 
+      const telemetry =
+        pack.telemetry && typeof pack.telemetry === 'object'
+          ? (pack.telemetry as Record<string, unknown>)
+          : null
+      const telemetryActive =
+        telemetry !== null &&
+        (isActiveSessionRecord(telemetry) ||
+          ['connected', 'ok'].includes(String(telemetry.status ?? '').toLowerCase()))
+
       const sessionsRaw = Array.isArray(pack.sessions) ? pack.sessions : null
       const activeSessions: Array<Record<string, unknown>> = sessionsRaw
         ? sessionsRaw.filter(
             (s): s is Record<string, unknown> =>
               Boolean(s && typeof s === 'object' && isActiveSessionRecord(s as Record<string, unknown>)),
           )
-        : isActiveSessionRecord(pack)
-          ? [pack]
-          : []
+        : telemetryActive && telemetry
+          ? [
+              {
+                ...telemetry,
+                title: typeof pack.name === 'string' ? pack.name : packId,
+                preview_lines:
+                  typeof telemetry.summary === 'string'
+                    ? [telemetry.summary]
+                    : [`provider: ${packId}`, `status: ${String(telemetry.status ?? 'live')}`],
+              },
+            ]
+          : isActiveSessionRecord(pack)
+            ? [pack]
+            : []
 
       if (activeSessions.length === 0) continue
 

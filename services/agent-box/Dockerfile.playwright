@@ -1,6 +1,6 @@
 # The agent box with headless Playwright Chromium (spec 0109, runtime #3):
 # Companion image to Dockerfile adding headless Chromium for automated UI done-gate verification
-# (scripts/agent-box-ui-gate.mjs) inside an isolated, non-root, read-only-rootfs-compatible box.
+# (/usr/local/bin/agent-box-ui-gate) inside an isolated, non-root, read-only-rootfs-compatible box.
 # Base image digest matches Dockerfile (spec 0004 rule 4). No secret is baked in.
 FROM docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c
 
@@ -14,7 +14,7 @@ RUN set -eux; \
         libdrm2 libgbm1 libgtk-3-0 libnspr4 libnss3 libxcomposite1 \
         libxdamage1 libxfixes3 libxkbcommon0 libxrandr2 fonts-liberation; \
     mkdir -p "${PLAYWRIGHT_BROWSERS_PATH}"; \
-    python3 -m pip install --no-cache-dir playwright; \
+    python3 -m pip install --no-cache-dir playwright==1.52.0; \
     python3 -m playwright install chromium; \
     chmod -R a+rX "${PLAYWRIGHT_BROWSERS_PATH}"; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb /root/.cache; \
@@ -25,6 +25,7 @@ RUN set -eux; \
     chmod 0755 /var/run/secrets/central-hub
 
 COPY --chmod=0755 agent-box-entrypoint.sh /usr/local/bin/agent-box-entrypoint
+COPY --chmod=0755 agent-box-ui-gate.py /usr/local/bin/agent-box-ui-gate
 
 # HOME is the workspace, so git, ssh, and Chromium profile files stay off the read-only rootfs.
 ENV HOME=/workspace \

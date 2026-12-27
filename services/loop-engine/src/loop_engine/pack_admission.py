@@ -103,20 +103,34 @@ _METADATA_HOSTS: frozenset[str] = frozenset({
 })
 
 
+_METADATA_IPS = frozenset({
+    ipaddress.ip_address("169.254.169.254"),
+    ipaddress.ip_address("fd00:ec2::254"),
+})
+_NUMERIC_LABEL_RE = re.compile(r"^(?:0x[0-9a-f]+|0[0-7]+|[0-9]+)$")
+
+
 def is_safe_probe_url(url: str) -> bool:
-    """Reject cloud metadata endpoints, obfuscated numeric IPs, and link-local addresses (SSRF guard)."""
+    """Reject cloud metadata endpoints, obfuscated numeric/octal/hex IPs, and link-local addresses (SSRF guard)."""
     parsed = urllib.parse.urlsplit(url)
     host = (parsed.hostname or "").strip().lower().rstrip(".")
     if not host:
         return False
     if host in _METADATA_HOSTS:
         return False
-    # Reject integer/hex/octal obfuscated IPv4 hostnames (e.g. 2852039166 or 0xa9fea9fe).
-    if host.isdigit() or host.startswith("0x"):
-        return False
+    # Reject single-integer/hex or dotted-octal/hex obfuscated IPv4 hostnames.
+    labels = host.split(".")
+    if all(_NUMERIC_LABEL_RE.match(lbl) for lbl in labels):
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            return False
+        if ip in _METADATA_IPS or ip.is_link_local or ip.is_unspecified:
+            return False
+        return True
     try:
         ip = ipaddress.ip_address(host)
-        if ip.is_link_local or ip.is_unspecified:
+        if ip in _METADATA_IPS or ip.is_link_local or ip.is_unspecified:
             return False
     except ValueError:
         pass

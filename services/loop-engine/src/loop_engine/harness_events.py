@@ -429,7 +429,7 @@ class HarnessEventsStore:
             event_rows = list(
                 reversed(
                     self._conn.execute(
-                        "SELECT * FROM harness_events ORDER BY occurred_at DESC, recorded_at DESC, rowid DESC LIMIT ?",
+                        "SELECT * FROM harness_events ORDER BY recorded_at DESC, rowid DESC LIMIT ?",
                         (fetch_limit,),
                     ).fetchall()
                 )
@@ -473,15 +473,10 @@ class HarnessEventsStore:
             else:
                 has_newer_arrival = any(
                     ev["event_id"] != ack["last_event_id"]
-                    and (ev["recorded_at"] > ack["acked_at"] or ev["occurred_at"] > ack["acked_at"])
+                    and ev["recorded_at"] > ack["acked_at"]
                     for ev in external_events
                 )
-                if has_newer_arrival:
-                    needs_ack = True
-                elif ack["last_event_id"] and last_external is not None and last_external["event_id"] == ack["last_event_id"]:
-                    needs_ack = False
-                else:
-                    needs_ack = False
+                needs_ack = has_newer_arrival
 
             if needs_ack:
                 needs_ack_count += 1

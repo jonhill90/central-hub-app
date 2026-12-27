@@ -1,7 +1,7 @@
 ---
 id: D-0045
 kind: adr
-title: Security and prod hardening for graphs RBAC, emergency-stop honesty, egress, and PG parity
+title: Security and prod hardening for egress and PG X Radar
 status: proposed
 date: 2026-12-27
 created: 2026-12-27
@@ -15,7 +15,7 @@ superseded-by:
 revisit-when: graph authoring moves to per-graph fine-grained ACLs or emergency-stop state is cached in a replicated read store
 ---
 
-# Security and prod hardening for graphs RBAC, emergency-stop honesty, egress, and PG parity
+# Security and prod hardening for egress and PG X Radar
 
 ## Context and Problem Statement
 

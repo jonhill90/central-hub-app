@@ -62,11 +62,13 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Required files exist
         run: |
-          for f in AGENTS.md README.md docs/README.md docs/PRD.md docs/glossary.md docs/reference/web-app.md docs/standards/README.md docs/standards/0001-components.md docs/reference/images/build.py docs/specs/0001-screen-shell-and-catalog.md docs/decisions/README.md docs/decisions/CORRECTIONS.md services/web/package.json services/mcp/pyproject.toml services/loop-engine/pyproject.toml; do
+          for f in AGENTS.md CODEX.md glossary.yaml README.md docs/README.md docs/PRD.md docs/glossary.md docs/architecture/central-hub.likec4 docs/reference/web-app.md docs/standards/README.md docs/standards/0001-components.md docs/reference/images/build.py docs/specs/0001-screen-shell-and-catalog.md docs/decisions/README.md docs/decisions/CORRECTIONS.md services/web/package.json services/mcp/pyproject.toml services/loop-engine/pyproject.toml; do
             test -f "$f" || { echo "missing $f"; exit 1; }
           done
       - name: Relative links in markdown resolve
         run: scripts/check-links.py
+      - name: CODEX.md, preferences.yaml slice, glossary.yaml, and D-0013 leak guard
+        run: python3 scripts/codex_lint.py
       - name: Docs follow doc-standards (front matter, sections, MADR 4 ADRs, decisions index; docs/README.md)
         run: python3 scripts/check_docs.py
       - name: ADR guards (retired IDs, slug-title, decision refs, services/ staleness)
@@ -837,3 +839,31 @@ jobs:
           }))
           PY
           ' _ "$RUNNER_TEMP"
+  arch-guards:
+    # Wave 42 (SPEC-0106, D-0029): static architecture boundary guards, codex/glossary linter, and LikeC4 validation.
+    # All external tools are CI-only with zero runtime coupling (docs/standards/0001-components.md).
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: 0.10.10
+          enable-cache: true
+      - name: CODEX.md, preferences.yaml slice, glossary.yaml, and D-0013 leak guard
+        run: python3 scripts/codex_lint.py
+      - name: Frontend module boundary guard (dependency-cruiser)
+        run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/depcruise" dependency-cruiser@18.9.1 typescript@5.9.3 --silent
+          cd services/web
+          out="$("$RUNNER_TEMP/depcruise/node_modules/.bin/depcruise" --config .dependency-cruiser.cjs --ts-config tsconfig.json src)"
+          echo "$out"
+          echo "$out" | grep -qE '[1-9][0-9]* modules' || { echo "dependency-cruiser cruised 0 modules"; exit 1; }
+      - name: Python module boundary guard (import-linter)
+        run: PYTHONPATH=services/loop-engine/src uvx --from import-linter==2.17 lint-imports --config services/loop-engine/.importlinter
+      - name: LikeC4 architecture model validation
+        run: npx --yes likec4@1.61.1 validate docs/architecture

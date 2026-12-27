@@ -1,0 +1,104 @@
+// Public-safe C4 architecture model for Central Hub (D-0013 compliant).
+// Zero private hostnames, IPs, secrets, or local paths.
+
+specification {
+  element actor {
+    style {
+      shape person
+    }
+  }
+  element system
+  element container
+  element datastore {
+    style {
+      shape storage
+    }
+  }
+  element external
+}
+
+model {
+  operator = actor 'Operator' {
+    description 'Human operator using the Central Hub web cockpit over HTTPS.'
+  }
+
+  centralHub = system 'Central Hub' {
+    description 'Modular web cockpit, MCP gateway, and checkpointed loop execution runtime.'
+
+    web = container 'Web Cockpit (services/web)' {
+      description 'Next.js UI, Studio Mode inline widget grid, and /api/v1 facade behind src/lib/hub.ts.'
+      technology 'Next.js / TypeScript'
+    }
+
+    loopEngine = container 'Loop Engine (services/loop-engine)' {
+      description 'HTTP control API, checkpointed loop runner, scheduler, preferences ledger, and intake queue.'
+      technology 'Python / stdlib + psycopg'
+    }
+
+    hubMcp = container 'Hub MCP (services/mcp)' {
+      description 'Read-only-by-default MCP server with OAuth/OIDC verification and optional admin-gated loop tools.'
+      technology 'Python / MCP SDK'
+    }
+
+    postgres = datastore 'PostgreSQL 16 (facts-db)' {
+      description 'Bi-temporal fact graph, runtime facts, loop checkpoints, task board, and synergy leases.'
+      technology 'PostgreSQL 16'
+    }
+
+    qdrant = datastore 'Qdrant Vector Index' {
+      description 'Dense vector index backing hybrid retrieval and portable memory snapshots.'
+      technology 'Qdrant'
+    }
+
+    agentBox = container 'Agent Box Job (services/agent-box)' {
+      description 'Sandboxed non-root Kubernetes Job executing bounded tool runs with no inbound access to loop-engine.'
+      technology 'Debian slim container'
+    }
+
+    workstationBridge = container 'Workstation Bridge' {
+      description 'Outbound-polling agy acp bridge draining harness jobs with zero inbound listening ports.'
+      technology 'Python / ACP'
+    }
+
+    localGpu = external 'Local GPU Endpoint' {
+      description 'Open-weight inference endpoint for dense embeddings and System-1 pre-triage.'
+      technology 'OpenAI-compatible HTTPS'
+    }
+
+    integrationPacks = external 'Integration Packs (85/15 Dual-Unlock)' {
+      description '19 modular integration packs providing read-only telemetry widgets and scoped adapters.'
+      technology 'Pack manifests & HTTPS APIs'
+    }
+  }
+
+  // Context and container relationships
+  operator -> centralHub.web 'Uses cockpit and Studio Mode' 'HTTPS'
+  operator -> centralHub.hubMcp 'Connects approved MCP clients' 'OAuth PKCE / HTTPS'
+
+  centralHub.web -> centralHub.loopEngine 'Controls runs, workbench, and preferences' 'HTTP API + token'
+  centralHub.web -> centralHub.postgres 'Reads bi-temporal facts and run history' 'SQL (read-only)'
+  centralHub.web -> centralHub.integrationPacks 'Reads pack telemetry widgets' 'HTTP / manifests'
+
+  centralHub.hubMcp -> centralHub.loopEngine 'Invokes gated loop and synergy tools' 'HTTP API + actor header'
+  centralHub.hubMcp -> centralHub.postgres 'Reads bi-temporal facts and loop schema' 'SQL (read-only)'
+
+  centralHub.loopEngine -> centralHub.postgres 'Writes checkpoints, tasks, leases, and runtime facts' 'SQL (schema loop)'
+  centralHub.loopEngine -> centralHub.qdrant 'Stores and queries retrieval vectors' 'HTTP'
+  centralHub.loopEngine -> centralHub.agentBox 'Creates sandboxed execution Jobs' 'Kubernetes API'
+  centralHub.loopEngine -> centralHub.localGpu 'Requests embeddings and System-1 triage' 'HTTPS'
+  centralHub.loopEngine -> centralHub.integrationPacks 'Polls enabled pack adapters' 'HTTPS'
+
+  centralHub.workstationBridge -> centralHub.loopEngine 'Polls and reports harness jobs outbound' 'HTTPS worker route'
+}
+
+views {
+  view context of centralHub {
+    title 'Central Hub — Context View'
+    include operator, centralHub, centralHub.localGpu, centralHub.integrationPacks
+  }
+
+  view containers of centralHub {
+    title 'Central Hub — Container View'
+    include *
+  }
+}

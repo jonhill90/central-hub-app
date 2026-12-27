@@ -1,0 +1,22 @@
+[importlinter]
+root_package = loop_engine
+
+[importlinter:contract:domain-no-api-or-cli]
+name = Domain, store, and adapter modules must not import API or CLI entrypoints
+type = forbidden
+source_modules =
+    loop_engine.glossary
+    loop_engine.preferences
+    loop_engine.checkpoint
+    loop_engine.schema
+    loop_engine.validator
+    loop_engine.work_store
+    loop_engine.intake
+    loop_engine.agy_adapter
+    loop_engine.pack_telemetry
+    loop_engine.signals
+    loop_engine.leases
+    loop_engine.handoffs
+forbidden_modules =
+    loop_engine.api
+    loop_engine.cli

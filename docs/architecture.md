@@ -18,7 +18,7 @@ Platform boundaries verified as of `2026-12-23`: Hermes Agent runs authoritative
 
 ![The three services and what they use: a person reaches the web cockpit, an agent reaches hub-mcp's 39 tools (25 read-only, 14 admin-gated), both reach loop-engine only through its HTTP API, the stores below are the platform's, and the VPS is reached via vps-egress](reference/images/central-hub-app-overview.svg)
 
-The drawings on this page come from [`reference/images/build.py`](reference/images/README.md); the Mermaid diagrams below hold the full detail.
+The drawings on this page come from [`reference/images/build.py`](reference/images/README.md); the zoomable C4 model lives at [`architecture/central-hub.likec4`](architecture/central-hub.likec4) (validated in CI by `likec4`), and the Mermaid diagrams below hold the full detail.
 
 ## Data flow
 

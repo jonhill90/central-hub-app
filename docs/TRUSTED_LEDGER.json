@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "updated_at_utc": "2026-12-27T09:12:00Z",
+  "updated_at_utc": "2026-12-27T19:41:00Z",
   "subsystems": [
     {
       "id": "hub-mcp-routes",
@@ -76,12 +76,12 @@
     },
     {
       "id": "hub-brain-recall",
-      "status": "UNVERIFIED",
-      "audited_at_utc": null,
+      "status": "TRUSTED",
+      "audited_at_utc": "2026-12-27T19:41:00Z",
       "ttl_hours": 168,
-      "proof_cmd": "pytest services/loop-engine/tests -k brain -q",
-      "last_exit_code": null,
-      "provenance": "W52 prebuild pending merge (prebuild/w52-hub-brain 0a0d8da)"
+      "proof_cmd": "PYTHONPATH=services/loop-engine/src python3 -m pytest services/loop-engine/tests/test_hub_brain.py -q",
+      "last_exit_code": 0,
+      "provenance": "W61-S1a measured live pytest PASS (services/loop-engine/tests/test_hub_brain.py)"
     },
     {
       "id": "c1-gitops-sync",

@@ -335,7 +335,7 @@ from .skill_distill import distill_run, redact_tainted_lessons, verify_candidate
 from .graph_analyze import MAX_DEPTH, MAX_HOPS, blast_radius, contradictions, neighbors, shortest_path
 from .ontology import GRADE_NAMES, ONTOLOGY, looks_like_a_credential, projection_status
 from . import secret_vault
-from .trust_ledger import evaluate_ledger, load_ledger
+from .trust_ledger import _default_ledger_path as _default_trust_ledger_path, evaluate_ledger, load_ledger
 from .hub_brain import HubBrain, resolve_brain_db_path, resolve_brain_roots
 from .tool_sanitizer import sanitize_payload
 from .x_radar import XRadarStore, distill_x_item
@@ -419,6 +419,7 @@ from .harness_dispatch import (
 from .capability_gaps import CapabilityGapInvalid, CapabilityGapStore
 from .box_exec import BoxExecForbidden, BoxExecInvalid, BoxExecStore, execute_box_command
 from .harness_events import HarnessEventInvalid, HarnessEventsStore
+from .screen_takeovers import PgScreenTakeoverStore, ScreenTakeoverInvalid, ScreenTakeoverStore
 from .graph_replay import build_demo_wave_replay, build_run_replay
 from .wave_spans import get_wave_spans_summary, record_wave_span
 from .scheduler import Scheduler, SchedulerOff, check_schedule_id
@@ -671,6 +672,10 @@ def _mcp_route_allowed(method: str, parts: list[str]) -> tuple[bool, bool]:
     if parts == ["api", "v1", "radar", "x", "ingest"] and method == "POST":
         return True, True
     if len(parts) == 6 and parts[:4] == ["api", "v1", "radar", "x"] and parts[4] and parts[5] == "action" and method == "POST":
+        return True, True
+    if parts == ["api", "v1", "screens", "takeovers"] and method == "GET":
+        return True, False
+    if len(parts) == 5 and parts[:3] == ["api", "v1", "screens"] and parts[3] and parts[4] == "takeover" and method in ("POST", "DELETE"):
         return True, True
     if parts == ["api", "v1", "harnesses", "agy", "status"] and method == "GET":
         return True, False
@@ -949,7 +954,49 @@ def make_handler(
     cap_gaps_holder: list[Any] = []
     box_exec_holder: list[Any] = []
     harness_events_holder: list[Any] = []
+    screen_takeovers_holder: list[Any] = []
     default_step_timing_holder: list[Any] = []
+    _emitted_trust_stale: set[str] = set()
+    _emitted_pack_degraded: set[str] = set()
+    _emitted_brain_contradictions: set[str] = set()
+    _emit_dedup_lock = threading.Lock()
+
+    def _emit_trigger_safe(
+        event_type: str,
+        payload: dict[str, Any],
+        *,
+        actor: str | None = None,
+        dedup_set: set[str] | None = None,
+        dedup_key: str | None = None,
+    ) -> None:
+        if trigger_bus is None:
+            return
+        if dedup_set is not None and dedup_key is not None:
+            with _emit_dedup_lock:
+                if dedup_key in dedup_set:
+                    return
+                if len(dedup_set) >= 1024:
+                    dedup_set.clear()
+                dedup_set.add(dedup_key)
+        try:
+            trigger_bus.emit(event_type, payload, actor=actor or "loop-engine")
+        except Exception:  # noqa: BLE001 - best-effort producer must never break primary route
+            return
+
+    def _screen_takeovers_store() -> Any:
+        if not screen_takeovers_holder:
+            with w44_lock:
+                if not screen_takeovers_holder:
+                    if pg_stores.is_postgres and pg_stores.pg_dsn:
+                        screen_takeovers_holder.append(
+                            PgScreenTakeoverStore(pg_stores.pg_dsn, env_name=_pg_env_name)
+                        )
+                    else:
+                        w44_data_dir.mkdir(parents=True, exist_ok=True)
+                        screen_takeovers_holder.append(
+                            ScreenTakeoverStore(w44_data_dir / "screen_takeovers.sqlite")
+                        )
+        return screen_takeovers_holder[0]
 
     def _cap_gaps() -> Any:
         if not cap_gaps_holder:
@@ -1235,6 +1282,19 @@ def make_handler(
                             metrics = tel.get("metrics", []) if tel else []
                             records = (tel.get("records") or tel.get("items") or []) if tel else []
                             events = tel.get("events", []) if tel else []
+                            tel_status = str(tel.get("status", "")).lower() if isinstance(tel, dict) else ""
+                            if tel_status in ("degraded", "error", "unhealthy", "down"):
+                                _emit_trigger_safe(
+                                    "pack.degraded",
+                                    {
+                                        "pack_id": item["pack_id"],
+                                        "status": tel_status,
+                                        "updated_at": updated_at or "",
+                                    },
+                                    actor="pack-telemetry",
+                                    dedup_set=_emitted_pack_degraded,
+                                    dedup_key=f"{item['pack_id']}:{tel_status}:{updated_at or ''}",
+                                )
                             enriched.append({
                                 **item,
                                 "telemetry": tel,
@@ -1290,11 +1350,20 @@ def make_handler(
                     raise _Refused(400, "GET /api/v1/trust/ledger takes no query")
                 ledger_override = os.environ.get("HUB_TRUST_LEDGER_PATH", "").strip() or None
                 try:
-                    return self._send(200, evaluate_ledger(load_ledger(ledger_override)).to_dict())
+                    evaluation = evaluate_ledger(load_ledger(ledger_override))
                 except OSError:
                     raise _Refused(503, "trust ledger unavailable") from None
                 except ValueError:
                     raise _Refused(500, "trust ledger invalid") from None
+                for stale_id in evaluation.stale_ids:
+                    _emit_trigger_safe(
+                        "trust.expired",
+                        {"subsystem_id": stale_id, "evaluated_at_utc": evaluation.evaluated_at_utc},
+                        actor="trust-ledger",
+                        dedup_set=_emitted_trust_stale,
+                        dedup_key=f"{stale_id}:{evaluation.evaluated_at_utc[:13]}",
+                    )
+                return self._send(200, evaluation.to_dict())
             if parts[:3] == ["api", "v1", "brain"] and len(parts) == 4:
                 brain_action = parts[3]
                 if brain_action == "index":
@@ -1378,15 +1447,7 @@ def make_handler(
                         raise _Refused(405, "method not allowed")
                     if url.query:
                         raise _Refused(400, "GET /api/v1/brain/radar takes no query")
-                    ledger_path_env = (
-                        os.environ.get("TRUSTED_LEDGER_PATH", "").strip()
-                        or os.environ.get("HUB_TRUST_LEDGER_PATH", "").strip()
-                    )
-                    ledger_path = (
-                        Path(ledger_path_env)
-                        if ledger_path_env
-                        else Path(__file__).resolve().parents[4] / "docs" / "TRUSTED_LEDGER.json"
-                    )
+                    ledger_path = _default_trust_ledger_path()
                     live_heads: dict[str, str] | None = None
                     if ledger_path.is_file():
                         try:
@@ -1398,9 +1459,24 @@ def make_handler(
                         except (OSError, ValueError):
                             live_heads = None
                     with HubBrain(resolve_brain_db_path()) as brain:
-                        return self._send(200, brain.scan_radar(live_heads=live_heads).to_dict())
+                        radar_dict = brain.scan_radar(live_heads=live_heads).to_dict()
+                    for item in (radar_dict.get("contradictions") or ()):
+                        if isinstance(item, dict):
+                            cid = str(item.get("id") or item.get("topic") or item.get("doc_a") or "")
+                            _emit_trigger_safe(
+                                "brain.contradiction",
+                                {"contradiction_id": cid, "summary": str(item.get("summary") or "")[:300]},
+                                actor="hub-brain",
+                                dedup_set=_emitted_brain_contradictions,
+                                dedup_key=cid or json.dumps(item, sort_keys=True, default=str)[:128],
+                            )
+                    return self._send(200, radar_dict)
             if len(parts) >= 4 and parts[:4] == ["api", "v1", "radar", "x"]:
                 return self._x_radar(method, parts[4:], url.query)
+            if parts == ["api", "v1", "screens", "takeovers"]:
+                return self._screen_takeovers(method, url.query)
+            if len(parts) == 5 and parts[:3] == ["api", "v1", "screens"] and parts[3] and parts[4] == "takeover":
+                return self._screen_takeover_item(method, urllib.parse.unquote(parts[3]), url.query)
             if parts[:3] == ["api", "v1", "preferences"]:
                 if len(parts) == 4 and parts[3] == "ontology":
                     if method != "GET":
@@ -1858,18 +1934,20 @@ def make_handler(
                 slug = f"{slug}.json"
             if "/" in slug or "\\" in slug or ".." in slug or len(slug) > 128:
                 raise _Refused(400, "invalid graph filename")
-            raw_target = dispatcher.root / slug
+            target_root = dispatcher.writable_root
+            target_root.mkdir(parents=True, exist_ok=True)
+            raw_target = target_root / slug
             if raw_target.is_symlink():
                 raise _Refused(400, "graph filename cannot be a symlink")
             target = raw_target.resolve()
-            if target.parent != dispatcher.root.resolve():
+            if target.parent != target_root.resolve():
                 raise _Refused(400, "graph filename escapes graphs_dir")
             tmp_name: str | None = None
             try:
                 with tempfile.NamedTemporaryFile(
                     mode="w",
                     encoding="utf-8",
-                    dir=str(dispatcher.root),
+                    dir=str(target_root),
                     prefix=".graph-",
                     suffix=".tmp",
                     delete=False,
@@ -2823,11 +2901,14 @@ def make_handler(
                 else:
                     try:
                         payload = _prefs().get_payload()
-                        suppress = [
-                            str(it.get("text") or "").strip()
-                            for it in (payload.get("dislikes") or [])
-                            if isinstance(it, dict) and it.get("text")
-                        ]
+                        suppress = []
+                        for it in (payload.get("dislikes") or []):
+                            if isinstance(it, dict) and it.get("text"):
+                                raw_term = str(it.get("text") or "").strip()
+                                if raw_term.lower().startswith("x-radar dismissed:"):
+                                    raw_term = raw_term[len("x-radar dismissed:"):].strip()
+                                if raw_term:
+                                    suppress.append(raw_term)
                         boost = [
                             str(it.get("text") or "").strip()
                             for it in (payload.get("likes") or [])
@@ -2903,6 +2984,15 @@ def make_handler(
                         except IntakeInvalid:
                             intake_result = None
                     resp["intake"] = intake_result
+                    _emit_trigger_safe(
+                        "signal.created",
+                        {
+                            "source": "x-radar",
+                            "item_id": item_id,
+                            "title": str(updated.get("title") or "X Signal")[:200],
+                        },
+                        actor=actor or "x-radar",
+                    )
                 elif action == "dismiss_noise":
                     pref_result = None
                     try:
@@ -2936,6 +3026,15 @@ def make_handler(
                         result = store.submit(body, actor=actor)
                 except IntakeInvalid as exc:
                     raise _Refused(400, str(exc)) from None
+                _emit_trigger_safe(
+                    "signal.created",
+                    {
+                        "source": str(body.get("source_harness") or "intake")[:64],
+                        "title": str(body.get("title") or "")[:200],
+                        "intake_id": str(result.get("id") or result.get("intake_id") or ""),
+                    },
+                    actor=actor or "intake",
+                )
                 return self._send(201, result)
             params = urllib.parse.parse_qs(query, keep_blank_values=True)
             unknown = set(params) - {"status", "source_harness", "limit"}
@@ -3158,6 +3257,69 @@ def make_handler(
                 return self._send(201, result)
             raise _Refused(405, "method not allowed")
 
+        def _screen_takeovers(self, method: str, query: str) -> None:
+            if method != "GET":
+                raise _Refused(405, "method not allowed")
+            if query:
+                raise _Refused(400, "GET /api/v1/screens/takeovers takes no query")
+            items = _screen_takeovers_store().list_active()
+            return self._send(200, {"takeovers": items, "count": len(items)})
+
+        def _screen_takeover_item(self, method: str, tile_id: str, query: str) -> None:
+            if query:
+                raise _Refused(400, "/api/v1/screens/{tile_id}/takeover takes no query")
+            if method == "POST":
+                actor = self._verified_actor() or "operator"
+                content_len = int(self.headers.get("Content-Length") or "0")
+                body = self._body(limit=MAX_BODY) if content_len > 0 else {}
+                if not isinstance(body, dict):
+                    raise _Refused(400, "body must be a JSON object")
+                reason = body.get("reason", "")
+                ttl_seconds = body.get("ttl_seconds")
+                try:
+                    record = _screen_takeovers_store().acquire(
+                        tile_id,
+                        actor=actor,
+                        reason=reason,
+                        ttl_seconds=ttl_seconds,
+                    )
+                except ScreenTakeoverInvalid as exc:
+                    raise _Refused(400, str(exc)) from None
+                try:
+                    _harness_events_store().record_event(
+                        {
+                            "event_type": "screen.takeover.acquired",
+                            "harness": "screens",
+                            "payload": record,
+                        },
+                        actor=actor,
+                    )
+                except Exception:  # noqa: BLE001 - best-effort audit event
+                    pass
+                _emit_trigger_safe("screen.takeover.acquired", record, actor=actor)
+                return self._send(200, record)
+            if method == "DELETE":
+                actor = self._verified_actor() or "operator"
+                try:
+                    released = _screen_takeovers_store().release(tile_id)
+                except ScreenTakeoverInvalid as exc:
+                    raise _Refused(400, str(exc)) from None
+                payload = {"tile_id": tile_id, "released": released is not None, "actor": actor}
+                try:
+                    _harness_events_store().record_event(
+                        {
+                            "event_type": "screen.takeover.released",
+                            "harness": "screens",
+                            "payload": payload,
+                        },
+                        actor=actor,
+                    )
+                except Exception:  # noqa: BLE001 - best-effort audit event
+                    pass
+                _emit_trigger_safe("screen.takeover.released", payload, actor=actor)
+                return self._send(200, payload)
+            raise _Refused(405, "method not allowed")
+
         def _event_emit(self, method: str) -> None:
             if method != "POST":
                 raise _Refused(405, "method not allowed")
@@ -3167,13 +3329,26 @@ def make_handler(
             body = self._body(limit=MAX_BODY)
             if not isinstance(body, dict):
                 raise _Refused(400, "body must be a JSON object")
-            extra = set(body) - {"event_type", "payload"}
+            extra = set(body) - {"event_type", "payload", "topic", "summary", "source"}
             if extra:
                 raise _Refused(400, "unknown fields are not allowed")
+            raw_event_type = body.get("event_type") if body.get("event_type") is not None else body.get("topic")
+            if isinstance(raw_event_type, str) and "/" in raw_event_type:
+                raw_event_type = raw_event_type.replace("/", ".")
+            raw_payload = body.get("payload", {})
+            if raw_payload is None:
+                raw_payload = {}
+            if not isinstance(raw_payload, dict):
+                raise _Refused(400, "payload must be a JSON object")
+            payload = dict(raw_payload)
+            if "summary" in body and body["summary"] is not None:
+                payload.setdefault("summary", body["summary"])
+            if "source" in body and body["source"] is not None:
+                payload.setdefault("source", body["source"])
             try:
                 result = trigger_bus.emit(
-                    body.get("event_type"),  # type: ignore[arg-type]
-                    body.get("payload", {}),
+                    raw_event_type,  # type: ignore[arg-type]
+                    payload,
                     actor=actor,
                 )
             except TriggerBusInvalid as exc:
@@ -3188,10 +3363,14 @@ def make_handler(
             if trigger_bus is None:
                 raise _Refused(503, "trigger bus is off: serve was started without a trigger bus")
             params = urllib.parse.parse_qs(query, keep_blank_values=True)
-            unknown = set(params) - {"event_type", "limit"}
+            unknown = set(params) - {"event_type", "topic", "limit"}
             if unknown or any(len(v) != 1 for v in params.values()):
                 raise _Refused(400, "the query takes event_type and limit, once each")
             event_type = params.get("event_type", [None])[0]
+            if event_type is None:
+                event_type = params.get("topic", [None])[0]
+            if isinstance(event_type, str) and "/" in event_type:
+                event_type = event_type.replace("/", ".")
             limit = _int(params["limit"][0], "limit", 1, 200) if "limit" in params else 50
             try:
                 result = trigger_bus.list_recent(event_type=event_type, limit=limit)

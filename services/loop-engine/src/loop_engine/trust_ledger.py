@@ -25,6 +25,17 @@ REQUIRED_FIELDS = (
 )
 def _default_ledger_path() -> Path:
     """Locate ``docs/TRUSTED_LEDGER.json`` safely across repo and container layouts."""
+    import os
+
+    env_path = (
+        os.environ.get("TRUSTED_LEDGER_PATH", "").strip()
+        or os.environ.get("HUB_TRUST_LEDGER_PATH", "").strip()
+    )
+    if env_path:
+        return Path(env_path)
+    app_candidate = Path("/app/docs/TRUSTED_LEDGER.json")
+    if app_candidate.is_file():
+        return app_candidate
     here = Path(__file__).resolve()
     for parent in here.parents:
         candidate = parent / "docs" / "TRUSTED_LEDGER.json"
@@ -32,7 +43,7 @@ def _default_ledger_path() -> Path:
             return candidate
     if len(here.parents) > 4:
         return here.parents[4] / "docs" / "TRUSTED_LEDGER.json"
-    return Path("/app/docs/TRUSTED_LEDGER.json")
+    return app_candidate
 
 
 DEFAULT_LEDGER_PATH = _default_ledger_path()

@@ -325,8 +325,11 @@ def score_and_classify(
             noise_hit = True
             reasons.append(f"noise_pattern:{label}")
 
-    for term in suppress_terms:
-        if term in lower:
+    for raw_term in suppress_terms:
+        term = raw_term.strip().lower()
+        if term.startswith("x-radar dismissed:"):
+            term = term[len("x-radar dismissed:"):].strip()
+        if term and term in lower:
             score -= 25
             noise_hit = True
             reasons.append(f"pref_suppress:{term}")

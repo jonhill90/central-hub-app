@@ -122,6 +122,7 @@ MAX_INPUT = 4000
 MAX_CONCURRENT = 64
 MAX_CONCURRENT_DEFAULT = 8  # spec 0056: serve's default (was 2), so a task DAG's wave runs its children side by side
 CONCURRENCY_ENV = "LOOP_ENGINE_MAX_CONCURRENT_RUNS"
+AUTHORED_GRAPHS_DIR_ENV = "LOOP_ENGINE_AUTHORED_GRAPHS_DIR"
 FORK_KEYS = frozenset({"step", "run_id", "start"})
 WAKE_STATUSES = ("RUNNING", "UNKNOWN")  # a parked run's child in one of these keeps it parked
 MAX_LISTED = 200
@@ -192,13 +193,22 @@ class Dispatcher:
         work_factory: Callable[[], Any] | None = None,
         workbench_factory: Callable[[], Any] | None = None,
         governance_factory: Callable[[], Any] | None = None,
+        authored_graphs_dir: str | Path | None = None,
     ) -> None:
+        import os
+
         root = Path(graphs_dir)
         if not root.is_dir():
             raise ValueError("--graphs-dir is not a folder")
         if type(max_concurrent) is not int or not 1 <= max_concurrent <= MAX_CONCURRENT:
             raise ValueError(f"max_concurrent is an integer from 1 to {MAX_CONCURRENT}")
         self.root = root.resolve()
+        raw_authored = (
+            authored_graphs_dir
+            if authored_graphs_dir is not None
+            else os.environ.get(AUTHORED_GRAPHS_DIR_ENV, "").strip() or None
+        )
+        self.authored_root: Path | None = Path(raw_authored).resolve() if raw_authored else None
         self.store_factory = store_factory
         self.max_concurrent = max_concurrent
         self.live = live
@@ -223,16 +233,28 @@ class Dispatcher:
 
     # --- the graph ---------------------------------------------------------------------------------------------------
 
+    @property
+    def writable_root(self) -> Path:
+        """Directory where authored graphs are saved (defaults to ``self.root`` when unset)."""
+        return self.authored_root if self.authored_root is not None else self.root
+
+    def _safe_child(self, base: Path, name: str) -> Path:
+        path = (base / name).resolve()
+        if path.parent != base:
+            raise DispatchRefused(400, "the graph file leads out of --graphs-dir")
+        return path
+
     def graph_path(self, name: Any) -> Path:
-        """The file `name` in the graphs folder: 400 for anything but a plain file name that stays in it, 404 when
-        there is no such file."""
+        """The file `name` in authored_root (if set, overriding) or --graphs-dir: 400 for invalid path, 404 if missing."""
         if not isinstance(name, str) or not GRAPH_FILE.match(name) or ".." in name:
             raise DispatchRefused(
                 400, "graph is a file name in --graphs-dir: letters, digits, '.', '_' or '-', ending .json; no path"
             )
-        path = (self.root / name).resolve()
-        if path.parent != self.root:
-            raise DispatchRefused(400, "the graph file leads out of --graphs-dir")
+        if self.authored_root is not None:
+            authored_path = self._safe_child(self.authored_root, name)
+            if authored_path.is_file():
+                return authored_path
+        path = self._safe_child(self.root, name)
         if not path.is_file():
             raise DispatchRefused(404, "no such graph in --graphs-dir")
         return path
@@ -247,12 +269,16 @@ class Dispatcher:
         return data
 
     def graph_files(self) -> list[Path]:
-        """The folder's graph files, sorted by name: plain file names only, and no link that leads out of it."""
-        return [
-            path
-            for path in sorted(self.root.glob("*.json"))
-            if GRAPH_FILE.match(path.name) and path.resolve().parent == self.root and path.is_file()
-        ]
+        """Graph files from --graphs-dir and optional authored_root (authored overrides built-in), sorted by name."""
+        by_name: dict[str, Path] = {}
+        for path in sorted(self.root.glob("*.json")):
+            if GRAPH_FILE.match(path.name) and path.resolve().parent == self.root and path.is_file():
+                by_name[path.name] = path
+        if self.authored_root is not None and self.authored_root.is_dir():
+            for path in sorted(self.authored_root.glob("*.json")):
+                if GRAPH_FILE.match(path.name) and path.resolve().parent == self.authored_root and path.is_file():
+                    by_name[path.name] = path
+        return [by_name[name] for name in sorted(by_name)]
 
     def graph_for(self, digest: str) -> dict | None:
         """The valid graph in the folder whose sha256 is `digest` (the one a run started from), or None."""
@@ -325,6 +351,7 @@ class Dispatcher:
         *,
         agent_id: Any = None,
         domain: Any = None,
+        graph_data: dict[str, Any] | None = None,
     ) -> None:
         """Enforce persisted emergency-stop states and hard_exclusion rules before starting or resuming a run."""
         if self.governance_factory is None:
@@ -337,6 +364,12 @@ class Dispatcher:
                 inp_agent = inputs.get(key)
                 if isinstance(inp_agent, str) and inp_agent.strip() and inp_agent.strip() not in candidates:
                     candidates.append(inp_agent.strip())
+        if isinstance(graph_data, dict):
+            for node in graph_data.get("nodes") or ():
+                if isinstance(node, dict):
+                    node_agent = node.get("agent")
+                    if isinstance(node_agent, str) and node_agent.strip() and node_agent.strip() not in candidates:
+                        candidates.append(node_agent.strip())
         if not candidates:
             return
         gov_domain = domain.strip() if isinstance(domain, str) and domain.strip() else None
@@ -389,6 +422,7 @@ class Dispatcher:
         if changed_files and body.get("dry_run", True) is False:
             raise DispatchRefused(422, "changed_files is for a dry run; a live run reads its own change")
         data = self.load(body["graph"])
+        self._check_governance(inputs, agent_id=agent_id, graph_data=data)
         dry_run = body.get("dry_run", True)
         run_id = run_id or f"run-{uuid.uuid4().hex[:16]}"
         executors, artifacts = self._bindings(data, dry_run, changed_files, run_id=run_id)
@@ -443,6 +477,7 @@ class Dispatcher:
         data = self.graph_for(run.graph_sha256)
         if data is None:
             raise DispatchRefused(409, "no graph in --graphs-dir is the one the run started from")
+        self._check_governance(run.inputs, graph_data=data)
         executors, artifacts = self._bindings(data, dry_run, run_id=run_id)
         self._launch(run_id, data, executors, artifacts, lambda store: _resumable(store, run_id), adopt=False,
                      resume_actor=actor)

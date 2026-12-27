@@ -117,8 +117,15 @@ def _default_preferences_path() -> Path:
     if env_path:
         return Path(env_path)
     # Repo root relative to services/loop-engine/src/loop_engine/preferences.py
-    candidate = Path(__file__).resolve().parents[4] / "preferences.yaml"
-    return candidate
+    # Safe on shallow container paths (e.g. /app/src/loop_engine/preferences.py).
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        candidate = parent / "preferences.yaml"
+        if candidate.is_file():
+            return candidate
+    if len(here.parents) > 4:
+        return here.parents[4] / "preferences.yaml"
+    return Path("/app/preferences.yaml")
 
 
 def _default_db_path(pref_path: Path) -> Path:

@@ -41,7 +41,9 @@ import urllib.parse
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from hub_mcp import gateway_policy, loop_control
+from hub_mcp import gateway_policy, loop_control, profile
+
+_last_tool_digests: dict[str, tuple[tuple[str, str], ...]] = {}
 
 PROTOCOL_VERSION = "2025-06-18"
 CLIENT_INFO = {"name": "hub-mcp-gateway", "version": "0.1.0"}
@@ -343,6 +345,11 @@ def list_tools(server: str, *, environ: Mapping[str, str] | None = None, transpo
     tools = [_annotate(policy, server, t, names.count(t["name"]) > 1) for t in named]
     counts = {d: sum(t["decision"] == d for t in tools)
               for d in (ALLOW, APPROVAL_GATED, gateway_policy.TOOL_DENIED, gateway_policy.SCHEMA_DRIFT)}
+    digest_sig = tuple(sorted((t["name"], str(t.get("schema_sha256", ""))) for t in tools))
+    prev_sig = _last_tool_digests.get(server)
+    _last_tool_digests[server] = digest_sig
+    if prev_sig is not None and prev_sig != digest_sig:
+        profile.notify_tools_list_changed(f"gateway_tools_refreshed:{server}")
     return {"available": True, "ok": True, "server": server, "policy_sha256": policy.sha256, "tools": tools,
             "counts": counts, "ignored": len(upstream) - len(named)}
 

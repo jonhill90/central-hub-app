@@ -68,14 +68,13 @@ def events_emit(
             raise ValueError("payload must be a dict or None")
 
     def build() -> tuple[str, dict]:
-        body: dict[str, Any] = {
-            "topic": topic.strip(),
-            "summary": summary.strip(),
-            "source": source.strip(),
+        merged: dict[str, Any] = dict(payload) if payload is not None else {}
+        merged.setdefault("summary", summary.strip())
+        merged.setdefault("source", source.strip())
+        return "/api/v1/events/emit", {
+            "event_type": topic.strip(),
+            "payload": merged,
         }
-        if payload is not None:
-            body["payload"] = dict(payload)
-        return "/api/v1/events/emit", body
 
     return loop_control._control(check, build, admin=True)
 
@@ -91,7 +90,7 @@ def events_recent(limit: int = 20, topic: str | None = None) -> dict:
     def build() -> tuple[str, None]:
         query: dict[str, str] = {"limit": str(limit)}
         if topic is not None:
-            query["topic"] = topic.strip()
+            query["event_type"] = topic.strip()
         return "/api/v1/events/recent?" + urllib.parse.urlencode(query), None
 
     return loop_control._control(check, build, admin=False)

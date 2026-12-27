@@ -39,8 +39,8 @@ def test_control_plane_routes_and_auth_flags(monkeypatch):
     control_plane.capability_gap_report("box_exec", "Need remote exec", source_harness="codex", suggested_solution="Add wrapper")
 
     assert calls == [
-        ("/api/v1/events/emit", {"topic": "wave/update", "summary": "W44 started", "source": "agy", "payload": {"wave": 44}}, True),
-        ("/api/v1/events/recent?limit=10&topic=wave%2Fupdate", None, False),
+        ("/api/v1/events/emit", {"event_type": "wave/update", "payload": {"wave": 44, "summary": "W44 started", "source": "agy"}}, True),
+        ("/api/v1/events/recent?limit=10&event_type=wave%2Fupdate", None, False),
         ("/api/v1/preferences", None, False),
         ("/api/v1/preferences", {"value": "concise", "id": "p-1"}, True),
         ("/api/v1/preferences/p-1/retire", {}, True),

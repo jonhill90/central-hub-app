@@ -218,24 +218,24 @@ export function HubInlineWidgetGrid({
         </div>
       </div>
 
-      {page.blocks.length === 0 ? (
-        <div className="hub-inline-empty" data-testid="hub-inline-empty-dropzone">
-          <p className="m-0 text-sm font-medium text-[var(--text)]">No widgets on this route yet</p>
-          <p className="m-0 text-xs text-[var(--muted)]">
-            Open the right widget drawer to add live Ops Brief, Now Strip, Taste Deck, Decision Cards, Screens Wall, or any of the 19 pack widgets.
-          </p>
-          <button
-            type="button"
-            className="hub-btn-primary text-xs"
-            onClick={openWidgetDrawer}
-          >
-            <Plus size={13} aria-hidden="true" />
-            <span>Add Widget</span>
-          </button>
-        </div>
-      ) : (
-        <div ref={containerRef} className="hub-inline-grid-surface">
-          {mounted && width > 0 && (
+      <div ref={containerRef} className="hub-inline-grid-surface">
+        {page.blocks.length === 0 ? (
+          <div className="hub-inline-empty" data-testid="hub-inline-empty-dropzone">
+            <p className="m-0 text-sm font-medium text-[var(--text)]">No widgets on this route yet</p>
+            <p className="m-0 text-xs text-[var(--muted)]">
+              Open the right widget drawer to add live Ops Brief, Now Strip, Taste Deck, Decision Cards, Screens Wall, or any of the 19 pack widgets.
+            </p>
+            <button
+              type="button"
+              className="hub-btn-primary text-xs"
+              onClick={openWidgetDrawer}
+            >
+              <Plus size={13} aria-hidden="true" />
+              <span>Add Widget</span>
+            </button>
+          </div>
+        ) : (
+          mounted && width > 0 && (
             <GridLayout
               width={width}
               layout={layout}
@@ -346,9 +346,9 @@ export function HubInlineWidgetGrid({
                 )
               })}
             </GridLayout>
-          )}
-        </div>
-      )}
+          )
+        )}
+      </div>
     </div>
   )
 }

@@ -401,6 +401,7 @@ from .harness_dispatch import (
 from .capability_gaps import CapabilityGapInvalid, CapabilityGapStore
 from .box_exec import BoxExecForbidden, BoxExecInvalid, BoxExecStore, execute_box_command
 from .harness_events import HarnessEventInvalid, HarnessEventsStore
+from .graph_replay import build_demo_wave_replay, build_run_replay
 from .wave_spans import get_wave_spans_summary, record_wave_span
 from .scheduler import Scheduler, SchedulerOff, check_schedule_id
 from .signals import (
@@ -426,7 +427,7 @@ from .handoffs import LIST_DEFAULT as HANDOFFS_DEFAULT
 from .handoffs import LIST_MAX as HANDOFFS_MAX
 from .handoffs import resume_payload
 from .box_score import BoxScoreStore
-from .pr_roti import PrRotiStore
+from .pr_roti import PrRotiStore, attach_wave_timing
 from .step_timing import StepTimingStore
 from .intake import IntakeInvalid, IntakeStore
 from .tool_mastery import ToolMasteryInvalid, ToolMasteryStore
@@ -1334,6 +1335,22 @@ def make_handler(
                 return self._box_exec(method, urllib.parse.unquote(parts[3]), parts[5:], url.query)
             if parts == ["api", "v1", "workbench", "harness", "events"]:
                 return self._harness_events(method, url.query)
+            if (
+                len(parts) == 7
+                and parts[:5] == ["api", "v1", "workbench", "harness", "threads"]
+                and parts[5]
+                and parts[6] == "ack"
+            ):
+                return self._harness_thread_ack(method, urllib.parse.unquote(parts[5]))
+            if (
+                len(parts) == 5
+                and parts[:3] == ["api", "v1", "runs"]
+                and parts[3]
+                and parts[4] == "replay"
+            ):
+                if method != "GET":
+                    raise _Refused(405, "method not allowed")
+                return self._run_replay(urllib.parse.unquote(parts[3]))
             if parts == ["api", "v1", "telemetry", "spans"]:
                 return self._telemetry_spans(method, url.query)
             if parts == ["api", "v1", "telemetry", "roti"]:
@@ -1387,6 +1404,8 @@ def make_handler(
                 if url.query:
                     raise _Refused(400, "GET /runs/<id>/lessons takes no query")
                 return self._lessons(run_id)  # type: ignore[arg-type]
+            if method == "GET" and action == "replay":
+                return self._run_replay(run_id)  # type: ignore[arg-type]
             if method == "GET" and action == "messages":
                 return self._messages(run_id, urllib.parse.parse_qs(url.query, keep_blank_values=True))  # type: ignore[arg-type]
             if method == "POST" and action == "messages":
@@ -1397,7 +1416,7 @@ def make_handler(
                 return self._steer(run_id, self._body())  # type: ignore[arg-type]
             if method == "POST" and action == "answer":
                 return self._answer(run_id, self._body())  # type: ignore[arg-type]
-            if action not in (None, "steer", "answer", "resume", "reclaim", "heartbeat", "fork", "effects", "lessons", "messages"):
+            if action not in (None, "steer", "answer", "resume", "reclaim", "heartbeat", "fork", "effects", "lessons", "messages", "replay"):
                 raise _Refused(404, "not found")
             raise _Refused(405, "method not allowed")
 
@@ -2289,8 +2308,11 @@ def make_handler(
             if step_timing_factory is not None:
                 with contextlib.closing(step_timing_factory()) as ts:
                     result["timing_summary"] = ts.get_summary()
+                    result["wave_spans"] = get_wave_spans_summary(ts)
             else:
-                result["timing_summary"] = _step_timing_store().get_summary()
+                ts_store = _step_timing_store()
+                result["timing_summary"] = ts_store.get_summary()
+                result["wave_spans"] = get_wave_spans_summary(ts_store)
             return self._send(200, result)
 
         # --- high-APM speed engine (W27-S2) ---------------------------------------------------------------------------
@@ -2484,9 +2506,11 @@ def make_handler(
                     )
                 if step_timing_factory is not None:
                     with contextlib.closing(step_timing_factory()) as ts:
-                        result["wave_spans"] = get_wave_spans_summary(ts)
+                        ws_summary = get_wave_spans_summary(ts)
                 else:
-                    result["wave_spans"] = get_wave_spans_summary(_step_timing_store())
+                    ws_summary = get_wave_spans_summary(_step_timing_store())
+                result["wave_spans"] = ws_summary
+                result = attach_wave_timing(result, ws_summary)
                 return self._send(200, result)
             raise _Refused(405, "method not allowed")
 
@@ -2563,11 +2587,19 @@ def make_handler(
             if method == "GET":
                 params = urllib.parse.parse_qs(query, keep_blank_values=True)
                 limit = _int(params["limit"][0], "limit", 1, 200) if "limit" in params else 50
-                return self._send(200, store.list_events(
+                needs_ack_only = params.get("needs_ack_only", ["false"])[0].lower() in ("true", "1", "yes")
+                events_res = store.list_events(
                     harness=params.get("harness", [None])[0],
                     session_id=params.get("session_id", [None])[0],
                     limit=limit,
-                ))
+                )
+                threads_res = store.list_threads(limit=limit, needs_ack_only=needs_ack_only)
+                return self._send(200, {
+                    **events_res,
+                    "threads": threads_res["threads"],
+                    "thread_count": threads_res["count"],
+                    "needs_ack_count": threads_res["needs_ack_count"],
+                })
             if method == "POST":
                 actor = self._verified_actor()
                 body = self._body(limit=MAX_BODY)
@@ -2577,6 +2609,57 @@ def make_handler(
                     raise _Refused(400, str(exc)) from None
                 return self._send(201, result)
             raise _Refused(405, "method not allowed")
+
+        def _harness_thread_ack(self, method: str, thread_id: str) -> None:
+            if method != "POST":
+                raise _Refused(405, "method not allowed")
+            store = _harness_events_store()
+            actor = self._verified_actor()
+            body = self._body(limit=MAX_BODY)
+            if not isinstance(body, dict):
+                raise _Refused(400, "body must be a JSON object")
+            try:
+                result = store.ack_thread(
+                    thread_id,
+                    action=str(body.get("action") or "ack"),
+                    note=body.get("note") if isinstance(body.get("note"), str) else None,
+                    actor=actor,
+                )
+            except HarnessEventInvalid as exc:
+                raise _Refused(400, str(exc)) from None
+            return self._send(200, result)
+
+        def _run_replay(self, run_id: str) -> None:
+            if not RUN_ID.match(run_id):
+                raise _Refused(400, "a run id is 1 to 128 letters, digits, '.', '_' or '-'")
+            with contextlib.closing(store_factory()) as store:
+                detail = run_detail(store, run_id)
+            ts_store = None
+            if step_timing_factory is not None:
+                with contextlib.closing(step_timing_factory()) as ts:
+                    if detail is not None:
+                        payload = build_run_replay(
+                            detail["run"],
+                            detail.get("steps", []),
+                            detail.get("events", []),
+                            timing_store=ts,
+                        )
+                        return self._send(200, payload)
+                    if run_id.startswith("wave-"):
+                        return self._send(200, build_demo_wave_replay(run_id, timing_store=ts))
+            else:
+                ts_store = _step_timing_store()
+                if detail is not None:
+                    payload = build_run_replay(
+                        detail["run"],
+                        detail.get("steps", []),
+                        detail.get("events", []),
+                        timing_store=ts_store,
+                    )
+                    return self._send(200, payload)
+                if run_id.startswith("wave-"):
+                    return self._send(200, build_demo_wave_replay(run_id, timing_store=ts_store))
+            raise _Refused(404, f"run {run_id!r} not found")
 
         def _telemetry_spans(self, method: str, query: str) -> None:
             if method == "GET":

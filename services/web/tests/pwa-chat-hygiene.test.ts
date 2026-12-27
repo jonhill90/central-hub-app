@@ -365,7 +365,7 @@ describe('Audit #9 UI hygiene: Connect nav completeness, neutral badges, Studio 
 
   it('IA v6: the Build and Knowledge drawer items carry valid icons and the core is the four pins', () => {
     const build = DEFAULT_NAV_ITEMS.filter((i) => i.group === 'build' || i.group === 'knowledge')
-    expect(build.map((i) => i.href)).toEqual(['/work', '/loops', '/studio', '/developer/api', '/notebook', '/knowledge/library', '/knowledge/memories', '/dictionary', '/facts', '/signals'])
+    expect(build.map((i) => i.href)).toEqual(['/work', '/loops', '/studio', '/developer/api', '/notebook', '/knowledge/library', '/knowledge/memories', '/dictionary', '/facts', '/graphs', '/signals'])
     for (const item of build) expect(HUB_ICONS[item.icon], item.icon).toBeDefined()
     expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => i.href)).toEqual(['/', '/chat', '/runs', '/agents'])
     expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/knowledge/memories')?.label).toBe('Memories')

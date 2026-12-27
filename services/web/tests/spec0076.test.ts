@@ -77,7 +77,7 @@ describe('Workflows (/loops) is a workspace of its own (spec 0076 + IA v4)', () 
     expect(loops).toMatchObject({ label: 'Workflows', href: '/loops', hint: 'Reusable automation workflows & scheduled triggers' })
     expect(nav.sections.find((s) => s.id === 'core')!.links.map((l) => l.href)).toEqual(['/', '/chat', '/runs', '/agents'])
     expect(nav.sections.find((s) => s.id === 'system')!.links.map((l) => l.href)).toContain('/harness')
-    expect(nav.sections.flatMap((s) => s.links)).toHaveLength(24)
+    expect(nav.sections.flatMap((s) => s.links)).toHaveLength(25)
     // Spec 0081 + IA v4 + W41: nav icons live in HUB_ICONS (hub-icons.ts) and /loops + /harness in DEFAULT_NAV_ITEMS.
     const icons = src('src/components/studio/hub-icons.ts')
     expect(icons).toContain('workflow: Workflow')

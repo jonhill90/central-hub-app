@@ -96,6 +96,100 @@ def record_wave_span(
     }
 
 
+def _compute_by_stage(
+    store: StepTimingStore,
+    *,
+    total_measured_ms: int,
+    threshold_pct: float,
+    wave_id: str | None = None,
+    run_id: str | None = None,
+    slice_id: str | None = None,
+) -> dict[str, dict[str, Any]]:
+    clauses: list[str] = []
+    args: list[str] = []
+    if run_id is not None:
+        clauses.append("run_id = ?")
+        args.append(run_id)
+    if wave_id is not None:
+        clauses.append("wave_id = ?")
+        args.append(wave_id)
+    if slice_id is not None:
+        clauses.append("slice_id = ?")
+        args.append(slice_id)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+
+    with store._lock:
+        rows = store._conn.execute(
+            f"SELECT step_name, category, started_at, ended_at, duration_ms, status FROM step_timing_spans {where}",
+            args,
+        ).fetchall()
+
+    stage_buckets: dict[str, dict[str, Any]] = {}
+    for stage in WAVE_STAGES:
+        stage_buckets[stage] = {
+            "category": STAGE_TO_CATEGORY[stage],
+            "duration_sum": 0,
+            "span_count": 0,
+            "open_span_count": 0,
+            "started_at": None,
+            "ended_at": None,
+        }
+
+    for row in rows:
+        stage = str(row["step_name"] or "").strip().lower()
+        if not stage:
+            continue
+        bucket = stage_buckets.setdefault(
+            stage,
+            {
+                "category": row["category"],
+                "duration_sum": 0,
+                "span_count": 0,
+                "open_span_count": 0,
+                "started_at": None,
+                "ended_at": None,
+            },
+        )
+        started_at = row["started_at"]
+        ended_at = row["ended_at"]
+        if started_at and (bucket["started_at"] is None or started_at < bucket["started_at"]):
+            bucket["started_at"] = started_at
+        if ended_at and (bucket["ended_at"] is None or ended_at > bucket["ended_at"]):
+            bucket["ended_at"] = ended_at
+
+        dur = row["duration_ms"]
+        status = row["status"]
+        if dur is None or status in ("in_progress", "unmeasured"):
+            bucket["open_span_count"] += 1
+            continue
+        bucket["span_count"] += 1
+        bucket["duration_sum"] += int(dur)
+
+    by_stage: dict[str, dict[str, Any]] = {}
+    for stage, bucket in stage_buckets.items():
+        count = bucket["span_count"]
+        if count == 0:
+            dur_ms: int | None = None
+            share_pct: float | None = None
+            is_bottleneck = False
+        else:
+            dur_ms = bucket["duration_sum"]
+            raw_share = (dur_ms / total_measured_ms) * 100.0 if total_measured_ms > 0 else None
+            share_pct = round(raw_share, 2) if raw_share is not None else None
+            is_bottleneck = bool(raw_share is not None and raw_share >= threshold_pct)
+        by_stage[stage] = {
+            "category": bucket["category"],
+            "duration_ms": dur_ms,
+            "share_pct": share_pct,
+            "span_count": count,
+            "open_span_count": bucket["open_span_count"],
+            "started_at": bucket["started_at"],
+            "ended_at": bucket["ended_at"],
+            "bottleneck": is_bottleneck,
+        }
+    return by_stage
+
+
 def get_wave_spans_summary(
     store: StepTimingStore,
     *,
@@ -106,6 +200,15 @@ def get_wave_spans_summary(
     """Return measured E2E wave stage timing summary and bottleneck percentages."""
     summary = store.get_summary(run_id=run_id, wave_id=wave_id, slice_id=slice_id)
     total_ms = summary["total_measured_ms"]
+    threshold_pct = float(summary.get("bottleneck_threshold_pct", 40.0))
+    by_stage = _compute_by_stage(
+        store,
+        total_measured_ms=total_ms,
+        threshold_pct=threshold_pct,
+        wave_id=wave_id,
+        run_id=run_id,
+        slice_id=slice_id,
+    )
     bottlenecks_detail: list[dict[str, Any]] = []
     for cat in summary["bottlenecks"]:
         info = summary["by_category"][cat]
@@ -122,5 +225,6 @@ def get_wave_spans_summary(
         "stages": list(WAVE_STAGES),
         "stage_to_category": dict(STAGE_TO_CATEGORY),
         "measured": summary["measured_spans"] > 0 and total_ms > 0,
+        "by_stage": by_stage,
         "bottleneck_details": bottlenecks_detail,
     }

@@ -1173,8 +1173,10 @@ def make_handler(
                 ledger_override = os.environ.get("HUB_TRUST_LEDGER_PATH", "").strip() or None
                 try:
                     return self._send(200, evaluate_ledger(load_ledger(ledger_override)).to_dict())
-                except (OSError, ValueError) as exc:
-                    raise _Refused(500, str(exc)) from None
+                except OSError:
+                    raise _Refused(503, "trust ledger unavailable") from None
+                except ValueError:
+                    raise _Refused(500, "trust ledger invalid") from None
             if parts[:3] == ["api", "v1", "preferences"]:
                 if url.query:
                     raise _Refused(400, "/api/v1/preferences takes no query")

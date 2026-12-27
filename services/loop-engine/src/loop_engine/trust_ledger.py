@@ -23,7 +23,19 @@ REQUIRED_FIELDS = (
     "last_exit_code",
     "provenance",
 )
-DEFAULT_LEDGER_PATH = Path(__file__).resolve().parents[4] / "docs" / "TRUSTED_LEDGER.json"
+def _default_ledger_path() -> Path:
+    """Locate ``docs/TRUSTED_LEDGER.json`` safely across repo and container layouts."""
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        candidate = parent / "docs" / "TRUSTED_LEDGER.json"
+        if candidate.is_file():
+            return candidate
+    if len(here.parents) > 4:
+        return here.parents[4] / "docs" / "TRUSTED_LEDGER.json"
+    return Path("/app/docs/TRUSTED_LEDGER.json")
+
+
+DEFAULT_LEDGER_PATH = _default_ledger_path()
 
 
 @dataclass(frozen=True)

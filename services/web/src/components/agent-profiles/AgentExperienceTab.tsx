@@ -167,7 +167,7 @@ export function AgentExperienceTab({ profile, onSelectTab }: AgentExperienceTabP
     try {
       const res = await fetch(`/api/v1/agents/${encodeURIComponent(profile.id)}/anti-resume`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', 'x-central-hub-action': '1' },
         body: JSON.stringify({
           domain: arDomain.trim(),
           reason: arReason.trim() || arDomain.trim(),
@@ -198,7 +198,7 @@ export function AgentExperienceTab({ profile, onSelectTab }: AgentExperienceTabP
     try {
       const res = await fetch(`/api/v1/agents/${encodeURIComponent(profile.id)}/peer-reviews`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', 'x-central-hub-action': '1' },
         body: JSON.stringify({
           reviewer_id: prReviewer.trim(),
           artifact_hash: prHash.trim(),

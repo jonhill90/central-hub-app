@@ -3012,7 +3012,7 @@ class PgAgentGovernanceStore(_PgBase):
         channels = _gov_validate_channels(payload)
         who = _gov_clean_str(actor, "actor", max_len=128)
         updated_at = _gov_utc_now()
-        with self._conn.transaction():
+        with self._lock, self._db.transaction():
             self._exec("DELETE FROM loop.agent_channel_bindings WHERE agent_id = %s", (aid,))
             for ch in channels:
                 self._exec(

@@ -148,7 +148,7 @@ function AccessConsole({ profile, stopState, onChangeStopState }: AgentAccessTab
     try {
       const res = await fetch(`/api/v1/agents/${encodeURIComponent(profile.id)}/emergency-stop`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', 'x-central-hub-action': '1' },
         body: JSON.stringify({ state: next }),
       })
       const data = await res.json().catch(() => ({}))
@@ -175,7 +175,7 @@ function AccessConsole({ profile, stopState, onChangeStopState }: AgentAccessTab
     try {
       const res = await fetch(`/api/v1/agents/${encodeURIComponent(profile.id)}/preflight`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', 'x-central-hub-action': '1' },
         body: '{}',
       })
       const data = await res.json().catch(() => ({}))
@@ -199,7 +199,7 @@ function AccessConsole({ profile, stopState, onChangeStopState }: AgentAccessTab
     try {
       const res = await fetch(`/api/v1/agents/${encodeURIComponent(profile.id)}/channels`, {
         method: 'PUT',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', 'x-central-hub-action': '1' },
         body: JSON.stringify({ channels: next }),
       })
       const data = await res.json().catch(() => ({}))

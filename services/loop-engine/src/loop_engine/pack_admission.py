@@ -105,7 +105,7 @@ _METADATA_HOSTS: frozenset[str] = frozenset({
 def is_safe_probe_url(url: str) -> bool:
     """Reject cloud metadata endpoints and link-local addresses (SSRF guard)."""
     parsed = urllib.parse.urlsplit(url)
-    host = (parsed.hostname or "").strip().lower()
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
     if not host:
         return False
     if host in _METADATA_HOSTS:

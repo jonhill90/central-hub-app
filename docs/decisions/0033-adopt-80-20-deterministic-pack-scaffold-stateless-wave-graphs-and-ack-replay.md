@@ -36,11 +36,11 @@ As multi-harness orchestration grows across `antigravity`, `claude-code`, `codex
 
 ## Decision Outcome
 
-Adopt Option 1:
+Adopt Option 1 across all three Wave 46 surfaces:
 
-- Add `harness_thread_acks`, `ack_thread()`, and `list_threads()` to `HarnessEventsStore`.
-- Add `by_stage` to `get_wave_spans_summary()` and `attach_wave_timing()` to `pr_roti.py`, surfaced in `SpeedrunClient.tsx`.
-- Ship `AckInboxWidget.tsx` and the `POST /api/v1/workbench/harness/threads/[threadId]/ack` Next.js proxy.
+- **80/20 Pack Scaffold & 6-Layer Admission:** Ship `scripts/pack_scaffold.py`, `pack_admission.py`, and `scripts/check_pack_admission.py` wired into `.github/workflows/ci.yml`, close `connector.additionalProperties` in `packs/schema/pack.schema.json`, enforce `gitops_pr_only: true` for `infra_claim`, and align the 6 `pack_probes.py` drifts.
+- **Stateless Wave Graphs & Replay:** Ship `services/loop-engine/src/loop_engine/graphs/wave-intake-parallel.json`, `graph_replay.py` (`GET /api/v1/runs/{runId}/replay`), `/graphs` route alias + visible `Graphs` nav entry, and `LiveGraphReplayWidget.tsx`.
+- **Ack Inbox & Measured ROTI:** Add `harness_thread_acks`, `ack_thread()`, and `list_threads()` to `HarnessEventsStore`, add `by_stage` to `get_wave_spans_summary()` and `attach_wave_timing()` to `pr_roti.py`, surface real durations in `SpeedrunClient.tsx`, and ship `AckInboxWidget.tsx` + `POST /api/v1/workbench/harness/threads/[threadId]/ack`.
 
 ### Consequences
 
@@ -49,11 +49,11 @@ Adopt Option 1:
 
 ### Confirmation
 
-Verified by `pytest -q services/loop-engine/tests/test_w46_ack_inbox_and_roti.py services/loop-engine/tests/test_step_timing.py`, `python3 scripts/check_docs.py`, and `python3 scripts/check_adr_guards.py`.
+Verified by `python3 scripts/check_pack_admission.py`, `pytest -q services/loop-engine/tests/test_pack_scaffold_and_admission.py services/loop-engine/tests/test_w46_graph_replay.py services/loop-engine/tests/test_w46_ack_inbox_and_roti.py services/loop-engine/tests/test_step_timing.py`, `npm test`, `npm run build`, 6-point `ui-browser-done-gate`, `python3 scripts/check_docs.py`, and `python3 scripts/check_adr_guards.py`.
 
 ### Exit path
 
-Remove `AckInboxWidget.tsx`, `threads/[threadId]/ack/route.ts`, and `test_w46_ack_inbox_and_roti.py`, and revert the additive changes in `harness_events.py`, `wave_spans.py`, `pr_roti.py`, and `SpeedrunClient.tsx`.
+Remove the W46 scaffold, admission, graph-replay, and ack-inbox files (`pack_scaffold.py`, `check_pack_admission.py`, `pack_admission.py`, `graph_replay.py`, `wave-intake-parallel.json`, `LiveGraphReplayWidget.tsx`, `AckInboxWidget.tsx`, `/graphs`, and proxy routes) and revert the additive helpers in `api.py`, `harness_events.py`, `wave_spans.py`, `pr_roti.py`, `pack_probes.py`, `hub-workspace-doc.ts`, and `SpeedrunClient.tsx`.
 
 ## Pros and Cons of the Options
 

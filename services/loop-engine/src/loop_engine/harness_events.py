@@ -426,10 +426,14 @@ class HarnessEventsStore:
         fetch_limit = min(max(bounded_limit * 20, 200), 2000)
 
         with self._lock:
-            event_rows = self._conn.execute(
-                "SELECT * FROM harness_events ORDER BY occurred_at ASC, recorded_at ASC, rowid ASC LIMIT ?",
-                (fetch_limit,),
-            ).fetchall()
+            event_rows = list(
+                reversed(
+                    self._conn.execute(
+                        "SELECT * FROM harness_events ORDER BY occurred_at DESC, recorded_at DESC, rowid DESC LIMIT ?",
+                        (fetch_limit,),
+                    ).fetchall()
+                )
+            )
             ack_rows = self._conn.execute(
                 "SELECT * FROM harness_thread_acks"
             ).fetchall()

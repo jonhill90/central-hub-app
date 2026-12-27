@@ -17,6 +17,13 @@ Central Hub needs a low-friction 80/20 workflow for admitting new packs determin
 
 ## Approach
 
+- **Deterministic Pack Scaffold & 6-Layer Strict-FOSS Admission (`scripts/pack_scaffold.py`, `services/loop-engine/src/loop_engine/pack_admission.py`, `scripts/check_pack_admission.py`, `packs/schema/pack.schema.json`, `pack_probes.py`):**
+  - Generate `pack.json`, `SKILL.md` (`<= 80` lines), optional `tech-tree.json` entry, and Option A GitOps `infra_claim.yaml` (`gitops_pr_only: true`) deterministically with `--check` drift detection.
+  - Enforce 6 fail-closed admission layers in CI (`.github/workflows/ci.yml`): strict schema + `D-0013` public-repo hygiene, `STD-0006` OSI SPDX allowlist + 4 Core Slots bounds, secret/AST `shell=False`/SSRF guard, SHA-256 manifest digest pin, tiered isolation classification, and quarantine status.
+  - Align `pack_probes.py` with `pack.json` across the 6 RB-0315 manifest-vs-probe drifts (`obsidian-notebook`, `memory-providers`, `hermes`, `kubernetes`, `docker`, `github`).
+- **Stateless Wave Graph & Live Replay (`services/loop-engine/src/loop_engine/graphs/wave-intake-parallel.json`, `graph_replay.py`, `services/web/src/app/graphs/page.tsx`, `LiveGraphReplayWidget.tsx`, `api/v1/runs/[runId]/replay/route.ts`):**
+  - Define the 7-stage stateless-node wave graph (`intake -> brief -> parallel_build -> static_gate -> browser_gate -> cross_family_review -> release_sync`) with durable checkpoint boundaries.
+  - Serve `GET /api/v1/runs/{runId}/replay` with scrubbed events and exact per-node `duration_ms`, restore the visible `Graphs` nav entry + `/graphs` route alias, and expose the drop-in `Live Graph Execution & Replay` widget in `RightWidgetDrawer` and Agent Profile.
 - **Durable Thread Ack & Replay Store (`services/loop-engine/src/loop_engine/harness_events.py`):**
   - Add `harness_thread_acks` table (`thread_id`, `action` in `ack | reply | spawn_fresh`, `note`, `actor`, `acked_at`, `last_event_id`).
   - Add `ack_thread()` scrubbing `note` through `scrub_text()` and appending a scrubbed `note` event for `reply` and `spawn_fresh`.
@@ -43,10 +50,11 @@ Central Hub needs a low-friction 80/20 workflow for admitting new packs determin
 
 ## Acceptance criteria
 
-- `pytest -q services/loop-engine/tests/test_w46_ack_inbox_and_roti.py services/loop-engine/tests/test_step_timing.py` exits `0`.
-- `python3 scripts/check_docs.py` exits `0`.
-- `python3 scripts/check_adr_guards.py` exits `0`.
+- `python3 scripts/check_pack_admission.py` exits `0` (`22/22` packs admitted, `0` quarantined).
+- `pytest -q services/loop-engine/tests/test_pack_scaffold_and_admission.py services/loop-engine/tests/test_w46_graph_replay.py services/loop-engine/tests/test_w46_ack_inbox_and_roti.py services/loop-engine/tests/test_step_timing.py` exits `0`.
+- `npx vitest run tests/w46-graph-replay.test.ts` and `npm test` + `npm run build` exit `0`.
+- `python3 scripts/check_docs.py` and `python3 scripts/check_adr_guards.py` exit `0`.
 
 ## Exit Path
 
-Remove `AckInboxWidget.tsx`, `threads/[threadId]/ack/route.ts`, and `test_w46_ack_inbox_and_roti.py`, and revert the additive helpers in `harness_events.py`, `wave_spans.py`, `pr_roti.py`, and `SpeedrunClient.tsx`.
+Remove `scripts/pack_scaffold.py`, `scripts/check_pack_admission.py`, `pack_admission.py`, `graph_replay.py`, `graphs/wave-intake-parallel.json`, `src/app/graphs/page.tsx`, `LiveGraphReplayWidget.tsx`, `AckInboxWidget.tsx`, `runs/[runId]/replay/route.ts`, `threads/[threadId]/ack/route.ts`, and the W46 tests, and revert the additive helpers in `api.py`, `harness_events.py`, `wave_spans.py`, `pr_roti.py`, `pack_probes.py`, `hub-workspace-doc.ts`, and `SpeedrunClient.tsx`.

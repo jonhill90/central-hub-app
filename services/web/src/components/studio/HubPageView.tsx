@@ -5,6 +5,9 @@ import { LOCAL_ONLY, SYNC_LABELS, initialSync, type StudioSync } from '@/lib/stu
 import type { TinkerLiveData } from '@/lib/tinker-data'
 import { HubBlockRenderer } from './HubBlockRenderer'
 import { useHubWorkspace } from './HubWorkspaceProvider'
+import { NowStrip } from '@/components/control/NowStrip'
+import { TasteConstraintDeck } from '@/components/control/TasteConstraintDeck'
+import { DecisionCards } from '@/components/control/DecisionCards'
 
 export function HubPageView({
   pageId,
@@ -25,6 +28,7 @@ export function HubPageView({
   const [activeDashId, setActiveDashId] = useState(pageId)
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
+  const [controlTab, setControlTab] = useState<'decisions' | 'taste'>('decisions')
 
   const dashPages = doc.pages.filter((p) => p.kind === 'dashboard')
   const targetId = showDashboardTabs ? activeDashId : pageId
@@ -175,9 +179,61 @@ export function HubPageView({
           className={`hub-puck-render flex flex-col gap-4${showDashboardTabs ? ' hub-sf-scroll' : ''}`}
           data-testid={showDashboardTabs ? 'studio-canvas' : 'home-workspace'}
         >
+          {!showDashboardTabs && (
+            <NowStrip
+              onJump={(target) => {
+                setControlTab(target)
+                const el = document.getElementById('control-surface')
+                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              }}
+            />
+          )}
           {page.blocks.map((block) => (
             <HubBlockRenderer key={block.id} block={block} liveData={liveData} />
           ))}
+          {!showDashboardTabs && (
+            <section
+              id="control-surface"
+              aria-label="Control Surface"
+              data-testid="control-surface-section"
+              className="flex min-w-0 flex-col gap-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-2">
+                <span className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">
+                  Control Surface
+                </span>
+                <div className="flex items-center gap-1.5" role="tablist" aria-label="Control surface views">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={controlTab === 'decisions'}
+                    onClick={() => setControlTab('decisions')}
+                    className={`cursor-pointer rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      controlTab === 'decisions'
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
+                        : 'border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    Decision Cards
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={controlTab === 'taste'}
+                    onClick={() => setControlTab('taste')}
+                    className={`cursor-pointer rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      controlTab === 'taste'
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
+                        : 'border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    Taste &amp; Constraints
+                  </button>
+                </div>
+              </div>
+              {controlTab === 'decisions' ? <DecisionCards /> : <TasteConstraintDeck />}
+            </section>
+          )}
         </div>
       </section>
     </>

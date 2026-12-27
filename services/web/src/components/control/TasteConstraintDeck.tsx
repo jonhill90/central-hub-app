@@ -3,7 +3,18 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Check, Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react'
 
 export type PreferenceBucket = 'like' | 'dislike' | 'constraint'
+export type CanonicalPreferenceBucket = 'likes' | 'dislikes' | 'active_constraints' | 'retired_constraints'
 export type TasteTab = 'likes' | 'dislikes' | 'rules' | 'stale' | 'retired'
+
+export function serializePreferenceBucket(
+  bucket: PreferenceBucket | CanonicalPreferenceBucket,
+  status?: 'active' | 'retired',
+): CanonicalPreferenceBucket {
+  if (status === 'retired' || bucket === 'retired_constraints') return 'retired_constraints'
+  if (bucket === 'like' || bucket === 'likes') return 'likes'
+  if (bucket === 'dislike' || bucket === 'dislikes') return 'dislikes'
+  return 'active_constraints'
+}
 
 export interface PreferenceItem {
   id: string
@@ -196,12 +207,7 @@ export function TasteConstraintDeck() {
           'X-Central-Hub-Action': '1',
         },
         body: JSON.stringify({
-          bucket:
-            newBucket === 'like'
-              ? 'likes'
-              : newBucket === 'dislike'
-                ? 'dislikes'
-                : 'active_constraints',
+          bucket: serializePreferenceBucket(newBucket),
           text,
           rule: text,
           scope: newScope.trim() || 'global',
@@ -286,8 +292,9 @@ export function TasteConstraintDeck() {
         },
         body: JSON.stringify({
           id: item.id,
-          bucket: item.bucket,
+          bucket: serializePreferenceBucket(item.bucket, item.status),
           text,
+          rule: text,
           scope: editScope.trim() || undefined,
         }),
       })

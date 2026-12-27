@@ -777,7 +777,9 @@ async function capture(ctx, vp, route, brain = false) {
     if (st >= 400 && r.bad_responses.length < 8) r.bad_responses.push(keyed ? `${st}` : `${st} ${new URL(s.url()).pathname}`)
   })
   const t0 = Date.now()
-  const resp = await page.goto(cfg.base_url + route, { waitUntil: 'networkidle', timeout: 60000 })
+  const resp = await page.goto(cfg.base_url + route, { waitUntil: 'domcontentloaded', timeout: 60000 })
+  await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {})
+  await page.waitForSelector('main, h1, body', { timeout: 10000 }).catch(() => {})
   r.status = resp?.status() ?? 0
   r.final_path = new URL(page.url()).pathname
   r.signed_in = !r.final_path.startsWith('/auth/')
@@ -847,9 +849,17 @@ async function capture(ctx, vp, route, brain = false) {
     // Spec 0079: the local graph's ring and marker, and the live log's message lines.
     r.beats79 = await page.evaluate(readBeats79)
     if (r.runs_beats?.sprite && r.runs_beats.sprite_hops > 1) {
-      await page.waitForTimeout(2100)
-      const again = await page.evaluate(() => Number(document.querySelector('[data-testid="pickup-sprite"]')?.getAttribute('data-hop-tile') ?? -1))
-      r.runs_beats.sprite_moved = again !== r.runs_beats.sprite_tile
+      const startTile = r.runs_beats.sprite_tile
+      try {
+        await page.waitForFunction(
+          (t) => Number(document.querySelector('[data-testid="pickup-sprite"]')?.getAttribute('data-hop-tile') ?? -1) !== t,
+          startTile,
+          { timeout: 2500, polling: 100 }
+        )
+        r.runs_beats.sprite_moved = true
+      } catch {
+        r.runs_beats.sprite_moved = false
+      }
     }
   }
   r.screenshot = shotName(vp, route, brain)
@@ -877,19 +887,33 @@ async function capture(ctx, vp, route, brain = false) {
   return r
 }
 
-const results = []
+const CONCURRENCY = Math.max(1, Number(process.env.PLAYWRIGHT_CONCURRENCY || 4))
+const tasks = []
+for (const vp of cfg.viewports) {
+  for (const route of cfg.routes) tasks.push({ vp, route, brain: false })
+  if (cfg.brain && (cfg.brain.viewports ?? []).includes(vp.name)) tasks.push({ vp, route: cfg.brain.route, brain: true })
+}
+const results = new Array(tasks.length)
 const base = new URL(cfg.base_url)
-try {
-  for (const vp of cfg.viewports) {
+let nextIdx = 0
+async function worker() {
+  while (nextIdx < tasks.length) {
+    const idx = nextIdx++
+    const { vp, route, brain } = tasks[idx]
     const ctx = await browser.newContext({
       viewport: { width: vp.width, height: vp.height }, deviceScaleFactor: 1, isMobile: vp.mobile, hasTouch: vp.mobile,
       colorScheme: vp.color_scheme, reducedMotion: 'no-preference', locale: 'en-US', timezoneId: 'UTC',
     })
-    await ctx.addCookies([{ name: cfg.cookie.name, value: cfg.cookie.value, domain: base.hostname, path: '/', httpOnly: true, sameSite: 'Lax' }])
-    for (const route of cfg.routes) results.push(await capture(ctx, vp, route))
-    if (cfg.brain && (cfg.brain.viewports ?? []).includes(vp.name)) results.push(await capture(ctx, vp, cfg.brain.route, true))
-    await ctx.close()
+    try {
+      await ctx.addCookies([{ name: cfg.cookie.name, value: cfg.cookie.value, domain: base.hostname, path: '/', httpOnly: true, sameSite: 'Lax' }])
+      results[idx] = await capture(ctx, vp, route, brain)
+    } finally {
+      await ctx.close()
+    }
   }
+}
+try {
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, tasks.length) }, () => worker()))
 } finally {
   await browser.close()
 }

@@ -248,7 +248,7 @@ export function SpeedrunWidget({ title = 'Speedrun' }: { title?: string }) {
       <WidgetHeader
         title={title}
         icon={<Timer size={14} className="text-[var(--accent)]" aria-hidden="true" />}
-        href="/studio?view=speedrun"
+        href="/speedrun"
         mock={devMock}
         onReload={() => setTick((t) => t + 1)}
       />

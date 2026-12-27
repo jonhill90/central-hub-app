@@ -1,7 +1,7 @@
 'use client'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { ChevronDown, ChevronRight, Inbox, Sparkles } from 'lucide-react'
+import { AlertTriangle, ChevronDown, ChevronRight, Inbox, RefreshCw, Sparkles } from 'lucide-react'
 import { DevMockBadge, useDevMock, type DevMockSignal, type SignalCategory } from './DevMockContext'
 
 export const MAX_TOP_SIGNALS = 5
@@ -33,12 +33,63 @@ const CATEGORY_LABELS: Record<SignalCategory, string> = {
   route: 'Route',
 }
 
-function mapLivePayloadsToSignals(input: {
+function normalizeSignalCategory(raw: unknown): SignalCategory {
+  const s = String(raw ?? '').toLowerCase()
+  if (s === 'decision' || s === 'approval' || s === 'ask') return 'decision'
+  if (s === 'agent' || s === 'worker') return 'agent'
+  if (s === 'pack' || s === 'connector' || s === 'integration') return 'pack'
+  if (s === 'route' || s === 'page') return 'route'
+  return 'live'
+}
+
+export function mapLivePayloadsToSignals(input: {
+  workbenchSignalsPayload?: unknown
   cardsPayload: unknown
   briefPayload: unknown
   speedrunPayload: unknown
 }): CockpitSignal[] {
   const out: CockpitSignal[] = []
+
+  if (input.workbenchSignalsPayload && typeof input.workbenchSignalsPayload === 'object') {
+    const rec = input.workbenchSignalsPayload as Record<string, unknown>
+    const resultRec = rec.result && typeof rec.result === 'object' ? (rec.result as Record<string, unknown>) : null
+    const wbSignals = Array.isArray(rec.signals)
+      ? rec.signals
+      : Array.isArray(rec.items)
+        ? rec.items
+        : resultRec && Array.isArray(resultRec.signals)
+          ? resultRec.signals
+          : resultRec && Array.isArray(resultRec.items)
+            ? resultRec.items
+            : []
+    wbSignals.forEach((raw, idx) => {
+      if (!raw || typeof raw !== 'object') return
+      const s = raw as Record<string, unknown>
+      const statusRaw = String(s.status ?? 'active').toLowerCase()
+      const status: CockpitSignal['status'] =
+        statusRaw === 'needs_you' || statusRaw === 'blocked' || statusRaw === 'pending'
+          ? 'needs_you'
+          : statusRaw === 'backlog' || statusRaw === 'triaged' || statusRaw === 'archived'
+            ? 'backlog'
+            : 'active'
+      const prioRaw = typeof s.priority === 'number' && Number.isFinite(s.priority)
+        ? s.priority
+        : status === 'needs_you'
+          ? 5 + idx
+          : 12 + idx
+      const hrefRaw = typeof s.href === 'string' && s.href.startsWith('/') ? s.href : '/signals'
+      out.push({
+        id: `wb-${String(s.id ?? s.signal_id ?? idx)}`,
+        title: String(s.title ?? s.name ?? s.label ?? `Signal ${idx + 1}`),
+        summary: String(s.summary ?? s.detail ?? s.description ?? 'Workbench signal'),
+        category: normalizeSignalCategory(s.category ?? s.kind),
+        status,
+        priority: prioRaw,
+        href: hrefRaw,
+        source: 'live',
+      })
+    })
+  }
 
   if (input.cardsPayload && typeof input.cardsPayload === 'object') {
     const rec = input.cardsPayload as Record<string, unknown>
@@ -109,7 +160,7 @@ function mapLivePayloadsToSignals(input: {
         category: 'live',
         status: 'active',
         priority: 15 + idx,
-        href: '/studio',
+        href: '/speedrun',
         source: 'live',
       })
     })
@@ -118,11 +169,67 @@ function mapLivePayloadsToSignals(input: {
   return out
 }
 
-export function SignalFirstHome({ initialSignals }: { initialSignals?: readonly CockpitSignal[] }) {
+export interface SignalSourceError {
+  source: string
+  url: string
+  reason: string
+}
+
+export function formatSourceErrorSummary(errors: readonly SignalSourceError[]): string {
+  return errors.map((e) => `${e.source}: ${e.reason}`).join(' · ')
+}
+
+export function SignalFirstHome({
+  initialSignals,
+  initialErrors,
+}: {
+  initialSignals?: readonly CockpitSignal[]
+  initialErrors?: readonly SignalSourceError[]
+}) {
   const { devMock, fixtures } = useDevMock()
   const [liveSignals, setLiveSignals] = useState<CockpitSignal[]>(initialSignals ? [...initialSignals] : [])
+  const [sourceErrors, setSourceErrors] = useState<SignalSourceError[]>(initialErrors ? [...initialErrors] : [])
   const [loading, setLoading] = useState(!initialSignals)
+  const [refreshing, setRefreshing] = useState(false)
   const [noiseOpen, setNoiseOpen] = useState(false)
+
+  const loadSignals = useCallback(async (isManual = false) => {
+    if (isManual) setRefreshing(true)
+    const errors: SignalSourceError[] = []
+    const fetchJson = async (source: string, url: string) => {
+      try {
+        const r = await fetch(url, { cache: 'no-store' })
+        if (!r.ok) {
+          errors.push({ source, url, reason: `HTTP ${r.status}` })
+          return null
+        }
+        return await r.json().catch(() => {
+          errors.push({ source, url, reason: 'invalid JSON' })
+          return null
+        })
+      } catch {
+        errors.push({ source, url, reason: 'network unreachable' })
+        return null
+      }
+    }
+    const [workbenchSignalsPayload, cardsPayload, briefPayload, speedrunPayload] = await Promise.all([
+      fetchJson('workbench signals', '/api/v1/workbench/signals'),
+      fetchJson('decision cards', '/api/v1/decisions/cards'),
+      fetchJson('ops brief', '/api/v1/ops/brief'),
+      fetchJson('speedrun', '/api/v1/speedrun'),
+    ])
+    setLiveSignals(
+      mapLivePayloadsToSignals({
+        workbenchSignalsPayload,
+        cardsPayload,
+        briefPayload,
+        speedrunPayload,
+      }),
+    )
+    setSourceErrors(errors)
+    setLoading(false)
+    setRefreshing(false)
+  }, [])
 
   useEffect(() => {
     if (devMock || initialSignals) {
@@ -130,33 +237,20 @@ export function SignalFirstHome({ initialSignals }: { initialSignals?: readonly 
       return
     }
     let active = true
-    const load = async () => {
-      const fetchJson = async (url: string) => {
-        try {
-          const r = await fetch(url, { cache: 'no-store' })
-          return r.ok ? await r.json().catch(() => null) : null
-        } catch {
-          return null
-        }
-      }
-      const [cardsPayload, briefPayload, speedrunPayload] = await Promise.all([
-        fetchJson('/api/v1/decisions/cards'),
-        fetchJson('/api/v1/ops/brief'),
-        fetchJson('/api/v1/speedrun'),
-      ])
+    const run = async () => {
       if (!active) return
-      setLiveSignals(mapLivePayloadsToSignals({ cardsPayload, briefPayload, speedrunPayload }))
-      setLoading(false)
+      await loadSignals(false)
     }
-
-    void load()
-    const onUpdated = () => void load()
+    void run()
+    const onUpdated = () => {
+      if (active) void loadSignals(false)
+    }
     window.addEventListener('hub:decisions-updated', onUpdated)
     return () => {
       active = false
       window.removeEventListener('hub:decisions-updated', onUpdated)
     }
-  }, [devMock, initialSignals])
+  }, [devMock, initialSignals, loadSignals])
 
   const allItems = devMock ? fixtures.signals : liveSignals
   const { signals, noise } = partitionSignals(allItems, MAX_TOP_SIGNALS)
@@ -179,12 +273,42 @@ export function SignalFirstHome({ initialSignals }: { initialSignals?: readonly 
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {!devMock && (
+            <button
+              type="button"
+              className="sfh-quick-link inline-flex cursor-pointer items-center gap-1 border border-[var(--border)] bg-transparent disabled:opacity-50"
+              data-testid="signal-refresh-btn"
+              aria-label="Refresh signals"
+              disabled={refreshing || loading}
+              onClick={() => void loadSignals(true)}
+            >
+              <RefreshCw
+                size={11}
+                className={refreshing ? 'animate-spin' : undefined}
+                aria-hidden="true"
+              />
+              <span>{refreshing ? 'Refreshing…' : 'Refresh'}</span>
+            </button>
+          )}
           <Link href="/studio" className="sfh-quick-link">Studio</Link>
           <Link href="/agents" className="sfh-quick-link">Agents</Link>
           <Link href="/connect" className="sfh-quick-link">Packs</Link>
           <Link href="/chat" className="sfh-quick-link">Chat</Link>
         </div>
       </div>
+
+      {!devMock && sourceErrors.length > 0 && (
+        <div
+          role="alert"
+          data-testid="signal-source-errors"
+          className="flex items-start gap-2 rounded-md border border-[var(--warn)] bg-[var(--warn-bg)] px-3 py-2 text-xs text-[var(--text)]"
+        >
+          <AlertTriangle size={14} className="mt-0.5 shrink-0 text-[var(--warn)]" aria-hidden="true" />
+          <span>
+            <strong>Source fetch issue:</strong> {formatSourceErrorSummary(sourceErrors)}
+          </span>
+        </div>
+      )}
 
       {loading && !devMock ? (
         <div className="sfh-empty">Loading live signals…</div>

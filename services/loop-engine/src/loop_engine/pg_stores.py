@@ -511,7 +511,8 @@ class PgPreferencesStore(_PgBase):
 
     def __init__(self, dsn: str, *, env_name: str = DSN_ENV, create_tables: bool = True) -> None:
         super().__init__(dsn, env_name=env_name, create_tables=create_tables)
-        self._seed_decision_cards()
+        if os.environ.get("HUB_DEMO_SEED") == "1":
+            self._seed_decision_cards()
 
     def _seed_decision_cards(self) -> None:
         row = self._exec("SELECT COUNT(*) AS n FROM loop.loop_decision_cards").fetchone()
@@ -658,7 +659,7 @@ class PgPreferencesStore(_PgBase):
         )
         return self.get_payload() if cur.rowcount else None
 
-    def list_decision_cards(self) -> dict[str, Any]:
+    def list_decision_cards(self, *, demo: bool = False) -> dict[str, Any]:
         rows = self._exec("SELECT * FROM loop.loop_decision_cards ORDER BY created_at ASC, card_id ASC").fetchall()
         cards = [
             {
@@ -676,6 +677,24 @@ class PgPreferencesStore(_PgBase):
             }
             for r in rows
         ]
+        if not cards and (demo or os.environ.get("HUB_DEMO_SEED") == "1"):
+            now_iso = _pref_utc_now()
+            cards = [
+                {
+                    "card_id": card["card_id"],
+                    "title": card["title"],
+                    "context": card["context"],
+                    "option_a": card["option_a"],
+                    "option_b": card["option_b"],
+                    "status": "pending",
+                    "decision": None,
+                    "rationale": None,
+                    "decided_by": None,
+                    "created_at": now_iso,
+                    "decided_at": None,
+                }
+                for card in _SEED_DECISION_CARDS
+            ]
         return {"cards": cards, "pending_count": sum(1 for c in cards if c["status"] == "pending")}
 
     def apply_decision_card(self, payload: dict[str, Any]) -> dict[str, Any]:

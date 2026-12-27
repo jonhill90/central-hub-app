@@ -13,6 +13,7 @@ import { loadTinkerLiveData } from '@/lib/tinker-data'
 import { readPendingAsks, readViewer } from '@/lib/viewer'
 import { HubWorkspaceProvider } from '@/components/studio/HubWorkspaceProvider'
 import { Shell } from '@/components/Shell'
+import { DevReactGrab } from '@/components/DevReactGrab'
 import { controlAllowed } from './runs/control'
 
 export const viewport: Viewport = {
@@ -44,6 +45,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   return (
     <html lang="en" data-theme="dark" data-theme-preset="linear-mono" data-density="comfortable">
       <body>
+        {process.env.NODE_ENV === 'development' && <DevReactGrab />}
         <HubWorkspaceProvider>
           <Shell nav={buildNav(catalog)} viewer={viewer} asks={asks} canSendTasks={canSendTasks} liveData={liveData}>
             {children}

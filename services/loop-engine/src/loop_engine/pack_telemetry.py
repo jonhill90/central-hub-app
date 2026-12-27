@@ -112,16 +112,23 @@ def _normalize_pack_entry(pack_id: str, raw: Any, *, worker_id: str, collected_a
     if not isinstance(items_raw, list):
         raise PackTelemetryError(f"items for {pack_id} must be a list")
     items = [_sanitize_value(item) for item in items_raw[:MAX_ITEMS]]
+    records_raw = raw.get("records")
+    records = [_sanitize_value(item) for item in records_raw[:MAX_ITEMS]] if isinstance(records_raw, list) else []
+    events_raw = raw.get("events")
+    events = [_sanitize_value(item) for item in events_raw[:MAX_ITEMS]] if isinstance(events_raw, list) else []
     checked_at = raw.get("checked_at")
     checked_at_str = _clean_text(checked_at, 64) if isinstance(checked_at, str) and checked_at.strip() else collected_at
     entry: dict[str, Any] = {
         "pack_id": pack_id,
         "status": status,
         "checked_at": checked_at_str,
+        "updated_at": checked_at_str,
         "latency_ms": int(latency_raw),
         "summary": _clean_text(f"{raw.get('summary', '')}{unknown_status_note}", MAX_TEXT),
         "metrics": metrics,
         "items": items,
+        "records": records,
+        "events": events,
         "worker_id": worker_id,
         "source": "workstation-probe",
     }
@@ -275,7 +282,23 @@ class PackTelemetryStore:
             safe_entry = dict(entry)
             if "worker_id" in safe_entry:
                 safe_entry["worker_id"] = _scrub_private_refs(str(safe_entry["worker_id"]))
-            return {**safe_entry, "age_seconds": age, "fresh": True}
+            ttl_sec = int(self._ttl_seconds)
+            try:
+                expires_at: str | None = datetime.datetime.fromtimestamp(
+                    received_at + self._ttl_seconds, tz=datetime.timezone.utc
+                ).isoformat().replace("+00:00", "Z")
+            except (OverflowError, OSError, ValueError):
+                expires_at = None
+            updated_at = safe_entry.get("updated_at") or safe_entry.get("checked_at")
+            return {
+                **safe_entry,
+                "age_seconds": age,
+                "ttl_seconds": ttl_sec,
+                "updated_at": updated_at,
+                "expires_at": expires_at,
+                "stale": False,
+                "fresh": True,
+            }
 
     def snapshot_all(self) -> dict[str, dict[str, Any]]:
         """Return all fresh live telemetry snapshots keyed by ``pack_id``."""

@@ -116,7 +116,7 @@ export function RightWidgetDrawer({
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search widgets & 19 packs…"
+          placeholder={packs.length > 0 ? `Search widgets & ${packs.length} packs…` : 'Search widgets & packs…'}
           aria-label="Search widgets"
           data-testid="right-widget-drawer-search"
         />

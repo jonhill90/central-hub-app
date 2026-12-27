@@ -1133,10 +1133,31 @@ def make_handler(
                             items = list_pack_widgets()
                         except PackValidationError as exc:
                             raise _Refused(500, str(exc)) from None
-                        enriched = [
-                            {**item, "telemetry": telemetry.get_pack_telemetry(item["pack_id"])}
-                            for item in items
-                        ]
+                        enriched = []
+                        for item in items:
+                            tel = telemetry.get_pack_telemetry(item["pack_id"])
+                            ttl_seconds = (
+                                int(tel["ttl_seconds"])
+                                if tel and "ttl_seconds" in tel
+                                else int(telemetry._ttl_seconds)
+                            )
+                            updated_at = tel.get("updated_at") if tel else None
+                            expires_at = tel.get("expires_at") if tel else None
+                            stale = bool(tel.get("stale", False)) if tel else True
+                            metrics = tel.get("metrics", []) if tel else []
+                            records = (tel.get("records") or tel.get("items") or []) if tel else []
+                            events = tel.get("events", []) if tel else []
+                            enriched.append({
+                                **item,
+                                "telemetry": tel,
+                                "ttl_seconds": ttl_seconds,
+                                "updated_at": updated_at,
+                                "expires_at": expires_at,
+                                "stale": stale,
+                                "metrics": metrics,
+                                "records": records,
+                                "events": events,
+                            })
                         return self._send(
                             200,
                             {
@@ -1321,10 +1342,16 @@ def make_handler(
                     return self._send(200, res)
                 raise _Refused(404, "not found")
             if parts[:4] == ["api", "v1", "decisions", "cards"] and len(parts) == 4:
-                if url.query:
-                    raise _Refused(400, "/api/v1/decisions/cards takes no query")
                 if method == "GET":
-                    return self._send(200, _prefs().list_decision_cards())
+                    demo_mode = False
+                    if url.query:
+                        qparams = urllib.parse.parse_qs(url.query, keep_blank_values=False)
+                        if set(qparams.keys()) - {"demo"} or qparams.get("demo") not in (["1"], ["true"]):
+                            raise _Refused(400, "/api/v1/decisions/cards only accepts optional demo=1")
+                        demo_mode = True
+                    return self._send(200, _prefs().list_decision_cards(demo=demo_mode))
+                if url.query:
+                    raise _Refused(400, "POST /api/v1/decisions/cards takes no query")
                 if method == "POST":
                     actor = self._verified_actor()
                     body = self._body(WORKBENCH_MAX_BODY)

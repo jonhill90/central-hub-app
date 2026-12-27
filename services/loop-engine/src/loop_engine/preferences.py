@@ -352,7 +352,8 @@ class PreferencesStore:
                 time.sleep(0.05 * (attempt + 1))
         self._conn.executescript(_SCHEMA_SQL)
         self._sync_from_yaml()
-        self._seed_decision_cards()
+        if os.environ.get("HUB_DEMO_SEED") == "1":
+            self._seed_decision_cards()
 
     def close(self) -> None:
         with self._lock:
@@ -657,7 +658,7 @@ class PreferencesStore:
                 raise
         return self.get_payload()
 
-    def list_decision_cards(self) -> dict[str, Any]:
+    def list_decision_cards(self, *, demo: bool = False) -> dict[str, Any]:
         with self._lock:
             rows = self._conn.execute("SELECT * FROM loop_decision_cards ORDER BY rowid ASC").fetchall()
         cards: list[dict[str, Any]] = []
@@ -675,6 +676,24 @@ class PreferencesStore:
                 "created_at": row["created_at"],
                 "decided_at": row["decided_at"],
             })
+        if not cards and (demo or os.environ.get("HUB_DEMO_SEED") == "1"):
+            now_iso = _utc_now()
+            cards = [
+                {
+                    "card_id": card["card_id"],
+                    "title": card["title"],
+                    "context": card["context"],
+                    "option_a": card["option_a"],
+                    "option_b": card["option_b"],
+                    "status": "pending",
+                    "decision": None,
+                    "rationale": None,
+                    "decided_by": None,
+                    "created_at": now_iso,
+                    "decided_at": None,
+                }
+                for card in _SEED_DECISION_CARDS
+            ]
         pending_count = sum(1 for c in cards if c["status"] == "pending")
         return {"cards": cards, "pending_count": pending_count}
 

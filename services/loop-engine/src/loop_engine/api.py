@@ -2289,11 +2289,8 @@ def make_handler(
             if step_timing_factory is not None:
                 with contextlib.closing(step_timing_factory()) as ts:
                     result["timing_summary"] = ts.get_summary()
-                    result["wave_spans"] = get_wave_spans_summary(ts)
             else:
-                ts = _step_timing_store()
-                result["timing_summary"] = ts.get_summary()
-                result["wave_spans"] = get_wave_spans_summary(ts)
+                result["timing_summary"] = _step_timing_store().get_summary()
             return self._send(200, result)
 
         # --- high-APM speed engine (W27-S2) ---------------------------------------------------------------------------

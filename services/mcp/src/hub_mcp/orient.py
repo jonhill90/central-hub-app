@@ -364,8 +364,14 @@ def _compact_work_summary(result: dict) -> dict | None:
     }
 
 
+def _control_plane_orient_enabled() -> bool:
+    return loop_control.configured() and os.environ.get("HUB_MCP_CONTROL_PLANE_ENABLED", "").strip().lower() in (
+        "1", "true", "yes", "on",
+    )
+
+
 def work_summary_section() -> dict | None:
-    if not loop_control.configured():
+    if not _control_plane_orient_enabled():
         return None
     try:
         answer = loop_control._control(lambda: None, lambda: ("/work?limit=10", None), admin=False)
@@ -377,7 +383,7 @@ def work_summary_section() -> dict | None:
 
 
 def recent_events_section() -> list[dict] | None:
-    if not loop_control.configured():
+    if not _control_plane_orient_enabled():
         return None
     try:
         answer = loop_control._control(
@@ -417,7 +423,7 @@ def _read_local_preferences() -> str | None:
 
 
 def preferences_active_section() -> dict | list | str | None:
-    if loop_control.configured():
+    if _control_plane_orient_enabled():
         try:
             answer = loop_control._control(lambda: None, lambda: ("/api/v1/preferences", None), admin=False)
         except Exception:  # noqa: BLE001 - optional section never fails hub_orient

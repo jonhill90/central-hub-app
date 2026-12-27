@@ -519,6 +519,7 @@ def test_server_registers_hub_orient_with_no_arguments(nb, db, incluster):
 def test_orient_enriches_with_control_plane_sections_and_local_prefs(nb, db, incluster, env, tmp_path):
     from hub_mcp import loop_control
 
+    env.setenv("HUB_MCP_CONTROL_PLANE_ENABLED", "1")
     env.setattr(loop_control, "configured", lambda: True)
 
     def fake_control(check, path_and_body, admin=False):

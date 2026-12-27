@@ -32,6 +32,7 @@ from .agent_governance import (
     validate_stop_state_payload as _gov_validate_stop_state,
 )
 from .box_score import (
+    BoxScoreInvalid,
     MIN_SAMPLE_FOR_PCT,
     RunReceipt,
     _compute_pct,

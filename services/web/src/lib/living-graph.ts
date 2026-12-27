@@ -117,7 +117,7 @@ export function projectPreferencesToFacts(
 ): TasteOntologyGraph {
   const nowIso = opts.defaultRecordedAt ?? new Date().toISOString()
   const actor = opts.actor ?? 'owner'
-  const sourceName = String(payload.source || 'preferences.yaml')
+  const sourceName = String(payload.source || 'preferences')
   const actorId = `agent:${normIdPart(actor)}`
   const facts: Fact[] = []
   const meta: Record<string, EntityMeta> = {}

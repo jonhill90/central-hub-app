@@ -11,10 +11,10 @@ import {
 } from '@/lib/architecture-likec4'
 
 const KIND_META: Record<C4ElementKind, { label: string; stroke: string; fill: string }> = {
-  actor: { label: 'Actor', stroke: 'var(--cat-1, #60a5fa)', fill: 'var(--surface)' },
-  system: { label: 'System', stroke: 'var(--accent, #38bdf8)', fill: 'var(--surface-2, var(--surface))' },
-  container: { label: 'Container', stroke: 'var(--cat-2, #f59e0b)', fill: 'var(--surface)' },
-  datastore: { label: 'Datastore', stroke: 'var(--cat-3, #34d399)', fill: 'var(--surface)' },
+  actor: { label: 'Actor', stroke: 'var(--cat-1)', fill: 'var(--surface)' },
+  system: { label: 'System', stroke: 'var(--accent)', fill: 'var(--surface-2, var(--surface))' },
+  container: { label: 'Container', stroke: 'var(--cat-2)', fill: 'var(--surface)' },
+  datastore: { label: 'Datastore', stroke: 'var(--cat-3)', fill: 'var(--surface)' },
   external: { label: 'External', stroke: 'var(--muted)', fill: 'var(--surface)' },
 }
 
@@ -149,7 +149,7 @@ export function ArchitectureMapClient({ model }: { model: C4Model }) {
                       y1={sy}
                       x2={ex}
                       y2={ey}
-                      stroke={selectedId && active ? 'var(--accent, #38bdf8)' : 'var(--border)'}
+                      stroke={selectedId && active ? 'var(--accent)' : 'var(--border)'}
                       strokeWidth={selectedId && active ? 2.2 : 1.4}
                       markerEnd="url(#c4-arrow)"
                     />
@@ -200,7 +200,7 @@ export function ArchitectureMapClient({ model }: { model: C4Model }) {
                       height={h}
                       rx={el.kind === 'datastore' ? 14 : 8}
                       fill={km.fill}
-                      stroke={isSelected ? 'var(--accent, #38bdf8)' : km.stroke}
+                      stroke={isSelected ? 'var(--accent)' : km.stroke}
                       strokeWidth={isSelected ? 2.8 : 1.6}
                     />
                     <text

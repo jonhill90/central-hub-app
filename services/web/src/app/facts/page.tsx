@@ -104,8 +104,8 @@ export default async function Facts({ searchParams }: { searchParams: Promise<Se
         {shownAnswer && <p className="facts-count small">{shownAnswer.count} {shownAnswer.count === 1 ? 'fact' : 'facts'}{shownAnswer.filters.valid_at ? `, valid at ${when(shownAnswer.filters.valid_at, '')}` : ''}{shownAnswer.filters.recorded_at ? `, as recorded at ${when(shownAnswer.filters.recorded_at, '')}` : ''}.{shownAnswer.truncated && <strong> More facts match than the limit of {shownAnswer.limit}.</strong>}</p>}
       </div>
       {failed(answer) ? (answer.status === 400 ? <p className="needs"><strong>This filter is not allowed.</strong> {answer.error}.</p> : failed(stats) ? null : <p className="needs"><strong>The fact graph cannot be read.</strong> {answer.error}.</p>)
-        : !answer.available ? (view === 'ontology' || view === 'graph' ? cockpit([], deriveFactsDisclosure(null, [])) : null)
-        : answer.count || view === 'ontology' || view === 'graph' ? cockpit(answer.facts, disclosure(answer))
+        : !answer.available ? (view === 'ontology' || (view === 'graph' && Boolean(process.env.LOOP_ENGINE_API_URL)) ? cockpit([], deriveFactsDisclosure(null, [])) : null)
+        : answer.count || view === 'ontology' || (view === 'graph' && Boolean(process.env.LOOP_ENGINE_API_URL)) ? cockpit(answer.facts, disclosure(answer))
         : <><FactsDisclosureStrip d={disclosure(answer)} /><p>No fact matches these filters.</p></>}
     </div>
   )

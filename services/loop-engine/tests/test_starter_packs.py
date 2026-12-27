@@ -1,4 +1,4 @@
-"""Validation and live HTTP smoke tests for the 19 Dual-Unlock Integration Packs."""
+"""Validation and live HTTP smoke tests for the 22 Dual-Unlock Integration Packs."""
 
 from __future__ import annotations
 
@@ -22,6 +22,8 @@ EXPECTED_IDS = [
     "kubernetes",
     "local-gpu",
     "memory-providers",
+    "neko-browser",
+    "novnc-desktop",
     "obsidian-notebook",
     "openbao",
     "openclaw",
@@ -30,6 +32,7 @@ EXPECTED_IDS = [
     "rex",
     "t3-code",
     "tailscale-dns",
+    "ttyd-terminal",
 ]
 ALLOWED_LICENSES = {"AGPL-3.0-only", "Apache-2.0", "BSD-3-Clause", "MIT", "MPL-2.0"}
 
@@ -41,18 +44,19 @@ def _repo_packs_dir() -> Path:
 def test_starter_packs_load_and_validate():
     root = _repo_packs_dir()
     listed = packs.list_packs(packs_dir=root)
-    assert len(listed) == 19
+    assert len(listed) == 22
     assert [p["id"] for p in listed] == EXPECTED_IDS
 
     for pack_id in EXPECTED_IDS:
         pack = packs.get_pack(pack_id, packs_dir=root)
         assert pack["schema_version"] == "1"
         assert pack["license"] in ALLOWED_LICENSES
-        assert pack["connector"]["mode"] == "connect-existing"
+        assert pack["connector"]["mode"] in packs.CONNECTOR_MODES
         assert pack["connector"]["read_only"] is True
         assert all(action["read_only"] is True for action in pack["connector"]["actions"])
-        skill_file = root / pack_id / pack["skill_path"]
-        assert skill_file.is_file(), f"missing SKILL.md for {pack_id}"
+        if "skill_path" in pack:
+            skill_file = root / pack_id / pack["skill_path"]
+            assert skill_file.is_file(), f"missing SKILL.md for {pack_id}"
 
 
 def test_starter_packs_served_over_live_http(monkeypatch):
@@ -66,7 +70,7 @@ def test_starter_packs_served_over_live_http(monkeypatch):
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/v1/packs") as resp:
             assert resp.status == 200
             data = json.loads(resp.read().decode("utf-8"))
-            assert data["count"] == 19
+            assert data["count"] == 22
             assert [p["id"] for p in data["packs"]] == EXPECTED_IDS
 
         for pack_id in EXPECTED_IDS:

@@ -303,6 +303,7 @@ import logging
 import os
 import re
 import sys
+import threading
 import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -801,10 +802,13 @@ def make_handler(
     boxes = box_controller if box_controller is not None else BoxController()
     telemetry = pack_telemetry if pack_telemetry is not None else PackTelemetryStore()
     prefs_holder: list[PreferencesStore] = []
+    prefs_lock = threading.Lock()
 
     def _prefs() -> PreferencesStore:
         if not prefs_holder:
-            prefs_holder.append(PreferencesStore())
+            with prefs_lock:
+                if not prefs_holder:
+                    prefs_holder.append(PreferencesStore())
         return prefs_holder[0]
     ttys = tty_sessions if tty_sessions is not None else TtySessions(boxes, store_factory=workbench_factory)  # off
     watch = watch_relay if watch_relay is not None else WatchRelay(boxes, mode=ttys.mode)

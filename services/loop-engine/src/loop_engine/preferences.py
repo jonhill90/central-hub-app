@@ -577,25 +577,31 @@ class PreferencesStore:
         retired_at = now_iso if bucket == "retired_constraints" else None
 
         with self._lock:
-            self._conn.execute(
-                """
-                INSERT INTO loop_preferences
-                (id, bucket, text, scope, last_triggered_at, ttl_days, created_at, retired_at, reason, element, route, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    bucket=excluded.bucket,
-                    text=excluded.text,
-                    scope=excluded.scope,
-                    last_triggered_at=COALESCE(excluded.last_triggered_at, loop_preferences.last_triggered_at),
-                    ttl_days=excluded.ttl_days,
-                    retired_at=excluded.retired_at,
-                    element=COALESCE(excluded.element, loop_preferences.element),
-                    route=COALESCE(excluded.route, loop_preferences.route),
-                    updated_at=excluded.updated_at
-                """,
-                (item_id, bucket, text, scope, last_triggered, ttl_days, now_iso, retired_at, payload.get("reason"), element, route, now_iso),
-            )
-            self._persist_to_yaml()
+            self._conn.execute("BEGIN")
+            try:
+                self._conn.execute(
+                    """
+                    INSERT INTO loop_preferences
+                    (id, bucket, text, scope, last_triggered_at, ttl_days, created_at, retired_at, reason, element, route, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        bucket=excluded.bucket,
+                        text=excluded.text,
+                        scope=excluded.scope,
+                        last_triggered_at=COALESCE(excluded.last_triggered_at, loop_preferences.last_triggered_at),
+                        ttl_days=excluded.ttl_days,
+                        retired_at=excluded.retired_at,
+                        element=COALESCE(excluded.element, loop_preferences.element),
+                        route=COALESCE(excluded.route, loop_preferences.route),
+                        updated_at=excluded.updated_at
+                    """,
+                    (item_id, bucket, text, scope, last_triggered, ttl_days, now_iso, retired_at, payload.get("reason"), element, route, now_iso),
+                )
+                self._persist_to_yaml()
+                self._conn.execute("COMMIT")
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
 
         res = self.get_payload()
         item = next(
@@ -610,15 +616,21 @@ class PreferencesStore:
             row = self._conn.execute("SELECT * FROM loop_preferences WHERE id = ?", (item_id,)).fetchone()
             if row is None:
                 return None
-            self._conn.execute(
-                """
-                UPDATE loop_preferences
-                SET bucket = 'retired_constraints', retired_at = ?, reason = COALESCE(?, reason), updated_at = ?
-                WHERE id = ?
-                """,
-                (now_iso, reason, now_iso, item_id),
-            )
-            self._persist_to_yaml()
+            self._conn.execute("BEGIN")
+            try:
+                self._conn.execute(
+                    """
+                    UPDATE loop_preferences
+                    SET bucket = 'retired_constraints', retired_at = ?, reason = COALESCE(?, reason), updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (now_iso, reason, now_iso, item_id),
+                )
+                self._persist_to_yaml()
+                self._conn.execute("COMMIT")
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
         return self.get_payload()
 
     def restore(self, item_id: str) -> dict[str, Any] | None:
@@ -627,15 +639,21 @@ class PreferencesStore:
             row = self._conn.execute("SELECT * FROM loop_preferences WHERE id = ?", (item_id,)).fetchone()
             if row is None:
                 return None
-            self._conn.execute(
-                """
-                UPDATE loop_preferences
-                SET bucket = 'active_constraints', last_triggered_at = ?, retired_at = NULL, reason = NULL, updated_at = ?
-                WHERE id = ?
-                """,
-                (now_iso, now_iso, item_id),
-            )
-            self._persist_to_yaml()
+            self._conn.execute("BEGIN")
+            try:
+                self._conn.execute(
+                    """
+                    UPDATE loop_preferences
+                    SET bucket = 'active_constraints', last_triggered_at = ?, retired_at = NULL, reason = NULL, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (now_iso, now_iso, item_id),
+                )
+                self._persist_to_yaml()
+                self._conn.execute("COMMIT")
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
         return self.get_payload()
 
     def list_decision_cards(self) -> dict[str, Any]:

@@ -187,7 +187,7 @@ export function validateRelativeRepoPath(
   if (trimmed.startsWith(':')) {
     return { ok: false, error: 'pathspec_magic_rejected' }
   }
-  const normalized = path.posix.normalize(trimmed.replace(/\\/g, '/'))
+  const normalized = path.posix.normalize(trimmed.replace(/\\/g, '/')).replace(/\/+$/, '')
   if (
     !normalized ||
     normalized === '.' ||
@@ -203,10 +203,10 @@ export function validateRelativeRepoPath(
   }
   const rootResolved = path.resolve(worktree)
   const absCandidate = path.resolve(rootResolved, normalized)
-  if (absCandidate !== rootResolved && !absCandidate.startsWith(rootResolved + path.sep)) {
+  if (absCandidate === rootResolved || !absCandidate.startsWith(rootResolved + path.sep)) {
     return { ok: false, error: 'path_outside_worktree' }
   }
-  // Reject tracked symlinks (git index mode 120000) without touching node:fs
+  // Reject tracked symlinks (git index mode 120000) and directories without touching node:fs
   try {
     const lsOut = execFileSync('git', ['--literal-pathspecs', 'ls-files', '-s', '--', normalized], {
       cwd: worktree,
@@ -215,8 +215,14 @@ export function validateRelativeRepoPath(
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 5000,
     }).trim()
-    if (lsOut && lsOut.split('\n').some((line) => line.startsWith('120000 '))) {
-      return { ok: false, error: 'symlink_escape_rejected' }
+    if (lsOut) {
+      const lines = lsOut.split('\n').filter(Boolean)
+      if (lines.some((line) => line.startsWith('120000 '))) {
+        return { ok: false, error: 'symlink_escape_rejected' }
+      }
+      if (lines.length > 1 || (lines.length === 1 && !lines[0].endsWith(`\t${normalized}`))) {
+        return { ok: false, error: 'directory_revert_rejected' }
+      }
     }
   } catch {
     // Non-fatal if git ls-files returns empty; checkout below still uses --literal-pathspecs

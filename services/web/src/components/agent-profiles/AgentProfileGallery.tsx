@@ -620,7 +620,12 @@ export function AgentProfileView({ c, sections = [], raw, footnote }: AgentProfi
               )}
 
               {/* QUEUE MODAL */}
-              {activeModal === 'queue' && (
+              {activeModal === 'queue' && !sampleMode && (
+                <p className="apg-modal-desc">
+                  No live queued tasks recorded for {profile.handle} yet. Switch to Dev Mock to preview sample queue items.
+                </p>
+              )}
+              {activeModal === 'queue' && sampleMode && (
                 <>
                   <p className="apg-modal-muted" style={{ margin: 0 }}>
                     Assigned backlog grounded in <span className="apg-mono">ontology.json</span> dependency edges.
@@ -723,7 +728,12 @@ export function AgentProfileView({ c, sections = [], raw, footnote }: AgentProfi
               )}
 
               {/* RUNS MODAL */}
-              {activeModal === 'runs' && (
+              {activeModal === 'runs' && !sampleMode && (
+                <p className="apg-modal-desc">
+                  No live runs recorded for {profile.handle} yet. Switch to Dev Mock to preview sample runs.
+                </p>
+              )}
+              {activeModal === 'runs' && sampleMode && (
                 <div className="apg-list-compact">
                   {profile.work.runs.map((run) => (
                     <div key={run.id} className="apg-modal-row">

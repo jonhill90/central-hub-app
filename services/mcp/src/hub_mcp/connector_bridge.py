@@ -20,7 +20,7 @@ import urllib.parse
 from hub_mcp import loop_control
 
 ENABLED_ENV = "HUB_MCP_CONNECTORS_ENABLED"
-TOOLS = ("connector_list", "connector_catalog", "connector_read", "pack_list", "pack_inspect")
+TOOLS = ("connector_list", "connector_catalog", "connector_read", "pack_list", "pack_inspect", "pack_action")
 CONNECTOR_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 ACTION = re.compile(r"[a-z][a-z0-9_]{0,63}")
 PARAM_KEY = re.compile(r"[a-z][a-z0-9_]{0,31}")
@@ -129,6 +129,26 @@ def inspect_pack(pack_id: str) -> dict:
         loop_control._control(
             check,
             lambda: ("/api/v1/packs/" + urllib.parse.quote(pack_id, safe=""), None),
+            admin=False,
+        )
+    )
+
+
+def run_pack_action(pack_id: str, action: str, params: dict | None = None) -> dict:
+    """POST /api/v1/packs/<pack_id>/actions/<action>: execute one allowlisted pack action."""
+    def check() -> None:
+        if not isinstance(pack_id, str) or not PACK_ID.fullmatch(pack_id):
+            raise ValueError("pack_id must be a lowercase slug matching ^[a-z0-9][a-z0-9-]{1,62}$")
+        if not isinstance(action, str) or not ACTION.fullmatch(action):
+            raise ValueError("action must be lowercase snake_case, 1 to 64 characters")
+        if params is not None and not isinstance(params, dict):
+            raise ValueError("params must be an object")
+
+    path = f"/api/v1/packs/{urllib.parse.quote(pack_id, safe='')}/actions/{urllib.parse.quote(action, safe='')}"
+    return _scrubbed(
+        loop_control._control(
+            check,
+            lambda: (path, {"params": dict(params or {})}),
             admin=False,
         )
     )

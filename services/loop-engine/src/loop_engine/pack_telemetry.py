@@ -136,6 +136,14 @@ def _normalize_pack_entry(pack_id: str, raw: Any, *, worker_id: str, collected_a
         entry["session_active"] = raw["session_active"]
     if isinstance(raw.get("active"), bool):
         entry["active"] = raw["active"]
+    if isinstance(raw.get("cli_ready"), bool):
+        entry["cli_ready"] = raw["cli_ready"]
+    if isinstance(raw.get("service_live"), bool):
+        entry["service_live"] = raw["service_live"]
+    if isinstance(raw.get("mode"), str) and raw["mode"].strip():
+        entry["mode"] = _clean_text(raw["mode"], 32)
+    if isinstance(raw.get("sessions"), list):
+        entry["sessions"] = [_sanitize_value(item) for item in raw["sessions"][:MAX_ITEMS]]
     if isinstance(raw.get("embed_url"), str) and raw["embed_url"].strip():
         entry["embed_url"] = _clean_text(raw["embed_url"], MAX_TEXT)
     return entry

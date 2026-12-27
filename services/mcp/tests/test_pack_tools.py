@@ -60,6 +60,19 @@ class _Stub:
                 self.end_headers()
                 self.wfile.write(data)
 
+            def do_POST(self):  # noqa: N802
+                length = int(self.headers.get("Content-Length") or "0")
+                if length:
+                    self.rfile.read(length)
+                seen.append((self.command, self.path, self.headers.get("Authorization")))
+                status, out = answers.get(self.path.split("?")[0], (404, {"error": "not found"}))
+                data = json.dumps(out).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
             def log_message(self, *a):
                 pass
 
@@ -93,6 +106,7 @@ def test_pack_tools_absent_when_connectors_disabled(reload_server):
     assert tuple(names) == ORDER
     assert "pack_list" not in names
     assert "pack_inspect" not in names
+    assert "pack_action" not in names
 
 
 def test_pack_tools_registered_and_read_only_when_enabled(reload_server, stub):
@@ -100,10 +114,15 @@ def test_pack_tools_registered_and_read_only_when_enabled(reload_server, stub):
     names = _names()
     assert "pack_list" in names
     assert "pack_inspect" in names
+    assert "pack_action" in names
 
     s = stub({
         "/api/v1/packs": (200, {"packs": [PACK], "count": 1}),
         "/api/v1/packs/demo-pack": (200, {"pack": PACK}),
+        "/api/v1/packs/obsidian-notebook/actions/notebook_stats": (
+            200,
+            {"receipt_id": "pact-1234", "status": "ok", "ok": True, "data": {"notes": 5}},
+        ),
     })
     tok = auth._caller.set(frozenset({"lab-viewers"}))
     try:
@@ -115,9 +134,19 @@ def test_pack_tools_registered_and_read_only_when_enabled(reload_server, stub):
         assert inspected["ok"] is True
         assert inspected["result"]["pack"]["id"] == "demo-pack"
 
+        acted = server.pack_action("obsidian-notebook", "notebook_stats", {})
+        assert acted["ok"] is True
+        assert acted["result"]["receipt_id"] == "pact-1234"
+
         with pytest.raises(ValueError, match="pack_id must be a lowercase slug"):
             server.pack_inspect("../etc")
+        with pytest.raises(ValueError, match="action must be lowercase snake_case"):
+            server.pack_action("obsidian-notebook", "bad-action!")
     finally:
         auth._caller.reset(tok)
 
-    assert [p for _, p, _ in s.seen] == ["/api/v1/packs", "/api/v1/packs/demo-pack"]
+    assert [p for _, p, _ in s.seen] == [
+        "/api/v1/packs",
+        "/api/v1/packs/demo-pack",
+        "/api/v1/packs/obsidian-notebook/actions/notebook_stats",
+    ]

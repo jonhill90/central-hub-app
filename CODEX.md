@@ -74,3 +74,10 @@ Measured (`max_iterations = 2`, external deterministic grading):
 - Pure-stdlib SQLite WAL + FTS5 engine with optional dense RRF fusion and BM25 fallback (`services/loop-engine/src/loop_engine/hub_brain.py`).
 - Endpoints: `POST /api/v1/brain/index` (actor required), `GET /api/v1/brain/search`, `GET /api/v1/brain/stats`, `GET /api/v1/brain/radar`.
 - Opt-in `hub-mcp` tools (`HUB_MCP_BRAIN_ENABLED=1`): `brain_search`, `brain_radar` (HTTP-only).
+
+## Interactive Screens, Live Triggers & Pack Actions (`W54`, `SPEC-0117`, `D-0040`)
+
+- 4-mode `/screens` mounts native `BoxTerminal.tsx` in Terminal tiles, verifies Browser/Desktop/App transports with `delegate_human` takeover, emits zero fake active sessions on failed probes, and preserves `mode`/`sessions` telemetry.
+- `trigger_bus` subscribes `pr.merged`, `signal.created`, `pack.degraded`, `trust.expired`, and `brain.contradiction` with idempotent event-ID dedup (`GET /api/v1/triggers/subscriptions`, `POST /api/v1/triggers/test-fire`).
+- `/graphs` provides visual node/edge authoring, live cycle/reachability validation, `POST /api/v1/graphs` save, 1-click launch, and a Trigger Subscriptions panel.
+- Pack actions expose `POST /api/v1/packs/{pack_id}/actions/{action}` + `hub-mcp` `pack_action` (HTTP-only); PG/Valkey probes split `cli_ready` from `service_live`; CI publishes `ghcr.io/jonhill90/central-hub-box-watch` by digest for `LOOP_ENGINE_BOX_WATCH_IMAGE`.

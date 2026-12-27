@@ -47,6 +47,8 @@ SUPPORTED_PROBE_KINDS: frozenset[str] = frozenset({
     "http_json",
     "cli_version",
     "tcp",
+    "pg_probe",
+    "valkey_probe",
     "fs_count",
     "sqlite_fts5",
     "composite",
@@ -230,7 +232,7 @@ PROBE_SPECS: dict[str, dict[str, Any]] = {
         "ok_statuses": (200, 401),
         "label": "OPNsense",
     },
-    "postgresql-facts": {"kind": "tcp", "env_url": "POSTGRES_URL", "default_port": 5432, "label": "PostgreSQL"},
+    "postgresql-facts": {"kind": "pg_probe", "env_url": "POSTGRES_URL", "default_port": 5432, "label": "PostgreSQL"},
     "proxmox": {
         "kind": "http_json",
         "env_var": "PROXMOX_API_URL",
@@ -241,17 +243,16 @@ PROBE_SPECS: dict[str, dict[str, Any]] = {
     },
     "restic-backups": {"kind": "cli_version", "binary": "restic", "args": ["version"], "label": "Restic"},
     "tailscale-dns": {"kind": "cli_version", "binary": "tailscale", "args": ["version"], "label": "Tailscale"},
-    "valkey": {"kind": "tcp", "env_url": "VALKEY_URL", "default_port": 6379, "label": "Valkey"},
+    "valkey": {"kind": "valkey_probe", "env_url": "VALKEY_URL", "default_port": 6379, "label": "Valkey"},
     # Screen Providers (4-mode screen wall telemetry)
     "ttyd-terminal": {
         "kind": "composite",
-        "mode": "first_live",
-        "fallback_status": "unconfigured",
+        "mode": "primary_plus_optional",
         "screen_mode": "terminal",
         "embed_env": "TTYD_URL",
         "steps": [
             {"kind": "http_json", "env_var": "TTYD_URL", "path": "/", "label": "ttyd Terminal"},
-            {"kind": "cli_version", "binary": "ttyd", "args": ["--version"], "label": "ttyd Terminal"},
+            {"kind": "cli_version", "binary": "ttyd", "args": ["--version"], "label": "ttyd CLI", "optional": True},
         ],
     },
     "neko-browser": {
@@ -416,6 +417,52 @@ def _sanitize_embed_url(raw: str) -> str | None:
     return scrubbed if scrubbed.startswith(("http://", "https://")) else None
 
 
+def _pg_ssl_request_probe(host: str, port: int, timeout: float) -> tuple[bool, str, int]:
+    """Bounded PostgreSQL wire-protocol SSLRequest probe.
+
+    Sends the 8-byte SSLRequest message (protocol 80877103). A live PostgreSQL
+    server responds with a single byte: b'S' (SSL supported) or b'N' (not).
+    """
+    started = time.monotonic()
+    ssl_request = b"\x00\x00\x00\x08\x04\xd2\x16\x2f"
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as sock:
+            sock.settimeout(timeout)
+            sock.sendall(ssl_request)
+            reply = sock.recv(1)
+            ms = int((time.monotonic() - started) * 1000)
+            if reply == b"S":
+                return True, "ssl_supported", ms
+            if reply == b"N":
+                return True, "ssl_declined", ms
+            return False, "unexpected_reply", ms
+    except OSError as exc:
+        return False, exc.__class__.__name__, int((time.monotonic() - started) * 1000)
+
+
+def _valkey_ping_probe(host: str, port: int, timeout: float) -> tuple[bool, str, int]:
+    """Bounded Valkey/Redis RESP PING probe.
+
+    Sends ``PING\\r\\n`` and checks for ``+PONG`` (live) or ``-NOAUTH`` (live, auth-gated).
+    """
+    started = time.monotonic()
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as sock:
+            sock.settimeout(timeout)
+            sock.sendall(b"PING\r\n")
+            data = sock.recv(128)
+            ms = int((time.monotonic() - started) * 1000)
+            text = data.decode("ascii", errors="replace").strip()
+            upper = text.upper()
+            if upper.startswith("+PONG"):
+                return True, "pong", ms
+            if upper.startswith("-NOAUTH"):
+                return True, "auth_required", ms
+            return False, "unexpected_reply", ms
+    except OSError as exc:
+        return False, exc.__class__.__name__, int((time.monotonic() - started) * 1000)
+
+
 def _attach_screen_telemetry(res: dict[str, Any], spec: dict[str, Any]) -> dict[str, Any]:
     screen_mode = spec.get("screen_mode")
     if not screen_mode:
@@ -426,7 +473,12 @@ def _attach_screen_telemetry(res: dict[str, Any], spec: dict[str, Any]) -> dict[
         candidate = (os.environ.get(embed_env) or "").strip()
         if candidate:
             sanitized_url = _sanitize_embed_url(candidate)
-    session_active = res.get("status") == "live" and sanitized_url is not None
+    # Screen sessions require genuine HTTP/service readiness — never a local CLI binary alone.
+    session_active = (
+        res.get("status") == "live"
+        and res.get("service_live") is True
+        and sanitized_url is not None
+    )
     embed_url = sanitized_url if session_active else None
     sessions: list[dict[str, Any]] = []
     if session_active and embed_url:
@@ -449,17 +501,20 @@ def _exec_cli_version(pack_id: str, spec: dict[str, Any], timeout: float) -> dic
     label = str(spec.get("label") or binary)
     path = shutil.which(binary)
     if not path:
-        return _result(
+        res = _result(
             pack_id,
             "offline",
             latency_ms=0,
             summary=f"{label} CLI not installed on PATH",
             metrics=[{"label": "CLI", "value": "missing", "tone": "muted"}],
         )
+        res["cli_ready"] = False
+        res["service_live"] = False
+        return res
     rc, out, err, ms = _run_cmd([path, *version_args], timeout)
     if rc == 0:
         ver = _first_line(out or err, 64) or "installed"
-        return _result(
+        res = _result(
             pack_id,
             "live",
             latency_ms=ms,
@@ -469,14 +524,20 @@ def _exec_cli_version(pack_id: str, spec: dict[str, Any], timeout: float) -> dic
                 {"label": "Version", "value": ver, "tone": "ok"},
             ],
         )
+        res["cli_ready"] = True
+        res["service_live"] = False
+        return res
     reason = _first_line(err or out, 80) or f"exit {rc}"
-    return _result(
+    res = _result(
         pack_id,
         "degraded",
         latency_ms=ms,
         summary=f"{label} present but check failed ({reason})",
         metrics=[{"label": "CLI", "value": "error", "tone": "warn"}],
     )
+    res["cli_ready"] = False
+    res["service_live"] = False
+    return res
 
 
 def _exec_http_json(pack_id: str, spec: dict[str, Any], timeout: float) -> dict[str, Any]:
@@ -492,13 +553,15 @@ def _exec_http_json(pack_id: str, spec: dict[str, Any], timeout: float) -> dict[
         if token:
             headers["Authorization"] = f"Bearer {token}"
         elif spec.get("require_token"):
-            return _result(
+            res = _result(
                 pack_id,
                 unconfigured_status,
                 latency_ms=0,
                 summary=f"Set {token_env} to probe {label}",
                 metrics=[{"label": "Auth", "value": "unset", "tone": "muted"}],
             )
+            res["service_live"] = False
+            return res
 
     direct_url = (spec.get("url") or "").strip()
     if direct_url:
@@ -508,21 +571,25 @@ def _exec_http_json(pack_id: str, spec: dict[str, Any], timeout: float) -> dict[
         env_var = str(spec.get("env_var") or "")
         base = (os.environ.get(env_var) or "").strip().rstrip("/")
         if not base:
-            return _result(
+            res = _result(
                 pack_id,
                 unconfigured_status,
                 latency_ms=0,
                 summary=f"Set {env_var} to probe {label}",
                 metrics=[{"label": "Config", "value": "unset", "tone": "muted"}],
             )
+            res["service_live"] = False
+            return res
         if not base.startswith(("http://", "https://")):
-            return _result(
+            res = _result(
                 pack_id,
                 unconfigured_status,
                 latency_ms=0,
                 summary=f"{env_var} is not an HTTP(S) URL",
                 metrics=[{"label": "Config", "value": "non-http", "tone": "muted"}],
             )
+            res["service_live"] = False
+            return res
         full_url = f"{base}{spec.get('path', '')}"
 
     code, body, err, ms = _call_http_get_json(full_url, timeout, headers or None)
@@ -542,7 +609,7 @@ def _exec_http_json(pack_id: str, spec: dict[str, Any], timeout: float) -> dict[
                     metrics=[{"label": "HTTP", "value": str(code), "tone": "warn"}],
                 )
             plural = "" if len(models) == 1 else "s"
-            return _result(
+            res = _result(
                 pack_id,
                 "live",
                 latency_ms=ms,
@@ -552,8 +619,10 @@ def _exec_http_json(pack_id: str, spec: dict[str, Any], timeout: float) -> dict[
                     {"label": "Latency", "value": f"{ms}ms", "tone": "ok"},
                 ],
             )
+            res["service_live"] = True
+            return res
         note = " (standby)" if code == 429 and pack_id == "openbao" else ""
-        return _result(
+        res = _result(
             pack_id,
             "live",
             latency_ms=ms,
@@ -563,12 +632,14 @@ def _exec_http_json(pack_id: str, spec: dict[str, Any], timeout: float) -> dict[
                 {"label": "Latency", "value": f"{ms}ms", "tone": "ok"},
             ],
         )
+        res["service_live"] = True
+        return res
 
     fallback_path = spec.get("fallback_path")
     if isinstance(fallback_path, str) and fallback_path and code in (*auth_gated_statuses, None):
         h_code, _h_body, _h_err, h_ms = _call_http_get_json(f"{base}{fallback_path}", timeout, headers or None)
         if h_code in ok_statuses:
-            return _result(
+            res = _result(
                 pack_id,
                 "live",
                 latency_ms=h_ms,
@@ -578,22 +649,28 @@ def _exec_http_json(pack_id: str, spec: dict[str, Any], timeout: float) -> dict[
                     {"label": "Auth", "value": "gated" if code in auth_gated_statuses else "ok", "tone": "ok"},
                 ],
             )
+            res["service_live"] = True
+            return res
 
     if code is not None:
-        return _result(
+        res = _result(
             pack_id,
             "degraded",
             latency_ms=ms,
             summary=f"{label} responded HTTP {code}",
             metrics=[{"label": "HTTP", "value": str(code), "tone": "warn"}],
         )
-    return _result(
+        res["service_live"] = False
+        return res
+    res = _result(
         pack_id,
         "offline",
         latency_ms=ms,
         summary=f"{label} unreachable ({err})",
         metrics=[{"label": "Status", "value": "unreachable", "tone": "error"}],
     )
+    res["service_live"] = False
+    return res
 
 
 def _exec_tcp(pack_id: str, spec: dict[str, Any], timeout: float) -> dict[str, Any]:
@@ -616,20 +693,117 @@ def _exec_tcp(pack_id: str, spec: dict[str, Any], timeout: float) -> dict[str, A
         )
     ok, ms = _tcp_open(str(host), int(port), min(timeout, 1.0))
     if ok:
-        return _result(
+        res = _result(
             pack_id,
             "live",
             latency_ms=ms,
             summary=f"{label} TCP reachable (port {port})",
             metrics=[{"label": "TCP", "value": "open", "tone": "ok"}],
         )
-    return _result(
+        res["service_live"] = True
+        return res
+    res = _result(
         pack_id,
         "offline",
         latency_ms=ms,
         summary=f"{label} TCP unreachable (port {port})",
         metrics=[{"label": "TCP", "value": "closed", "tone": "error"}],
     )
+    res["service_live"] = False
+    return res
+
+
+def _resolve_host_port(spec: dict[str, Any]) -> tuple[str | None, int | None, str]:
+    env_url = spec.get("env_url")
+    raw = (os.environ.get(str(env_url)) or "").strip() if env_url else ""
+    host = spec.get("default_host")
+    port = spec.get("default_port")
+    if raw:
+        parsed = urllib.parse.urlsplit(raw if "://" in raw else f"tcp://{raw}")
+        host = parsed.hostname or host
+        port = parsed.port or port
+    return (str(host) if host else None, int(port) if port else None, str(env_url or ""))
+
+
+def _exec_pg_probe(pack_id: str, spec: dict[str, Any], timeout: float) -> dict[str, Any]:
+    label = str(spec.get("label") or pack_id)
+    host, port, env_url = _resolve_host_port(spec)
+    if not host or not port:
+        res = _result(
+            pack_id,
+            "unconfigured",
+            latency_ms=0,
+            summary=f"Set {env_url} to probe {label}",
+            metrics=[{"label": "Config", "value": "unset", "tone": "muted"}],
+        )
+        res["service_live"] = False
+        return res
+    ok, detail, ms = _pg_ssl_request_probe(host, port, min(timeout, 1.0))
+    if ok:
+        res = _result(
+            pack_id,
+            "live",
+            latency_ms=ms,
+            summary=f"{label} wire protocol ready ({detail})",
+            metrics=[
+                {"label": "Protocol", "value": "PG SSLRequest", "tone": "ok"},
+                {"label": "Reply", "value": detail, "tone": "ok"},
+            ],
+        )
+        res["service_live"] = True
+        return res
+    status = "degraded" if detail == "unexpected_reply" else "offline"
+    tone = "warn" if status == "degraded" else "error"
+    res = _result(
+        pack_id,
+        status,
+        latency_ms=ms,
+        summary=f"{label} protocol probe failed ({detail})",
+        metrics=[{"label": "Protocol", "value": detail, "tone": tone}],
+    )
+    res["service_live"] = False
+    return res
+
+
+def _exec_valkey_probe(pack_id: str, spec: dict[str, Any], timeout: float) -> dict[str, Any]:
+    label = str(spec.get("label") or pack_id)
+    host, port, env_url = _resolve_host_port(spec)
+    if not host or not port:
+        res = _result(
+            pack_id,
+            "unconfigured",
+            latency_ms=0,
+            summary=f"Set {env_url} to probe {label}",
+            metrics=[{"label": "Config", "value": "unset", "tone": "muted"}],
+        )
+        res["service_live"] = False
+        return res
+    ok, detail, ms = _valkey_ping_probe(host, port, min(timeout, 1.0))
+    if ok:
+        summary_detail = "+PONG" if detail == "pong" else "NOAUTH (auth-gated)"
+        res = _result(
+            pack_id,
+            "live",
+            latency_ms=ms,
+            summary=f"{label} RESP PING ok ({summary_detail})",
+            metrics=[
+                {"label": "Protocol", "value": "RESP PING", "tone": "ok"},
+                {"label": "Reply", "value": detail, "tone": "ok"},
+            ],
+        )
+        res["service_live"] = True
+        return res
+    status = "degraded" if detail == "unexpected_reply" else "offline"
+    tone = "warn" if status == "degraded" else "error"
+    res = _result(
+        pack_id,
+        status,
+        latency_ms=ms,
+        summary=f"{label} RESP PING failed ({detail})",
+        metrics=[{"label": "Protocol", "value": detail, "tone": tone}],
+    )
+    res["service_live"] = False
+    return res
 
 
 def _exec_fs_count(pack_id: str, spec: dict[str, Any], timeout: float) -> dict[str, Any]:
@@ -767,14 +941,31 @@ def _exec_composite(pack_id: str, spec: dict[str, Any], timeout: float) -> dict[
     mode = str(spec.get("mode") or "primary_plus_optional")
     if mode == "first_live":
         last_res: dict[str, Any] | None = None
+        cli_ready: bool | None = None
+        service_live: bool | None = None
         for step in steps:
             res = run_declarative_probe(pack_id, step, timeout)
+            if "cli_ready" in res:
+                cli_ready = bool(res["cli_ready"])
+            if "service_live" in res and step.get("kind") != "cli_version":
+                service_live = bool(res["service_live"])
             if res["status"] == "live":
+                if cli_ready is not None:
+                    res["cli_ready"] = cli_ready
+                if service_live is not None:
+                    res["service_live"] = service_live
+                elif step.get("kind") == "cli_version":
+                    res["service_live"] = False
                 return res
             last_res = res
         fallback = spec.get("fallback_status") or spec.get("unconfigured_status")
-        if fallback and last_res is not None:
-            last_res["status"] = str(fallback)
+        if last_res is not None:
+            if fallback:
+                last_res["status"] = str(fallback)
+            if cli_ready is not None:
+                last_res["cli_ready"] = cli_ready
+            if service_live is not None:
+                last_res["service_live"] = service_live
         return last_res or _result(pack_id, "offline", latency_ms=0, summary="All probe steps failed")
 
     # primary_plus_optional: first step determines status; optional steps append metrics.
@@ -782,8 +973,13 @@ def _exec_composite(pack_id: str, spec: dict[str, Any], timeout: float) -> dict[
     for opt in steps[1:]:
         opt_res = run_declarative_probe(pack_id, opt, min(0.3, timeout))
         label = str(opt.get("label") or opt.get("kind") or "check")
-        val = "up" if opt_res["status"] == "live" else "idle"
-        tone = "ok" if opt_res["status"] == "live" else "muted"
+        if "cli_ready" in opt_res:
+            primary["cli_ready"] = bool(opt_res["cli_ready"])
+            val = "ready" if opt_res["cli_ready"] else "missing"
+            tone = "ok" if opt_res["cli_ready"] else "muted"
+        else:
+            val = "up" if opt_res["status"] == "live" else "idle"
+            tone = "ok" if opt_res["status"] == "live" else "muted"
         primary["metrics"].append({"label": label, "value": val, "tone": tone})
     return primary
 
@@ -797,6 +993,10 @@ def run_declarative_probe(pack_id: str, spec: dict[str, Any], timeout: float) ->
         res = _exec_cli_version(pack_id, spec, timeout)
     elif kind == "tcp":
         res = _exec_tcp(pack_id, spec, timeout)
+    elif kind == "pg_probe":
+        res = _exec_pg_probe(pack_id, spec, timeout)
+    elif kind == "valkey_probe":
+        res = _exec_valkey_probe(pack_id, spec, timeout)
     elif kind == "fs_count":
         res = _exec_fs_count(pack_id, spec, timeout)
     elif kind == "sqlite_fts5":

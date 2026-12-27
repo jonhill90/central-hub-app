@@ -24,6 +24,8 @@ import {
   blueprintSummary, formatRunTimestamp, graphNavState, resolveRunOverlay, runStatusTone, summarizeRunsByGraph,
 } from '@/lib/loop-explorer-helpers'
 import { LoopGraphSvg } from './LoopGraphSvg'
+import { VisualGraphAuthor } from './VisualGraphAuthor'
+import { TriggerSubscriptionsPanel } from './TriggerSubscriptionsPanel'
 
 export function LoopsExplorer({ graphs, source, note = null, initial = null, runs = null, asOf = null, initialOverlayRunId = null }: {
   graphs: GraphTopology[]; source: 'live' | 'bundled'; note?: string | null; initial?: string | null
@@ -32,6 +34,7 @@ export function LoopsExplorer({ graphs, source, note = null, initial = null, run
   /** Optional initial read-only run overlay id (for tests or deep links). */
   initialOverlayRunId?: string | null
 }) {
+  const [workspaceMode, setWorkspaceMode] = useState<'explore' | 'author'>('explore')
   const [filter, setFilter] = useState<LoopFilter>('all')
   const [q, setQ] = useState('')
   const [picked, setPicked] = useState<string | null>(graphs.some((g) => g.name === initial) ? initial : graphs[0]?.name ?? null)
@@ -65,30 +68,61 @@ export function LoopsExplorer({ graphs, source, note = null, initial = null, run
   if (!graphs.length) return <p className="needs"><strong>No workflow blueprint can be drawn.</strong> {note ?? 'loop-engine listed none.'}</p>
   return (
     <section className="lx" data-testid="loops-explorer" data-graph-source={source} aria-label="Workflow blueprints">
-      <div className="lx-bar">
-        <div className="lx-filters" role="group" aria-label="Show workflows">
-          {LOOP_FILTERS.map((f) => (
-            <button key={f} type="button" className="lx-filter" aria-pressed={filter === f} onClick={() => setFilter(f)}>{LOOP_FILTER_LABELS[f]} <b>{counts[f]}</b></button>
-          ))}
-        </div>
-        <label className="lx-search"><Search size={15} aria-hidden="true" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search blueprints…" aria-label="Search workflow blueprints" /></label>
-        <div className="lx-switcher" role="group" aria-label="Quick switch graph" data-testid="loops-quick-switcher">
-          <button type="button" className="tool" aria-label="Previous graph" disabled={!nav.prev} onClick={() => nav.prev && choose(nav.prev)}><ChevronLeft size={15} aria-hidden="true" /></button>
-          <select className="lx-select" aria-label="Jump to loop graph" value={current?.name ?? ''} onChange={(e) => e.target.value && choose(e.target.value)}>
-            {selectOptions.map((g) => {
-              const rs = runSummaries.get(g.name)
-              return (
-                <option key={g.name} value={g.name}>
-                  {g.id}{rs && rs.total > 0 ? ` (${rs.total} ${rs.total === 1 ? 'run' : 'runs'})` : ''}
-                </option>
-              )
-            })}
-          </select>
-          <span className="lx-pos muted small" aria-live="polite">{nav.index >= 0 ? `${nav.index + 1}/${nav.total}` : `0/${nav.total}`}</span>
-          <button type="button" className="tool" aria-label="Next graph" disabled={!nav.next} onClick={() => nav.next && choose(nav.next)}><ChevronRight size={15} aria-hidden="true" /></button>
+      <div className="lx-bar" style={{ justifyContent: 'space-between' }}>
+        <div role="tablist" aria-label="Graph workspace mode" className="lx-filters" data-testid="loops-mode-tabs">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workspaceMode === 'explore'}
+            aria-pressed={workspaceMode === 'explore'}
+            data-testid="loops-mode-explore"
+            className="lx-filter"
+            onClick={() => setWorkspaceMode('explore')}
+          >
+            Explore
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workspaceMode === 'author'}
+            aria-pressed={workspaceMode === 'author'}
+            data-testid="loops-mode-author"
+            className="lx-filter"
+            onClick={() => setWorkspaceMode('author')}
+          >
+            Author Graph
+          </button>
         </div>
         <span className={`pill${source === 'live' ? ' ok' : ''}`}>{source === 'live' ? 'live from loop-engine' : 'bundled with this build'}</span>
       </div>
+
+      {workspaceMode === 'author' ? (
+        <VisualGraphAuthor />
+      ) : (
+        <>
+          <div className="lx-bar">
+            <div className="lx-filters" role="group" aria-label="Show workflows">
+              {LOOP_FILTERS.map((f) => (
+                <button key={f} type="button" className="lx-filter" aria-pressed={filter === f} onClick={() => setFilter(f)}>{LOOP_FILTER_LABELS[f]} <b>{counts[f]}</b></button>
+              ))}
+            </div>
+            <label className="lx-search"><Search size={15} aria-hidden="true" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search blueprints…" aria-label="Search workflow blueprints" /></label>
+            <div className="lx-switcher" role="group" aria-label="Quick switch graph" data-testid="loops-quick-switcher">
+              <button type="button" className="tool" aria-label="Previous graph" disabled={!nav.prev} onClick={() => nav.prev && choose(nav.prev)}><ChevronLeft size={15} aria-hidden="true" /></button>
+              <select className="lx-select" aria-label="Jump to loop graph" value={current?.name ?? ''} onChange={(e) => e.target.value && choose(e.target.value)}>
+                {selectOptions.map((g) => {
+                  const rs = runSummaries.get(g.name)
+                  return (
+                    <option key={g.name} value={g.name}>
+                      {g.id}{rs && rs.total > 0 ? ` (${rs.total} ${rs.total === 1 ? 'run' : 'runs'})` : ''}
+                    </option>
+                  )
+                })}
+              </select>
+              <span className="lx-pos muted small" aria-live="polite">{nav.index >= 0 ? `${nav.index + 1}/${nav.total}` : `0/${nav.total}`}</span>
+              <button type="button" className="tool" aria-label="Next graph" disabled={!nav.next} onClick={() => nav.next && choose(nav.next)}><ChevronRight size={15} aria-hidden="true" /></button>
+            </div>
+          </div>
       {note && <p className="muted small lx-note">{note}</p>}
       <div className="lx-body">
         <nav className="lx-rail" aria-label="Blueprint list">
@@ -214,6 +248,10 @@ export function LoopsExplorer({ graphs, source, note = null, initial = null, run
           )}
         </div>
       </div>
+        </>
+      )}
+
+      <TriggerSubscriptionsPanel />
     </section>
   )
 }

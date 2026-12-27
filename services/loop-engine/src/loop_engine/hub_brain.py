@@ -145,9 +145,6 @@ def _normalize_parts(path_str: str) -> list[str]:
 def _is_profile_jon_string(path_str: str) -> bool:
     if not path_str:
         return False
-    norm = path_str.replace("\\", "/").lower()
-    if "/users/jon/source/profile/jon" in norm:
-        return True
     parts = _normalize_parts(path_str)
     for idx in range(len(parts) - 1):
         if parts[idx] == "profile" and parts[idx + 1] == "jon":
@@ -752,6 +749,35 @@ class HubBrain:
         stats.elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         return stats
 
+    def get_stats(self) -> dict[str, Any]:
+        """Return privacy-safe index statistics without exposing local filesystem paths."""
+        total_docs = int(self._conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0])
+        embedded_docs = int(self._conn.execute("SELECT COUNT(*) FROM embeddings").fetchone()[0])
+        by_repo: dict[str, int] = {
+            row["source"]: int(row["cnt"])
+            for row in self._conn.execute(
+                "SELECT source, COUNT(*) AS cnt FROM documents GROUP BY source ORDER BY source"
+            ).fetchall()
+        }
+        by_type: dict[str, int] = {
+            row["doc_type"]: int(row["cnt"])
+            for row in self._conn.execute(
+                "SELECT doc_type, COUNT(*) AS cnt FROM documents GROUP BY doc_type ORDER BY doc_type"
+            ).fetchall()
+        }
+        meta_row = self._conn.execute(
+            "SELECT value FROM meta WHERE key = 'last_indexed_at'"
+        ).fetchone()
+        last_indexed_at = str(meta_row["value"]) if meta_row and meta_row["value"] else None
+        return {
+            "total_docs": total_docs,
+            "embedded_docs": embedded_docs,
+            "by_repo": by_repo,
+            "by_type": by_type,
+            "mode": "hybrid" if embedded_docs > 0 else "fts5",
+            "last_indexed_at": last_indexed_at,
+        }
+
     def index_paths(
         self,
         paths: Sequence[Path | str],
@@ -1050,6 +1076,57 @@ class HubBrain:
         )
 
 
+def resolve_brain_db_path(env: Mapping[str, str] | None = None) -> Path:
+    """Resolve the HubBrain SQLite path from ``HUB_BRAIN_DB_PATH`` or cache default."""
+    source_env = os.environ if env is None else env
+    raw = source_env.get("HUB_BRAIN_DB_PATH", "").strip()
+    if raw:
+        return Path(raw).expanduser()
+    return Path.home() / ".cache" / "central-hub" / "hub-brain.sqlite"
+
+
+def resolve_brain_roots(env: Mapping[str, str] | None = None) -> list[tuple[str, Path]]:
+    """Resolve default index roots from ``HUB_BRAIN_ROOTS`` (JSON list/dict or ``repo=path`` CSV)."""
+    source_env = os.environ if env is None else env
+    raw = source_env.get("HUB_BRAIN_ROOTS", "").strip()
+    if not raw:
+        return []
+    roots: list[tuple[str, Path]] = []
+    if raw.startswith(("[", "{")):
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return []
+        if isinstance(parsed, list):
+            for entry in parsed:
+                if isinstance(entry, dict):
+                    name = str(entry.get("name") or "").strip()
+                    path_str = str(entry.get("path") or "").strip()
+                    if name and path_str:
+                        roots.append((name, Path(path_str).expanduser()))
+        elif isinstance(parsed, dict):
+            for name, path_val in parsed.items():
+                name_str = str(name).strip()
+                path_str = str(path_val).strip()
+                if name_str and path_str:
+                    roots.append((name_str, Path(path_str).expanduser()))
+        return roots
+    for item in raw.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        if "=" in item:
+            name, path_str = item.split("=", 1)
+            name = name.strip()
+            path_str = path_str.strip()
+            if name and path_str:
+                roots.append((name, Path(path_str).expanduser()))
+        else:
+            p = Path(item).expanduser()
+            roots.append((p.name or "default", p))
+    return roots
+
+
 __all__ = [
     "DEFAULT_EMBEDDING_MODEL",
     "EMBEDDINGS_URL_ENV",
@@ -1061,6 +1138,8 @@ __all__ = [
     "SearchHit",
     "SearchResponse",
     "is_excluded_path",
+    "resolve_brain_db_path",
+    "resolve_brain_roots",
     "resolve_embedding_producer",
     "scrub_document_text",
 ]

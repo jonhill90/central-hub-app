@@ -19,9 +19,9 @@ from loop_engine.hub_brain import HubBrain  # noqa: E402
 
 DEFAULT_DB = Path.home() / ".gemini" / "antigravity" / "scratch" / "central-hub-harness" / "evidence" / "hub-brain-live.sqlite"
 DEFAULT_ROOTS = (
-    ("agent-notebook", "/Users/jon/source/repos/Personal/agent-notebook"),
-    ("central-hub", "/Users/jon/source/projects/central-hub"),
-    ("central-hub-app", "/Users/jon/source/projects/central-hub-app"),
+    ("agent-notebook", str(Path.home() / "source" / "repos" / "Personal" / "agent-notebook")),
+    ("central-hub", str(Path.home() / "source" / "projects" / "central-hub")),
+    ("central-hub-app", str(Path.home() / "source" / "projects" / "central-hub-app")),
 )
 DEFAULT_BENCHMARK_QUERIES = (
     "hub-mcp OAuth Keycloak",

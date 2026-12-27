@@ -246,7 +246,7 @@ def test_profile_jon_strict_exclusion_and_symlinks(tmp_path: Path) -> None:
 
     assert is_excluded_path(secret_file) is True
     assert is_excluded_path("/tmp/foo/Profile/Jon/notes.md") is True
-    assert is_excluded_path("/Users/jon/source/profile/Jon/bio.md") is True
+    assert is_excluded_path("/home/dev/source/profile/Jon/bio.md") is True
 
     repo = tmp_path / "repo"
     repo.mkdir()

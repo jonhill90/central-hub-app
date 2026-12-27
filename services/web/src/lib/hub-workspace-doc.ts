@@ -49,6 +49,7 @@ export type HubBlockType =
   | 'AckInbox'
   | 'Dictionary'
   | 'TrustLedger'
+  | 'hub-brain'
   | 'AgentProfileHeader'
   | 'AgentGraphReplay'
   | 'AgentAbout'
@@ -197,6 +198,16 @@ export const BLOCK_CATALOG: BlockCatalogEntry[] = [
     desc: 'Live subsystem trust status, TTL age, and proof commands from /api/v1/trust/ledger',
     defaultProps: {
       title: 'Trust Ledger',
+    },
+  },
+  {
+    type: 'hub-brain',
+    label: 'Hub-Brain Recall & Radar',
+    category: 'Live Features',
+    desc: 'Hybrid semantic recall across hub repos and staleness/contradiction radar',
+    defaultProps: {
+      title: 'Hub-Brain Recall & Radar',
+      colSpan: 6,
     },
   },
   {

@@ -334,6 +334,7 @@ from .graph_analyze import MAX_DEPTH, MAX_HOPS, blast_radius, contradictions, ne
 from .ontology import GRADE_NAMES, ONTOLOGY, looks_like_a_credential, projection_status
 from . import secret_vault
 from .trust_ledger import evaluate_ledger, load_ledger
+from .hub_brain import HubBrain, resolve_brain_db_path, resolve_brain_roots
 from .secret_vault import Vault, VaultError
 from .rag_chunker import ChunkError, chunk_document
 from .rag_store import RagError, RagStore
@@ -641,6 +642,14 @@ def _mcp_route_allowed(method: str, parts: list[str]) -> tuple[bool, bool]:
         return True, False
     if parts == ["api", "v1", "trust", "ledger"] and method == "GET":
         return True, False
+    if parts == ["api", "v1", "brain", "search"] and method == "GET":
+        return True, False
+    if parts == ["api", "v1", "brain", "stats"] and method == "GET":
+        return True, False
+    if parts == ["api", "v1", "brain", "radar"] and method == "GET":
+        return True, False
+    if parts == ["api", "v1", "brain", "index"] and method == "POST":
+        return True, True
     if parts == ["api", "v1", "harnesses", "agy", "status"] and method == "GET":
         return True, False
     if parts == ["api", "v1", "harnesses", "agy", "conversations"] and method == "GET":
@@ -1177,6 +1186,101 @@ def make_handler(
                     raise _Refused(503, "trust ledger unavailable") from None
                 except ValueError:
                     raise _Refused(500, "trust ledger invalid") from None
+            if parts[:3] == ["api", "v1", "brain"] and len(parts) == 4:
+                brain_action = parts[3]
+                if brain_action == "index":
+                    if method != "POST":
+                        raise _Refused(405, "method not allowed")
+                    content_len = int(self.headers.get("Content-Length") or "0")
+                    body = self._body(WORKBENCH_MAX_BODY) if content_len > 0 else {}
+                    if not isinstance(body, dict):
+                        raise _Refused(400, "request body must be a JSON object")
+                    raw_roots = body.get("roots")
+                    roots: list[tuple[str, Path]] = []
+                    if raw_roots is None:
+                        roots = resolve_brain_roots()
+                    elif isinstance(raw_roots, list):
+                        for entry in raw_roots:
+                            if not isinstance(entry, dict):
+                                raise _Refused(400, "each root must be an object with name and path")
+                            r_name = str(entry.get("name") or "").strip()
+                            r_path = str(entry.get("path") or "").strip()
+                            if not r_name or not r_path:
+                                raise _Refused(400, "each root requires non-empty name and path")
+                            roots.append((r_name, Path(r_path).expanduser()))
+                    else:
+                        raise _Refused(400, "roots must be a list")
+                    embed = bool(body.get("embed", False))
+                    delete_missing = bool(body.get("delete_missing", False))
+                    with HubBrain(resolve_brain_db_path()) as brain:
+                        stats = brain.index_roots(roots, embed=embed, delete_missing=delete_missing)
+                    return self._send(200, stats.to_dict())
+                if brain_action == "search":
+                    if method != "GET":
+                        raise _Refused(405, "method not allowed")
+                    qs = urllib.parse.parse_qs(url.query, keep_blank_values=True)
+                    q_vals = qs.get("q", [])
+                    q = (q_vals[0] if q_vals else "").strip()
+                    if not q:
+                        raise _Refused(400, "query parameter q is required")
+                    limit_raw = (qs.get("limit", ["10"])[0] or "10").strip()
+                    try:
+                        limit = int(limit_raw)
+                    except ValueError:
+                        raise _Refused(400, "limit must be an integer between 1 and 50") from None
+                    if not 1 <= limit <= 50:
+                        raise _Refused(400, "limit must be an integer between 1 and 50")
+                    doc_type = (qs.get("doc_type", [""])[0] or "").strip() or None
+                    source_repo = (qs.get("source_repo", [""])[0] or "").strip() or None
+                    use_emb_raw = (qs.get("use_embeddings", ["true"])[0] or "true").strip().lower()
+                    if use_emb_raw in ("1", "true", "yes"):
+                        use_embeddings = True
+                    elif use_emb_raw in ("0", "false", "no"):
+                        use_embeddings = False
+                    else:
+                        raise _Refused(400, "use_embeddings must be a boolean")
+                    with HubBrain(resolve_brain_db_path()) as brain:
+                        resp = brain.search(
+                            q,
+                            limit=limit,
+                            source=source_repo,
+                            doc_type=doc_type,
+                            hybrid=use_embeddings,
+                        )
+                    return self._send(200, resp.to_dict())
+                if brain_action == "stats":
+                    if method != "GET":
+                        raise _Refused(405, "method not allowed")
+                    if url.query:
+                        raise _Refused(400, "GET /api/v1/brain/stats takes no query")
+                    with HubBrain(resolve_brain_db_path()) as brain:
+                        return self._send(200, brain.get_stats())
+                if brain_action == "radar":
+                    if method != "GET":
+                        raise _Refused(405, "method not allowed")
+                    if url.query:
+                        raise _Refused(400, "GET /api/v1/brain/radar takes no query")
+                    ledger_path_env = (
+                        os.environ.get("TRUSTED_LEDGER_PATH", "").strip()
+                        or os.environ.get("HUB_TRUST_LEDGER_PATH", "").strip()
+                    )
+                    ledger_path = (
+                        Path(ledger_path_env)
+                        if ledger_path_env
+                        else Path(__file__).resolve().parents[4] / "docs" / "TRUSTED_LEDGER.json"
+                    )
+                    live_heads: dict[str, str] | None = None
+                    if ledger_path.is_file():
+                        try:
+                            raw_ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
+                            if isinstance(raw_ledger, dict) and isinstance(raw_ledger.get("live_heads"), dict):
+                                live_heads = {
+                                    str(k): str(v) for k, v in raw_ledger["live_heads"].items() if v
+                                }
+                        except (OSError, ValueError):
+                            live_heads = None
+                    with HubBrain(resolve_brain_db_path()) as brain:
+                        return self._send(200, brain.scan_radar(live_heads=live_heads).to_dict())
             if parts[:3] == ["api", "v1", "preferences"]:
                 if url.query:
                     raise _Refused(400, "/api/v1/preferences takes no query")

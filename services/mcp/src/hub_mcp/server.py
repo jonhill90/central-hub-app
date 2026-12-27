@@ -19,9 +19,10 @@ except ImportError:  # mcp 1.x
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from hub_mcp import (auth, box_score, c1, capability_manifest, capability_registry, chat, code_graph, connector_bridge,
-                     gateway_policy, gateway_proxy, graph, intake, knowledge, loop_control, loops, memory_bridge,
-                     notebook, orient, paperclip, remote, signals, studio, synergy, toolbelt, trust_ledger, work)
+from hub_mcp import (auth, box_score, brain, c1, capability_manifest, capability_registry, chat, code_graph,
+                     connector_bridge, gateway_policy, gateway_proxy, graph, intake, knowledge, loop_control, loops,
+                     memory_bridge, notebook, orient, paperclip, remote, signals, studio, synergy, toolbelt,
+                     trust_ledger, work)
 
 mcp = MCPServer("hub-mcp")
 
@@ -710,6 +711,34 @@ def trust_ledger_read() -> dict:
 
 if trust_ledger.enabled():
     mcp.tool(name="trust_ledger")(trust_ledger_read)
+
+
+# Opt-in Hub-Brain hybrid recall & radar tools (W52), registered only with HUB_MCP_BRAIN_ENABLED=1
+# (brain.py), preserving the default 39-tool contract.
+def brain_search(
+    q: str,
+    limit: int = 10,
+    doc_type: str | None = None,
+    source_repo: str | None = None,
+) -> dict:
+    """Search indexed Central Hub docs via BM25 FTS5 and optional dense RRF fusion (GET /api/v1/brain/search).
+
+    Read-only: any signed-in caller. Off unless HUB_MCP_LOOP_API_URL is set.
+    """
+    return brain.brain_search(q=q, limit=limit, doc_type=doc_type, source_repo=source_repo)
+
+
+def brain_radar() -> dict:
+    """Run Hub-Brain Contradiction & Staleness Radar scan (GET /api/v1/brain/radar).
+
+    Read-only: any signed-in caller. Off unless HUB_MCP_LOOP_API_URL is set.
+    """
+    return brain.brain_radar()
+
+
+if brain.enabled():
+    mcp.tool()(brain_search)
+    mcp.tool()(brain_radar)
 
 
 # Opt-in Step Timing Summary tool (W28-S2), registered only with HUB_MCP_STEP_TIMING_ENABLED=1 (step_timing.py),

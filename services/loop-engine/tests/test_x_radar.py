@@ -142,8 +142,20 @@ def test_fetch_helpers_use_injected_fetcher_offline() -> None:
 
         exported = store.record_action(card["item_id"], "export_markdown")
         assert exported is not None and "markdown" in exported
+        assert exported["action"] == "dismiss_noise"
+        assert exported["bucket"] == "noise"
         md = export_notebook_markdown(exported)
         assert "acme/fast-cli" in md
         assert "# " in md
+
+        # Re-ingesting a dismissed item preserves noise bucket & dismiss_noise action
+        reingested = distill_x_item(
+            "https://x.com/alice/status/42",
+            store=store,
+            fetch_remote=True,
+            fetcher=fake_fetcher,
+        )
+        assert reingested["bucket"] == "noise"
+        assert reingested["action"] == "dismiss_noise"
     finally:
         store.close()

@@ -354,8 +354,13 @@ def score_and_classify(
     parsed = parse_x_url(url)
     safe_author = sanitize_tool_output(author or handle or "unknown", source="x_radar_author", max_chars=120)["text"] or "unknown"
     safe_handle = sanitize_tool_output(handle, source="x_radar_handle", max_chars=80)["text"]
-    raw_url = parsed["url"] if parsed else url
-    safe_url = raw_url if isinstance(raw_url, str) and raw_url.strip().lower().startswith(("http://", "https://")) else ""
+    raw_url = (parsed["url"] if parsed else url) or ""
+    raw_url_s = raw_url.strip() if isinstance(raw_url, str) else ""
+    safe_url = (
+        raw_url_s
+        if raw_url_s.lower().startswith(("http://", "https://")) and not any(c.isspace() for c in raw_url_s)
+        else ""
+    )
     safe_repos: list[dict[str, Any]] = []
     for rm in repo_meta:
         clean_rm = dict(rm)
@@ -478,7 +483,7 @@ class XRadarStore:
             ),
         )
         self._conn.commit()
-        return dict(card)
+        return self.get_item(card["item_id"]) or dict(card)
 
     def get_item(self, item_id: str) -> dict[str, Any] | None:
         row = self._conn.execute(
@@ -520,6 +525,9 @@ class XRadarStore:
         item = self.get_item(item_id)
         if not item:
             return None
+        if action == "export_markdown":
+            item["markdown"] = export_notebook_markdown(item)
+            return item
         new_bucket = item["bucket"]
         if action == "promote_signal":
             new_bucket = "signal"
@@ -532,8 +540,6 @@ class XRadarStore:
             (new_bucket, action, json.dumps(item), item_id),
         )
         self._conn.commit()
-        if action == "export_markdown":
-            item["markdown"] = export_notebook_markdown(item)
         return item
 
 
@@ -586,5 +592,5 @@ def distill_x_item(
         preferences=preferences,
     )
     if store is not None:
-        store.upsert_item(card)
+        card = store.upsert_item(card)
     return card

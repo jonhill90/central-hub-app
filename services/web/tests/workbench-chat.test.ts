@@ -271,8 +271,8 @@ describe('the /chat workspace (spec 0038 / spec 0081)', () => {
     expect((await loadWorkbench(() => ADMIN)).providers?.map((p) => p.secret_status)).toEqual(['not_required', 'not_mounted', 'ready'])
   })
   it('the entry points: Chat in the menu, Open in Chat in Studio, key status and prices on /connect', () => {
-    // Spec 0081: Chat icon is bound in HUB_ICONS (HubSelfEditor.tsx) and /chat in DEFAULT_NAV_ITEMS.
-    expect(readFileSync('src/components/studio/HubSelfEditor.tsx', 'utf8')).toMatch(/chat: MessageSquare,/)
+    // Spec 0081 + W41: Chat icon is bound in HUB_ICONS (hub-icons.ts) and /chat in DEFAULT_NAV_ITEMS.
+    expect(readFileSync('src/components/studio/hub-icons.ts', 'utf8')).toMatch(/chat: MessageSquare,/)
     const studio = renderToStaticMarkup(createElement(AgentsStudioClient, { view: VIEW, sheets: [], sheetsNote: null, initialAgent: 'architect-opus' }))
     expect(studio).toContain('href="/chat?agent=architect-opus"')
     expect(studio).toContain('Open in Chat</a>')

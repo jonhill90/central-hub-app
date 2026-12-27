@@ -26,7 +26,8 @@ import {
   parseStudioDragPayload,
   type BlockEditCallbacks,
 } from '@/components/studio/HubBlockRenderer'
-import { HubSelfEditor } from '@/components/studio/HubSelfEditor'
+import { HubInlineWidgetGrid } from '@/components/studio/HubInlineWidgetGrid'
+import { RightWidgetDrawer } from '@/components/studio/RightWidgetDrawer'
 import { TutorialHud } from '@/components/studio/TutorialHud'
 import { TinkerChat } from '@/components/TinkerChat'
 import {
@@ -326,7 +327,7 @@ describe('Tutorial progress contract & TutorialHud rendering', () => {
     }
   })
 
-  it('renders TutorialHud closed by default with "Guide · 0/4" and mounts inside HubSelfEditor with DnD handles', () => {
+  it('renders TutorialHud closed by default with "Guide · 0/4" and mounts inline grid + right widget drawer', () => {
     const studioHudHtml = html(createElement(TutorialHud, { surface: 'studio' }))
     expect(studioHudHtml).toContain('Guide · 0/4')
     expect(studioHudHtml).toContain('aria-expanded="false"')
@@ -335,10 +336,15 @@ describe('Tutorial progress contract & TutorialHud rendering', () => {
     const chatHudHtml = html(createElement(TutorialHud, { surface: 'chat' }))
     expect(chatHudHtml).toContain('Guide · 0/4')
 
-    const editorHtml = html(createElement(HubSelfEditor, { liveData: STUDIO_LIVE_DATA }))
-    expect(editorHtml).toContain('Guide · 0/4')
-    expect(editorHtml).toContain('data-studio-palette-card="KpiStat"')
-    expect(editorHtml).toContain('data-studio-drag-handle="home-hdr"')
+    const gridHtml = html(createElement(HubInlineWidgetGrid, {
+      page: { id: 'home', slug: 'home', name: 'Home', kind: 'home', blocks: [] },
+      liveData: STUDIO_LIVE_DATA,
+      editable: true,
+    }))
+    expect(gridHtml).toContain('data-testid="hub-inline-widget-grid"')
+
+    const drawerHtml = html(createElement(RightWidgetDrawer, { pageId: 'home', onClose: () => {} }))
+    expect(drawerHtml).toContain('data-testid="drawer-add-KpiStat"')
 
     // Verify visible insertion indicators render on active dropIndicator in HubBlockRenderer
     const editWithIndicator: BlockEditCallbacks = {
@@ -386,7 +392,8 @@ describe('Tutorial progress contract & TutorialHud rendering', () => {
       'src/lib/hub-workspace-doc.ts',
       'src/lib/tutorial-progress.ts',
       'src/components/studio/TutorialHud.tsx',
-      'src/components/studio/HubSelfEditor.tsx',
+      'src/components/studio/HubInlineWidgetGrid.tsx',
+      'src/components/studio/RightWidgetDrawer.tsx',
       'src/components/studio/HubBlockRenderer.tsx',
       'src/components/studio/HubWorkspaceProvider.tsx',
     ]

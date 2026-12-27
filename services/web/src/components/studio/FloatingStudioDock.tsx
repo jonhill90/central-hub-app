@@ -540,7 +540,7 @@ export function FloatingStudioDock({
   initialRoomId?: string
 }) {
   const pathname = usePathname() || '/'
-  const { doc, setDoc, undo, studioPageId, studioEditorOpen, setStudioEditorOpen, setStudioSuspended, closeStudio } = useHubWorkspace()
+  const { doc, setDoc, undo, studioPageId, widgetDrawerOpen, setWidgetDrawerOpen, setStudioSuspended, closeStudio } = useHubWorkspace()
   const { packs: availablePacks } = usePackWidgetsCatalog()
 
   const [collapsed, setCollapsed] = useState(initialCollapsed)
@@ -569,7 +569,7 @@ export function FloatingStudioDock({
     }
   }, [])
 
-  // Temporarily hide the opaque HubSelfEditor overlay when Pick or Draw is active so they target the live route
+  // Temporarily hide the right widget drawer when Pick or Draw is active so they target the live route
   useEffect(() => {
     setStudioSuspended(pickMode || drawMode)
     return () => setStudioSuspended(false)
@@ -597,7 +597,7 @@ export function FloatingStudioDock({
     }
   }, [initialAgyStatus])
 
-  // Escape exits pick/draw modes first; otherwise closes Studio Dock cleanly
+  // Escape exits pick/draw modes first, then closes RightWidgetDrawer, otherwise closes Studio cleanly
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
@@ -609,12 +609,17 @@ export function FloatingStudioDock({
         clearHighlight()
         return
       }
+      if (widgetDrawerOpen) {
+        e.preventDefault()
+        setWidgetDrawerOpen(false)
+        return
+      }
       e.preventDefault()
       closeStudio()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [pickMode, drawMode, clearHighlight, closeStudio])
+  }, [pickMode, drawMode, widgetDrawerOpen, setWidgetDrawerOpen, clearHighlight, closeStudio])
 
   // Click-to-pick hover outline + click capture
   useEffect(() => {
@@ -1047,17 +1052,17 @@ export function FloatingStudioDock({
 
           <button
             type="button"
-            className={`hub-chip-btn${studioEditorOpen ? ' active' : ''}`}
-            data-testid="dock-editor-btn"
-            aria-pressed={studioEditorOpen}
+            className={`hub-chip-btn${widgetDrawerOpen ? ' active' : ''}`}
+            data-testid="dock-add-widget-btn"
+            aria-pressed={widgetDrawerOpen}
             onClick={() => {
               setPickMode(false)
               setDrawMode(false)
-              setStudioEditorOpen(!studioEditorOpen)
+              setWidgetDrawerOpen(!widgetDrawerOpen)
             }}
           >
             <LayoutGrid size={12} aria-hidden="true" />
-            <span>Editor</span>
+            <span>+ Add Widget</span>
           </button>
 
           <span

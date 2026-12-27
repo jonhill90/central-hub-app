@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { ChevronRight, Compass, Folder, Home, Radar, type LucideIcon } from 'lucide-react'
 import { findMostSpecificNavItem } from '@/lib/hub-workspace-doc'
-import { HUB_ICONS } from './studio/HubSelfEditor'
+import { HUB_ICONS } from './studio/hub-icons'
 import { useHubWorkspace } from './studio/HubWorkspaceProvider'
 
 export const SIDEBAR_ICONS: Record<string, LucideIcon> = {

@@ -229,7 +229,7 @@ describe('Shell renders route-bound Studio pages', () => {
 
 describe('Studio opens on the current route, never silently on Home', () => {
   const shellSrc = readFileSync('src/components/Shell.tsx', 'utf8')
-  const editorSrc = readFileSync('src/components/studio/HubSelfEditor.tsx', 'utf8')
+  const gridSrc = readFileSync('src/components/studio/HubInlineWidgetGrid.tsx', 'utf8')
 
   it('Shell launches Studio through ensureRoutePageDoc for non-native routes', () => {
     expect(shellSrc).toContain('ensureRoutePageDoc(doc, path)')
@@ -246,17 +246,15 @@ describe('Studio opens on the current route, never silently on Home', () => {
     }
   })
 
-  it('HubSelfEditor shows route controls: pill, three-mode toggle, restore, and the friendly dropzone', () => {
-    expect(editorSrc).toContain('Editing route: {activePage.routePath}')
-    expect(editorSrc).toContain('Above built-in')
-    expect(editorSrc).toContain('Below built-in')
-    expect(editorSrc).toContain('Replace built-in')
-    expect(editorSrc).toContain('Restore built-in view')
-    expect(editorSrc).toContain('Drag or click any block from the left palette to customize')
-    expect(editorSrc).toContain('Choose Above, Below, or Replace built-in view.')
-    expect(editorSrc).toContain('restoreBuiltInRoute(prev, activePage.id)')
-    // existing editor features stay wired
-    for (const kept of ['TutorialHud', 'undo', 'redo', 'moveBlockToTarget', 'insertBlockAtTarget', 'STUDIO_BLOCK_DRAG_MIME']) expect(editorSrc).toContain(kept)
+  it('HubInlineWidgetGrid shows route controls: pill, three-mode toggle, restore, and the friendly dropzone', () => {
+    expect(gridSrc).toContain('Route: ${page.routePath}')
+    expect(gridSrc).toContain("id: 'above', label: 'Above'")
+    expect(gridSrc).toContain("id: 'below', label: 'Below'")
+    expect(gridSrc).toContain("id: 'replace', label: 'Replace'")
+    expect(gridSrc).toContain('Restore built-in')
+    expect(gridSrc).toContain('No widgets on this route yet')
+    expect(gridSrc).toContain('restoreBuiltInRoute(prev, page.id)')
+    for (const kept of ['undo', 'redo', 'moveBlockById', 'deleteBlockById', 'hub-inline-drag-handle']) expect(gridSrc).toContain(kept)
   })
 })
 

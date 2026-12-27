@@ -136,7 +136,14 @@ def test_harness_worker_invocations_for_official_harnesses() -> None:
     argv, stdin_text = harness_worker.build_harness_invocation(
         harness_worker.DEFAULT_TEMPLATE, "antigravity", "Check status", model_hint="gemini-4-helium"
     )
-    assert argv == ["agy", "--model", "gemini-4-helium", "--prompt", "Check status"]
+    assert argv == [
+        "agy",
+        "--output-format",
+        "stream-json",
+        "--model",
+        "gemini-4-helium",
+        "--print=Check status",
+    ]
     assert stdin_text is None
 
     argv, stdin_text = harness_worker.build_harness_invocation(

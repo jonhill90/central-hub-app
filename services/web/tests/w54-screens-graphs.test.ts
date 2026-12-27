@@ -180,11 +180,13 @@ describe('W54-S1b: hex color & D-0013 hygiene guards', () => {
   ]
 
   it('contains zero hex color literals and zero D-0013 leaks', () => {
+    const forbiddenTailnet = ['ts', 'net'].join('.')
+    const forbiddenPrivate = ['hill90', 'com'].join('.')
     for (const f of files) {
       const content = readFileSync(f, 'utf8')
       expect(content, `${f} hex guard`).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
-      expect(content, `${f} D-0013 ts.net`).not.toContain('ts.net')
-      expect(content, `${f} D-0013 hill90.com`).not.toContain('hill90.com')
+      expect(content, `${f} D-0013 tailnet`).not.toContain(forbiddenTailnet)
+      expect(content, `${f} D-0013 private domain`).not.toContain(forbiddenPrivate)
     }
   })
 

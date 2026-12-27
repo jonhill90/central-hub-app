@@ -83,6 +83,7 @@ interface ChannelBinding {
 interface StopReceipt {
   state: string
   halted_boxes: number
+  unreachable?: boolean
   audit_id?: string | null
   recorded_at?: string | null
   error?: string | null
@@ -110,16 +111,29 @@ function AccessConsole({ profile, stopState, onChangeStopState }: AgentAccessTab
       if (active) setAgyStatus(status)
     })
     fetch(`/api/v1/agents/${encodeURIComponent(profile.id)}/emergency-stop`, { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!active || !data || typeof data.state !== 'string') return
+      .then(async (res) => {
+        const data = await res.json().catch(() => null)
+        if (!active) return
+        if (res.status === 503 || data?.unreachable === true || data?.state === 'unknown') {
+          setStopReceipt({
+            state: 'unknown',
+            halted_boxes: Number(data?.halted_boxes ?? 0),
+            unreachable: true,
+            recorded_at: data?.updated_at ?? null,
+          })
+          return
+        }
+        if (!res.ok || !data || typeof data.state !== 'string') return
         setStopReceipt({
           state: data.state,
           halted_boxes: Number(data.halted_boxes ?? 0),
           recorded_at: data.updated_at ?? null,
         })
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!active) return
+        setStopReceipt({ state: 'unknown', halted_boxes: 0, unreachable: true })
+      })
     fetch(`/api/v1/agents/${encodeURIComponent(profile.id)}/channels`, { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
@@ -245,29 +259,48 @@ function AccessConsole({ profile, stopState, onChangeStopState }: AgentAccessTab
           </div>
         )}
 
-        <Panel title="Emergency stop" meta={`Current: ${stopReceipt?.state ?? stopState}`}>
+        <Panel
+          title="Emergency stop"
+          meta={
+            stopReceipt?.unreachable === true || stopReceipt?.state === 'unknown'
+              ? 'Unknown — loop-engine unreachable'
+              : `Current: ${stopReceipt?.state ?? stopState}`
+          }
+        >
           <div className="apg-pad">
+            {(stopReceipt?.unreachable === true || stopReceipt?.state === 'unknown') && (
+              <span className="apg-badge apg-badge-amber" data-testid="emergency-stop-unknown-badge">
+                Unknown — loop-engine unreachable
+              </span>
+            )}
             <div className="apg-stop-controls" role="group" aria-label="Stop state">
-              {STOP_BUTTONS.map((b) => (
-                <button
-                  key={b.id}
-                  type="button"
-                  className="apg-btn apg-btn-sm"
-                  aria-pressed={b.id === stopState}
-                  disabled={stopBusy}
-                  onClick={() => void handleStopState(b.id)}
-                >
-                  {b.label}
-                </button>
-              ))}
+              {STOP_BUTTONS.map((b) => {
+                const isUnknown = stopReceipt?.unreachable === true || stopReceipt?.state === 'unknown'
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    className="apg-btn apg-btn-sm"
+                    aria-pressed={!isUnknown && b.id === stopState}
+                    disabled={stopBusy}
+                    onClick={() => void handleStopState(b.id)}
+                  >
+                    {b.label}
+                  </button>
+                )
+              })}
             </div>
             <span className="apg-muted">
-              {STOP_BUTTONS.find((b) => b.id === stopState)?.effect}
+              {stopReceipt?.unreachable === true || stopReceipt?.state === 'unknown'
+                ? 'Live stop state unknown while loop-engine is unreachable.'
+                : STOP_BUTTONS.find((b) => b.id === stopState)?.effect}
               {stopReceipt?.error
                 ? ` Backend error: ${stopReceipt.error}`
                 : stopReceipt?.audit_id
                   ? ` Persisted (${stopReceipt.audit_id}, halted boxes: ${stopReceipt.halted_boxes}${stopReceipt.recorded_at ? ` at ${stopReceipt.recorded_at}` : ''}).`
-                  : ' Persisted via /api/v1/agents/:id/emergency-stop.'}
+                  : stopReceipt?.unreachable === true || stopReceipt?.state === 'unknown'
+                    ? ''
+                    : ' Persisted via /api/v1/agents/:id/emergency-stop.'}
             </span>
           </div>
         </Panel>

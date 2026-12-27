@@ -371,11 +371,13 @@ from .box_live import BoxController, BoxRefused, check_box_id
 from .agent_governance import (
     AgentGovernanceInvalid,
     AgentGovernanceStore,
+    check_launch_allowed,
     is_halting_state,
     validate_agent_id as validate_gov_agent_id,
     validate_stop_state_payload,
 )
 from .box_auth import BoxScopeEscalation, BoxTokenInvalid, BoxTokens, attenuate_scopes
+from .box_egress_proxy import BoxEgressProxyServer, BrokeredEgressConfig
 from .box_tty import TtySessions, check_session_id
 from .box_watch import WatchRelay
 from . import ws
@@ -459,7 +461,7 @@ from .prompt_compiler import PromptCompilerInvalid, compile_prompt
 from .pg_stores import PgStoreFactory
 from .studio_api import StudioLayoutInvalid, StudioLayoutStore, StudioWidgetNotFound
 from .trigger_bus import TriggerBus, TriggerBusInvalid
-from .trigger_subscribers import TriggerSubscriberManager, register_production_subscribers
+from .trigger_subscribers import TriggerSubscriberManager, register_canary_subscriber, register_production_subscribers
 from .leases import LIST_MAX as LEASES_MAX
 from .leases import SynergyRefused
 from .synergy import SynergyStore
@@ -904,6 +906,7 @@ def make_handler(
     pack_actions: PackActionExecutor | None = None,
     box_exec_runner: Callable[..., Any] | None = None,
     agent_governance_factory: Callable[[], AgentGovernanceStore] | None = None,
+    x_radar_factory: Callable[[], Any] | None = None,
     pg_dsn: str | None = None,
     pg_dsn_env: str | None = None,
 ) -> type:
@@ -917,9 +920,12 @@ def make_handler(
             trigger_bus,
             dispatcher=dispatcher,
             timing_factory=step_timing_factory,
+            governance_factory=agent_governance_factory,
         )
     else:
         subscribers = None
+    if trigger_bus is not None and box_score_factory is not None:
+        register_canary_subscriber(trigger_bus, box_score_factory=box_score_factory)
     _pg_env_name = pg_dsn_env or "LOOP_ENGINE_PG_DSN"
     pg_stores = (
         PgStoreFactory(pg_dsn=pg_dsn, env_name=_pg_env_name)
@@ -1671,6 +1677,8 @@ def make_handler(
                 return self._telemetry_spans(method, url.query)
             if parts == ["api", "v1", "telemetry", "roti"]:
                 return self._telemetry_roti(method, url.query)
+            if parts == ["api", "v1", "tools", "fetch-page"]:
+                return self._tools_fetch_page(method, url.query)
             if parts[:3] == ["api", "v1", "ops"]:
                 return self._ops_brief(method, parts[3:], url.query)
             if parts[:1] == ["workbench"] and len(parts) >= 2 and parts[1] in SYNERGY_COLLECTIONS:  # spec 0082
@@ -2080,10 +2088,40 @@ def make_handler(
                     store.unlock_run(run_id)
             self._send(202, {"run_id": run_id, "answer": answer, "recorded": True})
 
+        def _check_governance_gate(self, agent_id: Any, *, domain: str | None = None) -> bool:
+            if agent_governance_factory is None or not isinstance(agent_id, str) or not agent_id.strip():
+                return True
+            try:
+                with contextlib.closing(agent_governance_factory()) as gov_store:
+                    blocked = check_launch_allowed(gov_store, agent_id.strip(), domain=domain)
+            except AgentGovernanceInvalid:
+                return True
+            if blocked is None:
+                return True
+            payload: dict[str, Any] = {
+                "error": blocked["error"],
+                "agent_id": blocked["agent_id"],
+                "detail": blocked["detail"],
+            }
+            if "state" in blocked:
+                payload["state"] = blocked["state"]
+            if "rule" in blocked:
+                payload["rule"] = blocked["rule"]
+            self._send(blocked["status"], payload)
+            return False
+
         def _start(self, body: dict) -> None:
             verified = self._verified_actor()
             if dispatcher is None:
                 raise _Refused(403, DISPATCH_OFF)
+            gov_agent = body.get("agent_id")
+            if not isinstance(gov_agent, str) and isinstance(body.get("inputs"), dict):
+                gov_agent = body["inputs"].get("agent_id")
+            gov_domain = body.get("domain")
+            if not isinstance(gov_domain, str) and isinstance(body.get("inputs"), dict):
+                gov_domain = body["inputs"].get("domain")
+            if not self._check_governance_gate(gov_agent, domain=gov_domain if isinstance(gov_domain, str) else None):
+                return
             started = dispatcher.start(body, actor=verified)
             self._send(202, started, {"Location": f"/runs/{started['run_id']}"})
 
@@ -2091,12 +2129,34 @@ def make_handler(
             verified = self._verified_actor()
             if dispatcher is None:
                 raise _Refused(403, DISPATCH_OFF)
+            gov_agent = body.get("agent_id")
+            gov_domain = body.get("domain")
+            if not isinstance(gov_agent, str):
+                with contextlib.closing(store_factory()) as store:
+                    existing_run = store.get_run(run_id)
+                if existing_run is not None and isinstance(existing_run.inputs, dict):
+                    gov_agent = existing_run.inputs.get("agent_id")
+                    if not isinstance(gov_domain, str):
+                        gov_domain = existing_run.inputs.get("domain")
+            if not self._check_governance_gate(gov_agent, domain=gov_domain if isinstance(gov_domain, str) else None):
+                return
             started = dispatcher.resume(run_id, body, actor=verified)
             self._send(202, started, {"Location": f"/runs/{run_id}"})
 
         def _fork(self, run_id: str, body: dict) -> None:
             if dispatcher is None:
                 raise _Refused(403, DISPATCH_OFF)
+            gov_agent = body.get("agent_id")
+            gov_domain = body.get("domain")
+            if not isinstance(gov_agent, str):
+                with contextlib.closing(store_factory()) as store:
+                    existing_run = store.get_run(run_id)
+                if existing_run is not None and isinstance(existing_run.inputs, dict):
+                    gov_agent = existing_run.inputs.get("agent_id")
+                    if not isinstance(gov_domain, str):
+                        gov_domain = existing_run.inputs.get("domain")
+            if not self._check_governance_gate(gov_agent, domain=gov_domain if isinstance(gov_domain, str) else None):
+                return
             forked = dispatcher.fork(run_id, body)
             self._send(202 if forked["started"] else 201, forked, {"Location": f"/runs/{forked['run_id']}"})
 
@@ -2505,6 +2565,8 @@ def make_handler(
                 if box_id is None and method == "GET":
                     return self._send(200, boxes.list_boxes(store, **_box_filters(query)))
                 if box_id is None:
+                    if isinstance(body, dict) and not self._check_governance_gate(body.get("agent_id")):
+                        return
                     made = boxes.launch(store, body, actor=actor)
                     return self._send(201, made, {"Location": f"/workbench/boxes/{made['box']['box_id']}"})
                 if len(rest) == 1:
@@ -2622,8 +2684,49 @@ def make_handler(
 
         # --- event-driven feature intake (W26-S1) ----------------------------------------------------------------------
 
-        def _x_radar(self, method: str, rest: list[str], query: str) -> None:
+        def _open_x_radar_store(self) -> Any:
+            if x_radar_factory is not None:
+                return x_radar_factory()
+            if pg_dsn:
+                from .pg_stores import PgXRadarStore
+
+                return PgXRadarStore(pg_dsn, env_name=pg_dsn_env)
             db_path = _resolve_x_radar_db_path()
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+            return XRadarStore(db_path)
+
+        def _tools_fetch_page(self, method: str, query: str) -> None:
+            if method != "POST":
+                raise _Refused(405, "method not allowed")
+            if query:
+                raise _Refused(400, "POST /api/v1/tools/fetch-page takes no query")
+            self._verified_actor()
+            body = self._body(limit=WORKBENCH_MAX_BODY)
+            if not isinstance(body, dict):
+                raise _Refused(400, "body must be a JSON object")
+            url_str = str(body.get("url") or "").strip()
+            if not url_str:
+                raise _Refused(400, "url is required")
+            from .safe_fetch import FetchError, safe_fetch
+
+            try:
+                page = safe_fetch(url_str)
+            except FetchError as exc:
+                raise _Refused(400, str(exc)) from None
+            return self._send(
+                200,
+                {
+                    "url": page.url,
+                    "status": page.status,
+                    "content_type": page.content_type,
+                    "sanitized_text": page.sanitized_text,
+                    "sanitization": page.sanitization,
+                    "truncated": page.truncated,
+                    "content_sha256": page.content_sha256,
+                },
+            )
+
+        def _x_radar(self, method: str, rest: list[str], query: str) -> None:
             if rest == []:
                 if method != "GET":
                     raise _Refused(405, "method not allowed")
@@ -2635,8 +2738,7 @@ def make_handler(
                 if bucket not in ("signal", "overlap", "noise", "all"):
                     raise _Refused(400, "bucket must be signal, overlap, noise, or all")
                 limit = _int(qs["limit"][0], "limit", 1, 200) if "limit" in qs else 50
-                db_path.parent.mkdir(parents=True, exist_ok=True)
-                with contextlib.closing(XRadarStore(db_path)) as store:
+                with contextlib.closing(self._open_x_radar_store()) as store:
                     items = store.list_items(bucket=bucket, limit=limit)
                     counts = _x_radar_counts(store)
                 return self._send(200, {"items": items, "counts": counts})
@@ -2733,9 +2835,8 @@ def make_handler(
                     except Exception:
                         prefs_arg = {}
 
-                db_path.parent.mkdir(parents=True, exist_ok=True)
                 cards: list[dict[str, Any]] = []
-                with contextlib.closing(XRadarStore(db_path)) as store:
+                with contextlib.closing(self._open_x_radar_store()) as store:
                     for entry in entries:
                         cards.append(
                             distill_x_item(
@@ -2770,8 +2871,7 @@ def make_handler(
                 action = str(body.get("action") or "").strip()
                 if action not in ("promote_signal", "dismiss_noise", "export_markdown"):
                     raise _Refused(400, "action must be promote_signal, dismiss_noise, or export_markdown")
-                db_path.parent.mkdir(parents=True, exist_ok=True)
-                with contextlib.closing(XRadarStore(db_path)) as store:
+                with contextlib.closing(self._open_x_radar_store()) as store:
                     try:
                         updated = store.record_action(item_id, action)
                     except ValueError as exc:
@@ -3111,6 +3211,14 @@ def make_handler(
                     result = store.record_receipt(body, actor=actor)
             except ValueError as exc:
                 raise _Refused(422, str(exc)) from None
+            if trigger_bus is not None and isinstance(result.get("canary_run"), dict):
+                canary = result["canary_run"]
+                trigger_bus.emit("canary.triggered", canary, actor=actor or "box-score")
+                with contextlib.closing(box_score_factory()) as store:
+                    refreshed = store.list_canary_runs(agent_id=canary.get("agent_id"), limit=25)
+                updated = next((c for c in refreshed if c.get("canary_id") == canary.get("canary_id")), None)
+                if updated is not None:
+                    result["canary_run"] = updated
             return self._send(201, result)
 
         def _agent_box_score(self, method: str, query: str) -> None:
@@ -3155,8 +3263,21 @@ def make_handler(
             agent_id = body.get("agent_id")
             run_id = body.get("run_id")
             ttl = body.get("ttl")
+            allowed_hosts = body.get("allowed_hosts")
 
             tokens = boxes.tokens
+            effective_agent_id = agent_id
+            if (not isinstance(effective_agent_id, str) or not effective_agent_id.strip()) and tokens is not None and isinstance(parent_token, str) and parent_token:
+                try:
+                    parent_claims = tokens.verify(parent_token)
+                    effective_agent_id = parent_claims.get("agent_id")
+                except BoxTokenInvalid:
+                    pass
+            if not self._check_governance_gate(effective_agent_id):
+                return
+            if isinstance(agent_id, str) and agent_id.strip() and agent_id != effective_agent_id:
+                if not self._check_governance_gate(agent_id):
+                    return
             if tokens is None and isinstance(parent_scopes, list):
                 # Allow scope attenuation checks even when box token minting is off if parent_scopes given.
                 try:
@@ -3212,6 +3333,7 @@ def make_handler(
                         agent_id=agent_id if isinstance(agent_id, str) else None,
                         run_id=run_id if isinstance(run_id, str) else None,
                         requested_scopes=requested_scopes,
+                        allowed_hosts=allowed_hosts,
                         ttl=ttl if isinstance(ttl, int) else None,
                     )
                 else:
@@ -3226,6 +3348,7 @@ def make_handler(
                         run_id=run_id if isinstance(run_id, str) else None,
                         scopes=child_scopes,
                         ttl=ttl if isinstance(ttl, int) else None,
+                        allowed_hosts=allowed_hosts,
                     )
             except BoxScopeEscalation as exc:
                 audit_id = None
@@ -3334,7 +3457,7 @@ def make_handler(
                         raise _Refused(422, str(exc)) from None
                     halted_boxes = 0
                     failed_boxes: list[str] = []
-                    if is_halting_state(next_state) and workbench_factory is not None:
+                    if is_halting_state(next_state) and next_state != "draining" and workbench_factory is not None:
                         try:
                             with contextlib.closing(workbench_factory()) as wb:
                                 active = boxes.list_boxes(wb, agent_id=agent_id, limit=200).get("boxes", [])
@@ -4890,6 +5013,23 @@ def _same_id(body: dict | None, field: str, key: str) -> dict:
     return {**body, field: key}
 
 
+def _parse_proxy_bind(raw: str) -> tuple[str, int]:
+    text = raw.strip()
+    if text.startswith("["):
+        end = text.find("]")
+        if end == -1 or end + 1 >= len(text) or text[end + 1] != ":":
+            raise StartupError(f"HUB_BOX_EGRESS_PROXY_BIND must be host:port, got {text!r}")
+        host = text[1:end]
+        port_str = text[end + 2:]
+    elif ":" in text:
+        host, port_str = text.rsplit(":", 1)
+    else:
+        raise StartupError(f"HUB_BOX_EGRESS_PROXY_BIND must be host:port, got {text!r}")
+    if not port_str.isdigit() or not (0 <= int(port_str) <= 65535):
+        raise StartupError(f"HUB_BOX_EGRESS_PROXY_BIND has invalid port: {port_str!r}")
+    return host.strip() or "127.0.0.1", int(port_str)
+
+
 class _Server(ThreadingHTTPServer):
     # Spec 0045: a page such as /connect asks for seven or eight reads at once; the default backlog of 5 let the
     # kernel refuse some of them before a thread could take them.
@@ -4934,6 +5074,7 @@ def make_server(
     pack_actions: PackActionExecutor | None = None,
     box_exec_runner: Callable[..., Any] | None = None,
     agent_governance_factory: Callable[[], AgentGovernanceStore] | None = None,
+    x_radar_factory: Callable[[], Any] | None = None,
     pg_dsn: str | None = None,
     pg_dsn_env: str | None = None,
 ) -> ThreadingHTTPServer:
@@ -4974,8 +5115,31 @@ def make_server(
                      pack_actions=pack_actions,
                      box_exec_runner=box_exec_runner,
                      agent_governance_factory=agent_governance_factory,
+                     x_radar_factory=x_radar_factory,
                      pg_dsn=pg_dsn,
                      pg_dsn_env=pg_dsn_env),
     )
     server.daemon_threads = True
+    proxy_bind = str(os.environ.get("HUB_BOX_EGRESS_PROXY_BIND", "") or "").strip()
+    if proxy_bind:
+        proxy_tokens = box_controller.tokens if box_controller is not None else None
+        if proxy_tokens is None:
+            server.server_close()
+            raise StartupError("HUB_BOX_EGRESS_PROXY_BIND requires LOOP_ENGINE_BOX_TOKENS=1")
+        proxy_host, proxy_port = _parse_proxy_bind(proxy_bind)
+        proxy_config = BrokeredEgressConfig.from_env(proxy_tokens)
+        proxy_server = BoxEgressProxyServer((proxy_host, proxy_port), proxy_config)
+        proxy_thread = threading.Thread(target=proxy_server.serve_forever, daemon=True)
+        proxy_thread.start()
+        server.egress_proxy_server = proxy_server  # type: ignore[attr-defined]
+        _orig_close = server.server_close
+
+        def _close_with_proxy() -> None:
+            try:
+                proxy_server.shutdown()
+                proxy_server.server_close()
+            finally:
+                _orig_close()
+
+        server.server_close = _close_with_proxy  # type: ignore[method-assign]
     return server

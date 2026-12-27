@@ -32,6 +32,7 @@ from .agent_governance import (
     validate_stop_state_payload as _gov_validate_stop_state,
 )
 from .box_score import (
+    BoxScoreInvalid,
     MIN_SAMPLE_FOR_PCT,
     RunReceipt,
     _compute_pct,
@@ -501,6 +502,17 @@ CREATE TABLE IF NOT EXISTS loop.agent_governance_events (
   actor       TEXT NOT NULL,
   recorded_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS loop.x_radar_items (
+  item_id      TEXT PRIMARY KEY,
+  bucket       TEXT NOT NULL,
+  score        INTEGER NOT NULL,
+  url          TEXT NOT NULL,
+  action       TEXT,
+  payload_json TEXT NOT NULL,
+  created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_x_radar_bucket_score ON loop.x_radar_items (bucket, score DESC, created_at DESC);
 """
 
 _FTS_TOKEN_RE = re.compile(r"[A-Za-z0-9]+")
@@ -2351,6 +2363,53 @@ class PgBoxScoreStore(_PgBase):
             for r in rows
         ]
 
+    def update_canary_status(
+        self,
+        canary_id: str,
+        status: str,
+        *,
+        sample_size: int | None = None,
+    ) -> dict[str, Any] | None:
+        """Update a ``loop.canary_runs`` row status (``triggered``, ``running``, ``passed``, ``failed``)."""
+        allowed_statuses = ("triggered", "running", "passed", "failed")
+        norm_status = str(status).strip().lower()
+        if norm_status not in allowed_statuses:
+            raise BoxScoreInvalid(f"canary status must be one of {', '.join(allowed_statuses)}")
+        with self._tx():
+            if sample_size is not None:
+                cur = self._exec(
+                    "UPDATE loop.canary_runs SET status = %s, sample_size = %s WHERE canary_id = %s",
+                    (norm_status, max(0, int(sample_size)), canary_id),
+                )
+            else:
+                cur = self._exec(
+                    "UPDATE loop.canary_runs SET status = %s WHERE canary_id = %s",
+                    (norm_status, canary_id),
+                )
+            if cur.rowcount == 0:
+                return None
+            r = self._exec(
+                """
+                SELECT canary_id, agent_id, task_class, previous_config_hash,
+                       config_hash, trigger_reason, status, sample_size, recorded_at
+                FROM loop.canary_runs WHERE canary_id = %s
+                """,
+                (canary_id,),
+            ).fetchone()
+        if r is None:
+            return None
+        return {
+            "canary_id": r["canary_id"],
+            "agent_id": r["agent_id"],
+            "task_class": r["task_class"],
+            "previous_config_hash": r["previous_config_hash"],
+            "config_hash": r["config_hash"],
+            "trigger_reason": r["trigger_reason"],
+            "status": r["status"],
+            "sample_size": int(r["sample_size"]),
+            "recorded_at": r["recorded_at"],
+        }
+
     def get_box_scores(
         self,
         *,
@@ -3079,6 +3138,104 @@ class PgAgentGovernanceStore(_PgBase):
             "audit_id": ev["event_id"],
             "recorded_at": recorded_at,
         }
+
+
+# ---------------------------------------------------------------------------
+# PgXRadarStore (mirrors x_radar.XRadarStore)
+# ---------------------------------------------------------------------------
+
+
+class PgXRadarStore(_PgBase):
+    """PostgreSQL 16 store for X Signal Radar cards and actions."""
+
+    def upsert_item(self, card: dict[str, Any]) -> dict[str, Any]:
+        from .x_radar import _utc_now_iso
+
+        self._exec(
+            """
+            INSERT INTO loop.x_radar_items (item_id, bucket, score, url, action, payload_json, created_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (item_id) DO UPDATE SET
+                bucket = CASE
+                    WHEN loop.x_radar_items.action = 'dismiss_noise' THEN 'noise'
+                    ELSE EXCLUDED.bucket
+                END,
+                score = EXCLUDED.score,
+                url = EXCLUDED.url,
+                action = COALESCE(EXCLUDED.action, loop.x_radar_items.action),
+                payload_json = EXCLUDED.payload_json
+            """,
+            (
+                card["item_id"],
+                card["bucket"],
+                int(card["score"]),
+                card.get("url", ""),
+                card.get("action"),
+                json.dumps(card),
+                card.get("created_at", _utc_now_iso()),
+            ),
+        )
+        return self.get_item(card["item_id"]) or dict(card)
+
+    def get_item(self, item_id: str) -> dict[str, Any] | None:
+        row = self._exec(
+            "SELECT payload_json, action, bucket FROM loop.x_radar_items WHERE item_id = %s",
+            (item_id,),
+        ).fetchone()
+        if not row:
+            return None
+        data = json.loads(row["payload_json"])
+        data["action"] = row["action"]
+        data["bucket"] = row["bucket"]
+        return data
+
+    def list_items(self, *, bucket: str = "all", limit: int = 50) -> list[dict[str, Any]]:
+        from .x_radar import _VALID_BUCKETS
+
+        safe_limit = max(1, min(200, int(limit)))
+        if bucket in _VALID_BUCKETS:
+            rows = self._exec(
+                "SELECT payload_json, action, bucket FROM loop.x_radar_items "
+                "WHERE bucket = %s ORDER BY score DESC, created_at DESC LIMIT %s",
+                (bucket, safe_limit),
+            ).fetchall()
+        else:
+            rows = self._exec(
+                "SELECT payload_json, action, bucket FROM loop.x_radar_items "
+                "ORDER BY score DESC, created_at DESC LIMIT %s",
+                (safe_limit,),
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            data = json.loads(row["payload_json"])
+            data["action"] = row["action"]
+            data["bucket"] = row["bucket"]
+            out.append(data)
+        return out
+
+    def record_action(self, item_id: str, action: str) -> dict[str, Any] | None:
+        from .x_radar import _VALID_ACTIONS, export_notebook_markdown
+
+        if action not in _VALID_ACTIONS:
+            raise ValueError(f"unsupported action: {action}")
+        item = self.get_item(item_id)
+        if not item:
+            return None
+        if action == "export_markdown":
+            item["markdown"] = export_notebook_markdown(item)
+            return item
+        new_bucket = item["bucket"]
+        if action == "promote_signal":
+            new_bucket = "signal"
+        elif action == "dismiss_noise":
+            new_bucket = "noise"
+        item["bucket"] = new_bucket
+        item["action"] = action
+        self._exec(
+            "UPDATE loop.x_radar_items SET bucket = %s, action = %s, payload_json = %s WHERE item_id = %s",
+            (new_bucket, action, json.dumps(item), item_id),
+        )
+        return item
 
 
 # ---------------------------------------------------------------------------

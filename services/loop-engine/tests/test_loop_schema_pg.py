@@ -158,7 +158,7 @@ def test_the_schema_applies_cleanly_on_postgres_16(server, db):
     assert tables == (
         "agent_anti_resume,agent_channel_bindings,agent_governance_events,agent_messages,agent_peer_reviews,agent_stop_states,box_events,box_exec_audit,box_executions,box_templates,canary_runs,capability_gaps,chat_messages,chat_threads,connector_approvals,effect_ledger,events,handoff_packets,harness_events,harness_jobs,harness_thread_acks,harness_workers,intake_events,intake_items,loop_decision_cards,loop_preferences,minted_ids,ontology_history,ontology_kinds,ontology_meta,ontology_predicates,ontology_versions,ops_brief_candidates,ops_brief_edges,ops_brief_nodes,pr_roti_records,rag_chunks,rag_documents,rag_retrievals,run_receipts,runs,runtime_facts,"
         "scheduled_triggers,signal_sources,signals,skill_sources,steer_inbox,step_timing_spans,steps,studio_dashboards,studio_room_history,studio_room_layouts,synergy_sequences,tool_mastery_cards,trigger_events,usage_ledger,"
-        "work_events,work_tasks,workbench_agents,workbench_changes,workbench_connectors,workbench_models,workbench_plugins,workbench_providers,workspace_lease_events,workspace_leases"
+        "work_events,work_tasks,workbench_agents,workbench_changes,workbench_connectors,workbench_models,workbench_plugins,workbench_providers,workspace_lease_events,workspace_leases,x_radar_items"
     )
 
 

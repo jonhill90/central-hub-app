@@ -157,7 +157,8 @@ def test_each_egress_policy_is_its_own_network_policy():
     only = box_spec(AGENT, environ={}, template=_template())
     assert [[p["port"] for p in r["ports"]] for r in only["manifests"]["network_policy"]["spec"]["egress"]] == [[53, 53], [8090]]
     allow = box_spec(AGENT, environ={}, template=_template(egress_policy="https_allowlist",
-                                                            allowed_hosts=["api.github.com", "pypi.org"]))
+                                                            allowed_hosts=["api.github.com", "pypi.org"]),
+                     allow_unbrokered_443=True)
     rules = allow["manifests"]["network_policy"]["spec"]["egress"]
     assert [[p["port"] for p in r["ports"]] for r in rules] == [[53, 53], [8090], [443]]
     block = rules[2]["to"][0]["ipBlock"]
@@ -307,7 +308,8 @@ def test_a_live_launch_posts_a_job_that_keeps_running(tmp_path):
     assert policy["spec"]["egress"] == []
 
 
-def test_the_box_template_routes_through_serve(factory, serve, capsys):
+def test_the_box_template_routes_through_serve(factory, serve, capsys, monkeypatch):
+    monkeypatch.setenv("HUB_BOX_EGRESS_PROXY_URL", "http://loop-engine.loop-engine.svc.cluster.local:8091")
     call = serve(factory, quiet=False)
     assert call("GET", "/workbench/box-templates")[:2] == (200, {"box_templates": [], "count": 0})
     status, made, headers = call("POST", "/workbench/box-templates", TEMPLATE, headers=ACTOR)
@@ -322,7 +324,7 @@ def test_the_box_template_routes_through_serve(factory, serve, capsys):
     status, preview, _ = call("POST", "/workbench/box-templates/preview",
                               {**TEMPLATE, "name": "Unsaved", "egress_policy": "https_allowlist",
                                "allowed_hosts": ["pypi.org"]})
-    assert status == 200 and preview["checks_passed"] == preview["checks_total"] == 15
+    assert status == 200 and preview["checks_passed"] == preview["checks_total"] == 16
     assert '"sleep"' in preview["manifest_yaml"] and "kind: \"NetworkPolicy\"" in preview["manifest_yaml"]
     assert call("GET", "/workbench/box-templates")[1]["count"] == 1  # a preview keeps nothing
     for method, path, sent, code in (

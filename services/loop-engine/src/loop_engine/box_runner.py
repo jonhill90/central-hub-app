@@ -209,10 +209,10 @@ def box_name(agent_id: str) -> str:
 
 def box_spec(agent: dict, *, environ: Mapping[str, str] | None = None, template: dict | None = None,
              box_token: bool = False, watch_image: str | None = None,
-             egress_proxy_url: str | None = None) -> dict:
+             egress_proxy_url: str | None = None, allow_unbrokered_443: bool = False) -> dict:
     """The agent's box, from its row alone or (spec 0050) from a box template's image, command, bounds and egress; with
-    (spec 0058) the box token's projected file and the loopback watch sidecar when asked, and (Wave 58) optional
-    brokered egress proxy URL to close direct public 443 egress."""
+    (spec 0058) the box token's projected file and the loopback watch sidecar when asked, and (Wave 58/59) mandatory
+    brokered egress proxy URL for ``https_allowlist`` (fail-closed unless ``allow_unbrokered_443=True``)."""
     env = os.environ if environ is None else environ
     image = str(env.get(IMAGE_ENV, "") or "").strip() or UNPINNED_IMAGE
     if template is not None:
@@ -221,6 +221,8 @@ def box_spec(agent: dict, *, environ: Mapping[str, str] | None = None, template:
     pinned = bool(PINNED_IMAGE.match(image))
     egress_policy = template["egress_policy"] if template is not None else "loop_engine_only"
     proxy_url = _resolve_egress_proxy_url(egress_proxy_url, env) if egress_policy == "https_allowlist" else None
+    if egress_policy == "https_allowlist" and proxy_url is None and not allow_unbrokered_443:
+        raise ValueError("https_allowlist requires HUB_BOX_EGRESS_PROXY_URL (fail-closed)")
     proxy_port = _egress_proxy_port(proxy_url, env) if proxy_url is not None else None
     runtime, target, vnc_on = agent["box_runtime"], agent["box_target"], bool(agent["box_gui_vnc"])
     status = "no_box_configured" if runtime == "none" else TARGET_STATUS[target]

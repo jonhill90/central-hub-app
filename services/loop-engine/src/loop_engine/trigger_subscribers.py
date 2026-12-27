@@ -247,6 +247,7 @@ class TriggerSubscriberManager:
         dispatch_fn: Callable[[dict[str, Any], str | None], dict[str, Any]] | None = None,
         timing_store: StepTimingStoreLike | None = None,
         timing_factory: Callable[[], StepTimingStoreLike] | None = None,
+        governance_factory: Callable[[], Any] | None = None,
         subscriptions: Sequence[SubscriptionSpec] | None = None,
         max_concurrent: int = DEFAULT_MAX_CONCURRENT,
         dedup_max_entries: int = DEFAULT_DEDUP_MAX_ENTRIES,
@@ -268,6 +269,7 @@ class TriggerSubscriberManager:
         self._dispatch_fn = dispatch_fn
         self._timing_store = timing_store
         self._timing_factory = timing_factory
+        self._governance_factory = governance_factory
         self._max_concurrent = max_concurrent
         self._dedup_max_entries = dedup_max_entries
         self._history_limit = history_limit
@@ -391,6 +393,27 @@ class TriggerSubscriberManager:
         return None
 
     def _invoke_dispatch(self, body: dict[str, Any], actor: str | None) -> dict[str, Any]:
+        if self._governance_factory is not None:
+            gov_agent = body.get("agent_id")
+            gov_domain = body.get("domain")
+            if not isinstance(gov_agent, str) and isinstance(body.get("inputs"), Mapping):
+                gov_agent = body["inputs"].get("agent_id")
+            if not isinstance(gov_domain, str) and isinstance(body.get("inputs"), Mapping):
+                gov_domain = body["inputs"].get("domain")
+            if isinstance(gov_agent, str) and gov_agent.strip():
+                from .agent_governance import check_launch_allowed
+
+                gov_store = self._governance_factory()
+                closer = getattr(gov_store, "close", None)
+                ctx = contextlib.closing(gov_store) if callable(closer) else contextlib.nullcontext(gov_store)
+                with ctx:
+                    blocked = check_launch_allowed(
+                        gov_store,
+                        gov_agent.strip(),
+                        domain=gov_domain if isinstance(gov_domain, str) else None,
+                    )
+                if blocked is not None:
+                    raise PermissionError(f"{blocked['error']}: {blocked['detail']}")
         if self._dispatch_fn is not None:
             return self._dispatch_fn(body, actor)
         if self._dispatcher is not None:
@@ -739,6 +762,7 @@ def register_production_subscribers(
     dispatch_fn: Callable[[dict[str, Any], str | None], dict[str, Any]] | None = None,
     timing_store: StepTimingStoreLike | None = None,
     timing_factory: Callable[[], StepTimingStoreLike] | None = None,
+    governance_factory: Callable[[], Any] | None = None,
     subscriptions: Sequence[SubscriptionSpec] | None = None,
     max_concurrent: int = DEFAULT_MAX_CONCURRENT,
     default_dry_run: bool = True,
@@ -750,12 +774,86 @@ def register_production_subscribers(
         dispatch_fn=dispatch_fn,
         timing_store=timing_store,
         timing_factory=timing_factory,
+        governance_factory=governance_factory,
         subscriptions=subscriptions,
         max_concurrent=max_concurrent,
         default_dry_run=default_dry_run,
     )
     manager.register_all()
     return manager
+
+
+def register_canary_subscriber(
+    bus: TriggerBusLike,
+    *,
+    box_score_factory: Callable[[], Any],
+    canary_check_fn: Callable[[dict[str, Any]], tuple[bool, int]] | None = None,
+) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    """Bind a bounded ``canary.triggered`` subscriber that runs a canary check and updates ``canary_runs``.
+
+    When ``box_score.py`` records a ``config_hash`` change it creates a ``canary_runs`` row with status
+    ``triggered``. This subscriber runs either the supplied ``canary_check_fn(record)`` (returning
+    ``(passed: bool, sample_size: int)``) or a default deterministic validation against the box-score bucket
+    and transitions the row to ``passed`` or ``failed``.
+    """
+
+    def _handle_canary(record: dict[str, Any]) -> dict[str, Any]:
+        payload = record.get("payload") if isinstance(record, Mapping) else {}
+        if not isinstance(payload, Mapping):
+            payload = {}
+        canary_id = str(payload.get("canary_id") or "").strip()
+        agent_id = str(payload.get("agent_id") or "").strip()
+        task_class = str(payload.get("task_class") or "").strip()
+        config_hash = str(payload.get("config_hash") or "").strip()
+
+        if not canary_id:
+            return {"status": "skipped", "reason": "missing_canary_id"}
+
+        passed = False
+        sample_size = 0
+        if canary_check_fn is not None:
+            try:
+                ok, n = canary_check_fn(dict(record))
+                passed = bool(ok)
+                sample_size = max(0, int(n))
+            except Exception:  # noqa: BLE001 - failed check transitions row to failed
+                passed = False
+        else:
+            if agent_id and config_hash:
+                with contextlib.closing(box_score_factory()) as store:
+                    scores = store.get_box_scores(
+                        agent_id=agent_id,
+                        task_class=task_class or None,
+                        include_stale=True,
+                    )
+                    buckets = scores.get("buckets", []) if isinstance(scores, Mapping) else []
+                    match = next((b for b in buckets if b.get("config_hash") == config_hash), None)
+                    if match is not None:
+                        sample_size = int(match.get("sample_size") or 0)
+                        ci_ok = int(match.get("first_pass_ci_count") or 0)
+                        ver_ok = int(match.get("verifier_pass_count") or 0)
+                        passed = (
+                            sample_size >= 1
+                            and ci_ok >= 1
+                            and ver_ok >= 1
+                            and (ci_ok / sample_size) >= 0.5
+                            and (ver_ok / sample_size) >= 0.5
+                        )
+                    else:
+                        passed = False
+
+        next_status = "passed" if passed else "failed"
+        with contextlib.closing(box_score_factory()) as store:
+            updated = store.update_canary_status(canary_id, next_status, sample_size=sample_size)
+        return {
+            "canary_id": canary_id,
+            "status": next_status,
+            "sample_size": sample_size,
+            "updated": updated is not None,
+        }
+
+    bus.subscribe("canary.triggered", _handle_canary)
+    return _handle_canary
 
 
 __all__ = [
@@ -769,5 +867,6 @@ __all__ = [
     "TriggerSubscriberManager",
     "build_graph_inputs",
     "build_run_id",
+    "register_canary_subscriber",
     "register_production_subscribers",
 ]

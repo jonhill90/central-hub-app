@@ -459,6 +459,25 @@ def _agent_governance_factory(args: argparse.Namespace) -> Callable[[], Any]:
     return lambda: AgentGovernanceStore(db_path)
 
 
+def _x_radar_factory(args: argparse.Namespace) -> Callable[[], Any]:
+    """serve's X Signal Radar store, on PostgreSQL when --pg-dsn-env is set, else SQLite."""
+    pg_dsn_env = getattr(args, "pg_dsn_env", None)
+    if pg_dsn_env:
+        dsn = _pg_dsn(pg_dsn_env)
+        from .pg_stores import PgXRadarStore
+
+        return lambda: PgXRadarStore(dsn, env_name=pg_dsn_env)
+    from .api import _resolve_x_radar_db_path
+    from .x_radar import XRadarStore
+
+    def _open_sqlite() -> XRadarStore:
+        db_path = _resolve_x_radar_db_path()
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        return XRadarStore(db_path)
+
+    return _open_sqlite
+
+
 def _step_timing_factory(args: argparse.Namespace) -> Callable[[], Any]:
     """serve's step timing store, on PostgreSQL when --pg-dsn-env is set, else SQLite."""
     pg_dsn_env = getattr(args, "pg_dsn_env", None)
@@ -872,6 +891,7 @@ def _serve(args: argparse.Namespace) -> int:
             trigger_bus=trigger_bus,
             box_score_factory=_box_score_factory(args),
             agent_governance_factory=_agent_governance_factory(args),
+            x_radar_factory=_x_radar_factory(args),
             step_timing_factory=_step_timing_factory(args),
             pr_roti_factory=_pr_roti_factory(args),
             synergy_factory=_synergy_factory(args), mcp_token=mcp_token,

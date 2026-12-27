@@ -440,7 +440,7 @@ export interface CollaboratorItem {
 
 export interface ProfileStats {
   prsShipped: { value: number; delta: string }
-  ciPassRate: { value: number; sub: string }
+  ciPassRate: { value: number | null; sub: string }
   tokens7d: { value: string; delta: string }
   avgTokPerPr: { value: string; delta: string }
   cacheHitPct: { value: number; sub: string }
@@ -647,7 +647,7 @@ export interface NormalizedAgentProfile {
   host: string
   stats: {
     runsCount: number
-    ciPassRate: number
+    ciPassRate: number | null
     tokensPerRun: string
     poolHeadroomPct: number
   }
@@ -2081,15 +2081,25 @@ export function buildAgentProfileData(
 
   const skillUses = skills.reduce((sum, sk) => sum + sk.usesCount, 0)
   const followAvg = Math.round(skills.reduce((sum, sk) => sum + sk.followRatePct, 0) / Math.max(1, skills.length))
-  const profileStats: ProfileStats = {
-    prsShipped: { value: 142, delta: '+18 this week' },
-    ciPassRate: { value: 98.4, sub: 'verified runs' },
-    tokens7d: { value: '10.4M', delta: '-6% vs prev 7d' },
-    avgTokPerPr: { value: '42k', delta: '-9% tok/PR' },
-    cacheHitPct: { value: 74, sub: '844k saved 24h' },
-    skillUsesTotal: { value: skillUses, sub: `${followAvg}% avg follow` },
-    activeStreakDays: 14,
-  }
+  const profileStats: ProfileStats = sampleMode
+    ? {
+        prsShipped: { value: 142, delta: '+18 this week' },
+        ciPassRate: { value: 98.4, sub: 'verified runs' },
+        tokens7d: { value: '10.4M', delta: '-6% vs prev 7d' },
+        avgTokPerPr: { value: '42k', delta: '-9% tok/PR' },
+        cacheHitPct: { value: 74, sub: '844k saved 24h' },
+        skillUsesTotal: { value: skillUses, sub: `${followAvg}% avg follow` },
+        activeStreakDays: 14,
+      }
+    : {
+        prsShipped: { value: c.stats.runs.known ? Number(c.stats.runs.value) || 0 : 0, delta: c.stats.runs.known ? 'live count' : 'Unmeasured' },
+        ciPassRate: { value: null, sub: 'Unmeasured' },
+        tokens7d: { value: 'Unmeasured', delta: 'no telemetry yet' },
+        avgTokPerPr: { value: 'Unmeasured', delta: 'no telemetry yet' },
+        cacheHitPct: { value: 0, sub: 'Unmeasured' },
+        skillUsesTotal: { value: skillUses, sub: skillUses > 0 ? `${followAvg}% avg follow` : 'Unmeasured' },
+        activeStreakDays: 0,
+      }
   const modelMix: ModelMixItem[] = [
     { id: 'claude', name: 'Claude Sonnet 5.6', brand: 'claude', pct: 64, tokens7d: '6.66M', color: 'rgb(82 163 39)' },
     { id: 'gemini', name: 'Gemini Helium Medium', brand: 'gemini', pct: 18, tokens7d: '1.87M', color: 'rgb(56 189 248)' },
@@ -2166,30 +2176,45 @@ export function buildAgentProfileData(
     })),
   }
 
-  const experience: AgentExperienceData = {
-    projects: [{
-      id: activeWork.repo, name: 'Central Hub', repo: activeWork.repo, role: reviewer ? 'Verifier' : c.name,
-      activeRange: 'Dec 2026 – present', prsMerged: builder ? 18 : 0, systemsTouched: ['Web', 'CI'],
-      summary: activeWork.summary, brand: 'github',
-    }],
-    skillsDistilled: skills.map((skill, index) => ({
-      id: skill.id, name: skill.name, originRun: sampleMode ? sampleRuns[index].runKey : 'Unknown',
-      status: skill.evaluated ? 'promoted' : 'proposed', equipped: !!skill.equipped,
-      available: !!skill.available, evaluated: !!skill.evaluated, usesCount: skill.usesCount, summary: skill.detail,
-    })),
-    boxScore: [
-      { taskClass: reviewer ? 'Review' : 'Profile changes', claimedDone: 100, verifiedDone: 96,
-        firstPassCiPct: 91, sampleSize: 100, verifierPassPct: 96, honestyGateCatches: 4 },
-      { taskClass: 'Migration', claimedDone: 9, verifiedDone: 8, firstPassCiPct: null,
-        sampleSize: 9, verifierPassPct: null, honestyGateCatches: 1 },
-    ],
-    multiplier: { humanMinutes7d: 360, aiMinutes7d: 120, factorLabel: '3×', tasksCompleted7d: builder ? 18 : 12 },
-    antiResume: [{ id: 'ci', failureMode: 'Treating skipped tests as passing', hardExclusion: true,
-      counterCheck: 'Compare executed tests against the required suite' }],
-    peerReviews: [{ id: 'review-1', reviewer: reviewer ? 'Builder' : 'Reviewer',
-      reviewerFamily: reviewer ? 'Anthropic Claude' : 'OpenAI Codex', verdict: sampleRuns[0].verdict === 'PASS' ? 'PASS' : 'FLAG',
-      artifactRef: sampleRuns[0].href, when: sampleRuns[0].when, note: sampleRuns[0].title }],
-  }
+  const experience: AgentExperienceData = sampleMode
+    ? {
+        projects: [{
+          id: activeWork.repo, name: 'Central Hub', repo: activeWork.repo, role: reviewer ? 'Verifier' : c.name,
+          activeRange: 'Dec 2026 – present', prsMerged: builder ? 18 : 0, systemsTouched: ['Web', 'CI'],
+          summary: activeWork.summary, brand: 'github',
+        }],
+        skillsDistilled: skills.map((skill, index) => ({
+          id: skill.id, name: skill.name, originRun: sampleRuns[index].runKey,
+          status: skill.evaluated ? 'promoted' : 'proposed', equipped: !!skill.equipped,
+          available: !!skill.available, evaluated: !!skill.evaluated, usesCount: skill.usesCount, summary: skill.detail,
+        })),
+        boxScore: [
+          { taskClass: reviewer ? 'Review' : 'Profile changes', claimedDone: 100, verifiedDone: 96,
+            firstPassCiPct: 91, sampleSize: 100, verifierPassPct: 96, honestyGateCatches: 4 },
+          { taskClass: 'Migration', claimedDone: 9, verifiedDone: 8, firstPassCiPct: null,
+            sampleSize: 9, verifierPassPct: null, honestyGateCatches: 1 },
+        ],
+        multiplier: { humanMinutes7d: 360, aiMinutes7d: 120, factorLabel: '3×', tasksCompleted7d: builder ? 18 : 12 },
+        antiResume: [{ id: 'ci', failureMode: 'Treating skipped tests as passing', hardExclusion: true,
+          counterCheck: 'Compare executed tests against the required suite' }],
+        peerReviews: [{ id: 'review-1', reviewer: reviewer ? 'Builder' : 'Reviewer',
+          reviewerFamily: reviewer ? 'Anthropic Claude' : 'OpenAI Codex', verdict: sampleRuns[0].verdict === 'PASS' ? 'PASS' : 'FLAG',
+          artifactRef: sampleRuns[0].href, when: sampleRuns[0].when, note: sampleRuns[0].title }],
+      }
+    : {
+        projects: [],
+        skillsDistilled: liveSkillsRaw.length > 0
+          ? skills.map((skill) => ({
+              id: skill.id, name: skill.name, originRun: 'Unmeasured',
+              status: skill.evaluated ? 'promoted' : 'proposed', equipped: !!skill.equipped,
+              available: !!skill.available, evaluated: !!skill.evaluated, usesCount: skill.usesCount, summary: skill.detail,
+            }))
+          : [],
+        boxScore: [],
+        multiplier: { humanMinutes7d: 0, aiMinutes7d: 0, factorLabel: 'Unmeasured', tasksCompleted7d: 0 },
+        antiResume: [],
+        peerReviews: [],
+      }
   const org: AgentOrgData = {
     reportsTo: coordinator || linked ? { name: owner, role: identity.sponsor.role, kind: 'human' }
       : { name: 'Orchestrator', role: 'Task coordinator', kind: 'agent' },
@@ -2206,8 +2231,10 @@ export function buildAgentProfileData(
       : [{ target: 'Hub catalog', mode: 'sync-tool', attenuation: 'Read only' }],
     delegationContract: { inputFloor: ['Scope', 'Acceptance test'], outputShape: 'Verdict and test output',
       safeMaxFiles: builder ? 3 : 0, stuckBreaker: 'Escalate after two failed attempts' },
-    approvalsInbox: [{ id: 'approval-1', action: 'Promote memory', target: 'Shared notebook', risk: 'med',
-      age: '6m', ttl: '30m', timeoutPolicy: 'park' }],
+    approvalsInbox: sampleMode
+      ? [{ id: 'approval-1', action: 'Promote memory', target: 'Shared notebook', risk: 'med',
+          age: '6m', ttl: '30m', timeoutPolicy: 'park' }]
+      : [],
   }
 
   const servedModel = sampleMode && coordinator ? modelRouting.fallbacks[0].name : primaryModelName
@@ -2242,21 +2269,31 @@ export function buildAgentProfileData(
       { id: 'branch', rule: 'Protect main', author: owner, date: '2026-12-07' },
       { id: 'review', rule: 'Require independent review', author: owner, date: '2026-12-12', replaces: 'Self-review' },
     ],
-    reachabilityMatrix: [
-      { target: activeWork.repo, kind: 'Repository', access: builder ? 'W' : 'R', verifyReach: 'E2E', lastProbed: '4m ago' },
-      { target: 'c1-gateway', kind: 'Gateway', access: 'R', verifyReach: 'Probe', lastProbed: '8m ago' },
-      { target: 'Production', kind: 'Deployment', access: 'None', verifyReach: 'Blind', lastProbed: 'Never' },
-    ],
+    reachabilityMatrix: sampleMode
+      ? [
+          { target: activeWork.repo, kind: 'Repository', access: builder ? 'W' : 'R', verifyReach: 'E2E', lastProbed: '4m ago' },
+          { target: 'c1-gateway', kind: 'Gateway', access: 'R', verifyReach: 'Probe', lastProbed: '8m ago' },
+          { target: 'Production', kind: 'Deployment', access: 'None', verifyReach: 'Blind', lastProbed: 'Never' },
+        ]
+      : [],
     clearance: { maxRead: 'Internal', maxEmit: 'Public', taintPolicy: 'Block internal excerpts until reviewed' },
-    egressAllowlist: [
-      { host: 'c1-gateway', ports: '443', via: 'HTTPS', hits24h: 88, deniedHits24h: 1 },
-      { host: modelOps.localGpu.host, ports: '443', via: 'HTTPS', hits24h: 12, deniedHits24h: 0 },
-    ],
-    preflightChecks: [
-      { id: 'gateway', label: 'Gateway', status: 'pass', latencyMs: 24, detail: 'Sample probe succeeded' },
-      { id: 'login', label: 'Login', status: linked ? 'warn' : 'pass', latencyMs: 12, detail: identity.loginHealth.status },
-      { id: 'deploy', label: 'Deployment', status: 'untested', latencyMs: null, detail: 'Outside assigned scope' },
-    ],
+    egressAllowlist: sampleMode
+      ? [
+          { host: 'c1-gateway', ports: '443', via: 'HTTPS', hits24h: 88, deniedHits24h: 1 },
+          { host: modelOps.localGpu.host, ports: '443', via: 'HTTPS', hits24h: 12, deniedHits24h: 0 },
+        ]
+      : [],
+    preflightChecks: sampleMode
+      ? [
+          { id: 'gateway', label: 'Gateway', status: 'pass', latencyMs: 24, detail: 'Sample probe succeeded' },
+          { id: 'login', label: 'Login', status: linked ? 'warn' : 'pass', latencyMs: 12, detail: identity.loginHealth.status },
+          { id: 'deploy', label: 'Deployment', status: 'untested', latencyMs: null, detail: 'Outside assigned scope' },
+        ]
+      : [
+          { id: 'gateway', label: 'Gateway', status: 'untested', latencyMs: null, detail: 'Unmeasured' },
+          { id: 'login', label: 'Login', status: 'untested', latencyMs: null, detail: 'Unmeasured' },
+          { id: 'deploy', label: 'Deployment', status: 'untested', latencyMs: null, detail: 'Unmeasured' },
+        ],
     effectiveConfig: [
       { field: 'Protected branch', value: 'main', sourceLayer: 'org', drift: 'synced' },
       { field: 'Runtime model', value: servedModel, sourceLayer: 'runtime',
@@ -2290,7 +2327,7 @@ export function buildAgentProfileData(
     host,
     stats: {
       runsCount: sampleMode ? 142 : c.stats.runs.known ? Number(c.stats.runs.value) || 0 : 0,
-      ciPassRate: 98.4,
+      ciPassRate: sampleMode ? 98.4 : null,
       tokensPerRun: '42k tok/run',
       // Headroom left in the tightest 5h pool.
       poolHeadroomPct: Math.min(...quotaPools.map((p) => p.window5hPct)),

@@ -959,7 +959,7 @@ class Spec0064(unittest.TestCase):
                   "[data-org-node]", "data-graph-mode", "cfg.brain.click", "cfg.shot_names"):
             self.assertIn(s, src)
         self.assertEqual(src.count(".click("), 1)
-        self.assertIn('data-loop-graph={g.id ?? g.name}', (REPO / "services/web/src/components/GraphCatalog.tsx").read_text())
+        # W57: GraphCatalog.tsx was removed as verified dead code; realdata_playwright.mjs keeps the selector.
 
 
 class Spec0063(unittest.TestCase):

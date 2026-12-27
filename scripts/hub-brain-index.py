@@ -98,22 +98,41 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     roots = list(args.root) if args.root else [(label, Path(p)) for label, p in DEFAULT_ROOTS]
+    transcripts_dir: Path | None = None
     if args.include_transcripts:
-        t_dir = (
+        transcripts_dir = (
             Path(args.transcripts_dir).expanduser()
             if args.transcripts_dir
             else Path.home() / ".gemini" / "antigravity" / "transcripts"
         )
-        roots.append(("transcripts", t_dir))
     db_path = Path(args.db).expanduser()
 
     with HubBrain(db_path) as brain:
         stats = brain.index_roots(roots, embed=args.embed, delete_missing=True)
+        transcripts_stats = None
+        if transcripts_dir is not None:
+            transcripts_stats = brain.index_transcripts(
+                transcripts_dir,
+                embed=args.embed,
+                delete_missing=True,
+            )
+            stats.indexed += transcripts_stats.indexed
+            stats.updated += transcripts_stats.updated
+            stats.skipped_unchanged += transcripts_stats.skipped_unchanged
+            stats.deleted += transcripts_stats.deleted
+            stats.excluded += transcripts_stats.excluded
+            stats.errors += transcripts_stats.errors
+            stats.embedded_count += transcripts_stats.embedded_count
+            stats.total_docs = transcripts_stats.total_docs
+            stats.elapsed_ms = round(stats.elapsed_ms + transcripts_stats.elapsed_ms, 2)
         payload: dict[str, object] = {
             "db": str(db_path),
             "roots": [{"label": lbl, "path": str(p)} for lbl, p in roots],
             "index": stats.to_dict(),
         }
+        if transcripts_stats is not None:
+            payload["transcripts_dir"] = str(transcripts_dir)
+            payload["transcripts_index"] = transcripts_stats.to_dict()
 
         if args.query:
             payload["query"] = brain.search(args.query, limit=args.limit).to_dict()

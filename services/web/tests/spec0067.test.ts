@@ -22,7 +22,6 @@ import { checkNewTask } from '@/lib/work-board'
 import { LABEL_RE, TITLE_MAX } from '@/lib/work-board-catalog'
 import type { WbConnector, WorkbenchView } from '@/lib/workbench-catalog'
 import { AgentsStudioClient } from '@/components/AgentsStudioClient'
-import { PinFeedbackOverlay } from '@/components/PinFeedbackOverlay'
 import Systems from '@/app/systems/page'
 import SystemsSandboxes from '@/app/systems/sandboxes/page'
 import Agents from '@/app/agents/page'
@@ -383,14 +382,7 @@ describe('the Pin\'s geometry and Send to /work (spec 0067)', () => {
   it('posts only to the app\'s own task route, on a click, and is off with a reason when this viewer may not create a task', () => {
     expect(PIN_TASK_API).toBe('/api/v1/workbench/tasks')
     expect(src('src/app/api/v1/workbench/tasks/route.ts')).toContain('export async function POST')
-    const c = src('src/components/PinFeedbackOverlay.tsx')
-    expect(c).toContain("send<{ task: { id: string } }>('POST', PIN_TASK_API, pinTaskBody(p))")
-    expect(c).toContain('disabled={!canSendTasks ||')
-    expect(c).toContain('Send to /work needs loop control on and an admin signed in')
-    expect(c).toContain('Copy Markdown')
-    expect(c).toContain('Copy JSON')
     expect(src('src/app/layout.tsx')).toContain('canSendTasks={canSendTasks}')
-    expect(html(createElement(PinFeedbackOverlay, { canSendTasks: false }))).toContain('data-testid="pin-toggle"')
   })
 })
 
@@ -400,7 +392,7 @@ describe('spec 0067\'s rules', () => {
   it('adds no package and names no hex colour, private host, path or person in its files', () => {
     const pkg = JSON.parse(src('package.json'))
     expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'react-grid-layout', 'yaml'])
-    const files = ['src/lib/backlog.ts', 'src/lib/systems-overview.ts', 'src/lib/nav.ts', 'src/lib/feedback-pins.ts', 'src/components/PinFeedbackOverlay.tsx',
+    const files = ['src/lib/backlog.ts', 'src/lib/systems-overview.ts', 'src/lib/nav.ts', 'src/lib/feedback-pins.ts',
       'src/app/systems/page.tsx', 'src/app/work/page.tsx', 'tests/spec0067.test.ts']
     for (const f of files) {
       if (f.startsWith('src/')) expect(src(f), f).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)

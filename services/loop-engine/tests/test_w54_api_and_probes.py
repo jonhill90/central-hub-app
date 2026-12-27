@@ -301,11 +301,18 @@ def test_http_pack_actions_and_graph_authoring_save(tmp_path: Path) -> None:
         assert st_ok == 201 and ok_body is not None
         assert ok_body["saved"] is True
         assert ok_body["valid"] is True
-        assert (graphs_dir / ok_body["file"]).is_file()
+        assert ok_body["filename"] == ok_body["file"]
+        assert (graphs_dir / ok_body["filename"]).is_file()
+
+        st_cat, cat_body = _http(port, "GET", "/api/v1/graphs")
+        assert st_cat == 200 and cat_body is not None
+        catalog_files = {g["name"] for g in cat_body["graphs"]}
+        assert ok_body["filename"] in catalog_files
 
         st_ok2, ok_body2 = _http(port, "POST", "/api/v1/graphs", _valid_graph("w54-save-two"))
         assert st_ok2 == 201 and ok_body2 is not None
-        assert (graphs_dir / ok_body2["file"]).is_file()
+        assert ok_body2["filename"] == ok_body2["file"]
+        assert (graphs_dir / ok_body2["filename"]).is_file()
     finally:
         server.shutdown()
         server.server_close()

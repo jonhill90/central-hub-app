@@ -279,6 +279,7 @@ export function SpeedrunWidget({ title = 'Speedrun' }: { title?: string }) {
 export function TechTreeWidget({ title = 'Tech Tree' }: { title?: string }) {
   const { devMock, fixtures } = useDevMock()
   const [tick, setTick] = useState(0)
+  const [expanded, setExpanded] = useState(false)
   const state = useJsonWidget<Record<string, unknown>>('/api/v1/tech-tree', tick)
   const data = devMock ? (fixtures.techTree as unknown as Record<string, unknown>) : state.data
   const nodes = Array.isArray(data?.nodes)
@@ -287,6 +288,7 @@ export function TechTreeWidget({ title = 'Tech Tree' }: { title?: string }) {
       ? (data.tracks as Array<Record<string, unknown>>)
       : []
   const unlockedCount = nodes.filter((n) => n.unlocked === true || n.status === 'unlocked').length
+  const visibleNodes = expanded ? nodes : nodes.slice(0, 6)
 
   return (
     <div className="hub-card" data-testid="widget-tech-tree">
@@ -311,7 +313,7 @@ export function TechTreeWidget({ title = 'Tech Tree' }: { title?: string }) {
             <div className="text-[10.5px] font-mono text-[var(--muted)]">
               {unlockedCount} / {nodes.length} unlocked
             </div>
-            {nodes.slice(0, 6).map((n, idx) => {
+            {visibleNodes.map((n, idx) => {
               const isUnlocked = n.unlocked === true || n.status === 'unlocked'
               const statusLabel = isUnlocked ? 'unlocked' : String(n.status ?? 'locked')
               return (
@@ -332,6 +334,15 @@ export function TechTreeWidget({ title = 'Tech Tree' }: { title?: string }) {
                 </div>
               )
             })}
+            {nodes.length > 6 && (
+              <button
+                type="button"
+                className="mt-1 self-start font-mono text-[11px] text-[var(--accent)] hover:underline"
+                onClick={() => setExpanded((prev) => !prev)}
+              >
+                {expanded ? 'Show top 6 nodes' : `View full ${nodes.length}-node Tech Tree →`}
+              </button>
+            )}
           </div>
         )}
       </div>

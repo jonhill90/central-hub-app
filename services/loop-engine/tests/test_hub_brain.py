@@ -339,3 +339,60 @@ def test_cli_smoke_json_and_0600(tmp_path: Path) -> None:
     assert payload["benchmark"]["p95_ms"] < 50.0
     assert "summary" in payload["radar"]
     assert stat.S_IMODE(db.stat().st_mode) == 0o600
+
+
+def test_cli_include_transcripts_indexes_jsonl_and_excludes_sensitive(tmp_path: Path) -> None:
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "note.md").write_text("# Doc\nGeneral hub architecture.\n", encoding="utf-8")
+
+    transcripts = tmp_path / "transcripts"
+    transcripts.mkdir()
+    fake_secret = "sk-" + "A" * 24
+    (transcripts / "session-001.jsonl").write_text(
+        json.dumps({"role": "user", "text": f"UniqueTranscriptToken99 token={fake_secret}"}) + "\n",
+        encoding="utf-8",
+    )
+    # Sensitive directories/paths must never be indexed
+    for bad_dir in (".ssh", ".aws", ".gnupg", ".kube"):
+        d = transcripts / bad_dir
+        d.mkdir()
+        (d / "leak.jsonl").write_text(f"ShouldNeverAppear_{bad_dir.strip('.')}\n", encoding="utf-8")
+    profile_jon = transcripts / "profile" / "Jon"
+    profile_jon.mkdir(parents=True)
+    (profile_jon / "private.jsonl").write_text("ShouldNeverAppearProfileJon\n", encoding="utf-8")
+
+    db = tmp_path / "brain-transcripts.sqlite"
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(CLI_SCRIPT),
+            "--db",
+            str(db),
+            "--root",
+            f"docs={docs}",
+            "--include-transcripts",
+            "--transcripts-dir",
+            str(transcripts),
+            "--query",
+            "UniqueTranscriptToken99",
+            "--json",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    payload = json.loads(proc.stdout)
+    assert payload["transcripts_index"]["indexed"] == 1
+    hits = payload["query"]["results"]
+    assert len(hits) == 1
+    assert hits[0]["source"] == "transcripts"
+    assert hits[0]["rel_path"] == "session-001.jsonl"
+    assert fake_secret not in hits[0]["snippet"]
+
+    with HubBrain(db) as brain:
+        assert brain.search("ShouldNeverAppear_ssh").results == []
+        assert brain.search("ShouldNeverAppear_aws").results == []
+        assert brain.search("ShouldNeverAppear_gnupg").results == []
+        assert brain.search("ShouldNeverAppear_kube").results == []
+        assert brain.search("ShouldNeverAppearProfileJon").results == []

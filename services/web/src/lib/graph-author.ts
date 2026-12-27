@@ -39,6 +39,32 @@ export interface GraphValidationResult {
 
 const NODE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/
 
+export function canonicalGraphFilename(raw: string): string {
+  const slug = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^[-._]+|[-._]+$/g, '')
+  if (!slug) return 'authored-graph.json'
+  return slug.endsWith('.json') ? slug : `${slug}.json`
+}
+
+export function extractSavedGraphFilename(
+  data: Record<string, unknown>,
+  fallbackId: string,
+): string {
+  const nested =
+    data.graph && typeof data.graph === 'object' && !Array.isArray(data.graph)
+      ? (data.graph as Record<string, unknown>)
+      : null
+  for (const candidate of [data.filename, data.file, nested?.file, nested?.filename]) {
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return candidate.trim()
+    }
+  }
+  return canonicalGraphFilename(fallbackId)
+}
+
 export const DEFAULT_AUTHOR_GRAPH: AuthorGraph = {
   id: 'custom-review-flow',
   name: 'custom-review-flow.json',

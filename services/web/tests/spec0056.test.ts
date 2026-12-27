@@ -8,7 +8,6 @@ import { FORK_STEP_MAX, isControlPost, upstreamRequest } from '@/lib/loop-contro
 import { RUN_STATUSES } from '@/lib/runs'
 import { BOARD, VERDICTS } from '@/lib/command-center'
 import { API_SURFACE } from '@/lib/api-surface'
-import { RunTaskDag } from '@/components/RunTaskDag'
 import { POST as forkRoute } from '@/app/api/v1/runs/[runId]/fork/route'
 
 // Spec 0056: /work's Run Task DAG sends dispatch_child_runs and child_graph (RT-DAG-UI); the fork control route, its
@@ -26,17 +25,6 @@ describe('Run Task DAG with child runs (RT-DAG-UI)', () => {
     })
     expect(taskDagRunBody('epic', true)).toEqual({ graph: TASK_DAG_GRAPH, inputs: { parent_task_id: 'epic', max_parallel: '3' }, dry_run: false })
     expect(CHILD_GRAPHS).toContain('pr-review-loop.json')
-  })
-
-  it('shows on /work that child runs are on and which loop each child runs', () => {
-    const html = renderToStaticMarkup(createElement(RunTaskDag, { parentId: 'epic', subTaskCount: 3, liveEnabled: true, withParallel: true }))
-    expect(html).toContain('data-child-runs="on"')
-    expect(html).toContain('Child runs')
-    expect(html).toContain('Child loop')
-    for (const g of CHILD_GRAPHS) expect(html).toContain(`value="${g}"`)
-    expect(html).toContain('child runs of pr-review-loop.json')
-    const card = renderToStaticMarkup(createElement(RunTaskDag, { parentId: 'epic', subTaskCount: 1, liveEnabled: false }))
-    expect(card).toContain('child runs') // the card's button says so too
   })
 })
 

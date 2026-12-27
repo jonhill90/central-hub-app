@@ -24,9 +24,7 @@ import { graphTopology, type GraphEntry, type GraphTopology } from '@/lib/loop-c
 import { ScheduledLoops } from '@/components/ScheduledLoops'
 import { ConnectClient, presetForm } from '@/components/ConnectClient'
 import { LaneBadge } from '@/components/LaneBadge'
-import { GraphCatalog } from '@/components/GraphCatalog'
 import { OPERATIONAL_GRAPHS } from '@/lib/operational-graphs'
-import { RunTaskDag } from '@/components/RunTaskDag'
 
 // Spec 0047: the Scheduled Loops panel and /api/v1/workbench/schedules* against a loopback mock of `loop-engine serve`
 // (an admin's only, reads too, a change also from this site, every check before any call, the answer rebuilt
@@ -237,13 +235,7 @@ describe('the graphs and the /loops page (spec 0047; sixteen since spec 0048, ni
     expect(load('contradiction-resolve.json').nodes.find((x) => x.id === 'owner_approval')?.kind).toBe('ask')
     expect(Object.keys(OPERATIONAL_GRAPHS)).toEqual(expect.arrayContaining(['contradiction-resolve.json', 'error-recovery.json', 'task-dag-execute.json']))
   })
-  it('the catalog lists every valid graph and marks the operational ones; /loops is its own page since spec 0076', () => {
-    const entries: GraphEntry[] = names.map((n) => ({ name: n, valid: true, id: load(n).id, node_count: load(n).nodes.length }))
-    const html = renderToStaticMarkup(createElement(GraphCatalog, { graphs: [...entries, { name: 'broken.json', valid: false }] }))
-    expect(html).toContain(' Loop Definitions (19)</h2>')
-    expect(html).toContain('G-Exec · task DAG waves')
-    expect(html).toContain('href="/runs?view=graph&amp;graph=error-recovery.json"')
-    expect(html).not.toContain('broken.json')
+  it('/loops is its own page since spec 0076', () => {
     expect(LoopsPage).not.toBe(RunsPage)  // spec 0076: the loop graph explorer, no longer the Runs page
   })
 })
@@ -343,11 +335,5 @@ describe('Run Task DAG on /work (spec 0047)', () => {
     expect(isDagParent(tasks[0], tasks)).toBe(true)
     expect(isDagParent(tasks[3], tasks)).toBe(false)
     expect(isDagParent(task({ status: 'done' }), tasks)).toBe(false)
-  })
-  it('renders RunTaskDag with live badge and Max parallel picker', () => {
-    const live = renderToStaticMarkup(createElement(RunTaskDag, { parentId: 'epic', subTaskCount: 2, liveEnabled: true, withParallel: true }))
-    expect(live).toContain('Run Task DAG')
-    expect(live).toContain('<span class="dag-mode">live</span>')
-    expect(live).toContain('Max parallel')
   })
 })

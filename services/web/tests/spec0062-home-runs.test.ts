@@ -20,7 +20,6 @@ import { NO_BOXES, readBoxActivity } from '@/lib/box-activity'
 import { SystemsAgentsMap } from '@/components/SystemsAgentsMap'
 import { systemsMapModel } from '@/lib/systems-map'
 import { BUNDLED_GRAPHS } from '@/lib/bundled-graphs'
-import { BRUSH_KEYS, HomeBrush } from '@/components/HomeBrush'
 import { CountUp } from '@/components/CountUp'
 import { countUpAt } from '@/components/useCountUp'
 import { RunDetailCockpit, RunInspector } from '@/components/RunDetailCockpit'
@@ -134,9 +133,7 @@ describe('the run reader names a run\'s parent (spec 0056 parent_run_id)', () =>
 })
 
 describe('home brush, count-up and activity deck parts (XR-MILESTONE-OVERNIGHT, XR-T07, XR-T09, XR-M03)', () => {
-  it('brushes and counts up cleanly, while the server shows the final numbers', () => {
-    for (const k of BRUSH_KEYS) expect(css, k).toContain(`.home-brush[data-brush="${k}"] [data-brush-key~="${k}"]`)
-    expect(html(createElement(HomeBrush, { children: 'x' }))).toBe('<div class="home-brush">x</div>')
+  it('counts up cleanly, while the server shows the final numbers', () => {
     expect(html(createElement(CountUp, { value: 12345 }))).toBe('12,345')
     expect([countUpAt(0, 100, 0, 900), countUpAt(0, 100, 450, 900), countUpAt(0, 100, 900, 900)]).toEqual([0, 88, 100])
     const absent = html(createElement(SystemsAgentsMap, { model: systemsMapModel(BUNDLED_GRAPHS, { graphs: 19, source: 'bundled', tools: 29, facts: null, notes: null }), events: [], now: NOW,

@@ -337,6 +337,20 @@ def _validate_flag_value(flag: str, val: str) -> str:
     return val
 
 
+def validate_no_sandbox_skip_permissions(flags: Any) -> None:
+    """Pre-exec guard refusing invocations that combine --sandbox with --dangerously-skip-permissions (RB-0317)."""
+    if not flags:
+        return
+    if isinstance(flags, dict):
+        names = set(flags.keys())
+    else:
+        names = {str(item).split("=", 1)[0] for item in flags}
+    if "--sandbox" in names and "--dangerously-skip-permissions" in names:
+        raise ValueError(
+            "RB-0317: refusing to combine --sandbox with --dangerously-skip-permissions"
+        )
+
+
 def build_agy_command(
     *,
     prompt: str | None = None,
@@ -358,6 +372,7 @@ def build_agy_command(
     if prompt is not None:
         _validate_prompt(prompt)
     if extra_flags:
+        validate_no_sandbox_skip_permissions(extra_flags)
         if "--acp" in extra_flags:
             raise ValueError("disallowed agy flag(s): --acp (use acp=True for the 'agy acp' subcommand)")
         if "--cwd" in extra_flags:

@@ -137,16 +137,30 @@ def is_safe_probe_url(url: str) -> bool:
     return True
 
 
+_DIGEST_SKIP_DIRS: frozenset[str] = frozenset({"__pycache__", ".git"})
+_DIGEST_SKIP_SUFFIXES: frozenset[str] = frozenset({".pyc", ".pyo"})
+
+
 def compute_pack_digest(pack_dir: Path) -> str:
-    """Compute a deterministic SHA-256 hex digest for a pack's manifest and SKILL.md."""
+    """Compute a deterministic SHA-256 hex digest covering all regular pack files (including .py and .wasm)."""
     hasher = hashlib.sha256()
-    for rel in ("pack.json", "SKILL.md", "infra_claim.yaml"):
-        fp = pack_dir / rel
-        if fp.is_file():
-            hasher.update(rel.encode("utf-8"))
-            hasher.update(b"\x00")
-            hasher.update(fp.read_bytes())
-            hasher.update(b"\x00")
+    if not pack_dir.is_dir():
+        return hasher.hexdigest()
+    entries: list[tuple[str, Path]] = []
+    for fp in pack_dir.rglob("*"):
+        if fp.is_symlink() or not fp.is_file():
+            continue
+        rel_parts = fp.relative_to(pack_dir).parts
+        if any(part in _DIGEST_SKIP_DIRS for part in rel_parts):
+            continue
+        if fp.suffix.lower() in _DIGEST_SKIP_SUFFIXES:
+            continue
+        entries.append((fp.relative_to(pack_dir).as_posix(), fp))
+    for rel, fp in sorted(entries, key=lambda item: item[0]):
+        hasher.update(rel.encode("utf-8"))
+        hasher.update(b"\x00")
+        hasher.update(fp.read_bytes())
+        hasher.update(b"\x00")
     return hasher.hexdigest()
 
 

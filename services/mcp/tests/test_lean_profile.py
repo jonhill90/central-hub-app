@@ -81,3 +81,69 @@ def test_tools_list_changed_awaits_async_mcp_session() -> None:
         assert session.send_tool_list_changed.await_count == 2
     finally:
         profile.unregister_mcp_session(session)
+
+
+def test_lowlevel_middleware_deduplicates_per_connection_gc_and_skips_stateless_http() -> None:
+    import gc
+    from unittest.mock import AsyncMock
+
+    low_level = getattr(server.mcp, "_lowlevel_server", None)
+    assert low_level is not None, "MCP 2.3.x MCPServer must expose _lowlevel_server"
+    trackers = [m for m in low_level.middleware if isinstance(m, profile.SessionTrackingMiddleware)]
+    assert len(trackers) == 1
+    tracker = trackers[0]
+
+    class _Outbound:
+        def __init__(self, notify_fn):
+            self.notify = notify_fn
+
+    class _Conn:
+        def __init__(self, notify_fn):
+            self.outbound = _Outbound(notify_fn)
+
+    class _PerMessageSession:
+        def __init__(self, conn):
+            self._connection = conn
+
+    class _Ctx:
+        def __init__(self, sess):
+            self.session = sess
+
+    async def _call_next(_ctx):
+        return "ok"
+
+    base_count = profile.active_session_count()
+    shared_notify = AsyncMock()
+    conn = _Conn(shared_notify)
+
+    # Simulate 5 inbound messages on one connection (each with a fresh ServerSession instance)
+    for _ in range(5):
+        sess = _PerMessageSession(conn)
+        assert asyncio.run(tracker(_Ctx(sess), _call_next)) == "ok"
+    del sess
+
+    assert profile.active_session_count() == base_count + 1
+    server.notify_tools_list_changed("catalog_updated")
+    assert shared_notify.await_count == 1
+    shared_notify.assert_awaited_once_with("notifications/tools/list_changed", None)
+
+    # Dropping the connection automatically cleans up via WeakSet (zero memory leak)
+    del conn
+    gc.collect()
+    assert profile.active_session_count() == base_count
+
+    # Stateless HTTP requests (marked by ProfileMiddleware) must NOT track sessions
+    stateless_notify = AsyncMock()
+    stateless_conn = _Conn(stateless_notify)
+
+    async def _run_under_http():
+        async def _inner_app(_scope, _receive, _send):
+            await tracker(_Ctx(_PerMessageSession(stateless_conn)), _call_next)
+
+        mw = profile.ProfileMiddleware(_inner_app)
+        await mw({"type": "http", "query_string": b""}, None, None)
+
+    asyncio.run(_run_under_http())
+    assert profile.active_session_count() == base_count
+    server.notify_tools_list_changed("stateless_check")
+    assert stateless_notify.await_count == 0

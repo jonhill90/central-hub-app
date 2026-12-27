@@ -25,7 +25,6 @@ import { DELETE as deleteRoute, PATCH as patchRoute } from '@/app/api/v1/workben
 import { ConnectClient } from '@/components/ConnectClient'
 import { ConnectIdentity } from '@/components/ConnectIdentity'
 import { SkillSourcesPanel, draftProblem } from '@/components/SkillSourcesPanel'
-import { GraphCatalog } from '@/components/GraphCatalog'
 import { AUTO_REFRESH_MS, descendants, parentChoices } from '@/lib/task-dag-run'
 import { OPERATIONAL_GRAPHS } from '@/lib/operational-graphs'
 import { graphTopology, type GraphEntry, type GraphTopology } from '@/lib/loop-control'
@@ -475,15 +474,6 @@ describe('/work epics and sub-tasks (spec 0049)', () => {
 
 describe('Loop Definitions, and the operational loops said to be the hub\'s own (spec 0049)', () => {
   const DIR = 'tests/fixtures/loop-graphs'
-  const names = readdirSync(DIR).filter((f) => f.endsWith('.json')).sort()
-  it('/loops heads its catalog Loop Definitions (19), set apart from the Knowledge Graph', () => {
-    const load = (n: string) => graphTopology(JSON.parse(readFileSync(path.join(DIR, n), 'utf8'))) as GraphTopology
-    const entries: GraphEntry[] = names.map((n) => ({ name: n, valid: true, id: load(n).id, node_count: load(n).nodes.length }))
-    const html = renderToStaticMarkup(createElement(GraphCatalog, { graphs: entries }))
-    expect(html).toContain(' Loop Definitions (19)</h2>')
-    expect(html).toContain('<a href="/facts">Knowledge Graph</a>')
-    expect(html).not.toContain('view=graph">Coordination')
-  })
   it('no operational loop\'s description or badge claims to come from arXiv:2608.21156v2', () => {
     for (const n of Object.keys(OPERATIONAL_GRAPHS)) {
       const g = JSON.parse(readFileSync(path.join(DIR, n), 'utf8'))

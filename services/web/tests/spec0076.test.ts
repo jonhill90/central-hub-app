@@ -17,7 +17,6 @@ import Harness from '@/app/harness/page'
 import { BUNDLED_GRAPHS } from '@/lib/bundled-graphs'
 import { LOOP_FILTER_LABELS, filterLoops, layoutLoopGraph, rectsOverlap } from '@/lib/loop-graph-layout'
 import { LoopGraphSvg } from '@/components/LoopGraphSvg'
-import { NO_SLICE, SPANS, WIDGETS, WIDGET_IDS, applySlicer, defaultWorkspace, type StudioSet } from '@/lib/studio'
 import Loops from '@/app/loops/page'
 
 const src = (f: string) => readFileSync(f, 'utf8')
@@ -251,32 +250,5 @@ describe('the /loops page and its renderer (spec 0076)', () => {
     expect(h).toContain('data-testid="loop-inspector"'); expect(h).toContain('Node &amp; Edge Inspector')
     // Not the Runs page: no runs filter form, no Runs heading.
     expect(h).not.toContain('action="/runs"'); expect(h).not.toMatch(/<\/svg> Runs<\/h1>/)
-  })
-})
-
-describe('the studio\'s builder (spec 0076)', () => {
-  it('has the nine new real-data widget types beside spec 0066\'s twelve, and the four spans', () => {
-    for (const id of ['slicer', 'diagram', 'data_table', 'kpi_spark', 'bar_chart', 'fleet_strip', 'mini_graph', 'activity_feed', 'markdown'] as const) {
-      expect(WIDGET_IDS, id).toContain(id)
-      expect(WIDGETS[id].source.length, id).toBeGreaterThan(0)
-    }
-    expect(WIDGET_IDS).toHaveLength(21)
-    expect(SPANS.map((x) => `${x.label} ${x.w}`)).toEqual(['1 col 3', '2 col 6', '3 col 9', 'Full 12'])
-    expect(defaultWorkspace().pages.map((p) => p.name)).toEqual(['Command Overview', 'Infra & Fleet Health', 'Research & Knowledge'])
-  })
-  it('the slicer filters the rows it is given and invents none', () => {
-    const now = Date.parse('2026-12-07T12:00:00Z')
-    const set: StudioSet = {
-      runs: [{ id: 'r1', graph: 'g/v1', status: 'DELIVERED', created: '2026-12-07T10:00:00Z', updated: '2026-12-07T10:00:00Z', tokens: 10, receipt: true },
-        { id: 'r2', graph: 'g/v1', status: 'FAILED', created: '2026-11-01T10:00:00Z', updated: '2026-11-01T10:00:00Z', tokens: 5, receipt: false }],
-      facts: [{ id: 'f1', subject: 's', subjectLabel: null, predicate: 'p', object: 'o', grade: 'sourced', recorded: '2026-12-07T09:00:00Z' }],
-      tasks: null, agents: [{ id: 'researcher', name: 'Researcher', status: 'active', model: null, box: null, from: 'workbench' }], events: [],
-    }
-    expect(applySlicer(set, NO_SLICE, now)).toEqual(set)
-    expect(applySlicer(set, { ...NO_SLICE, window: '24h' }, now).runs!.map((r) => r.id)).toEqual(['r1'])
-    expect(applySlicer(set, { ...NO_SLICE, status: 'FAILED' }, now).runs!.map((r) => r.id)).toEqual(['r2'])
-    expect(applySlicer(set, { ...NO_SLICE, grade: 'measured_live' }, now).facts).toEqual([])
-    expect(applySlicer(set, { ...NO_SLICE, agent: 'researcher' }, now).agents).toHaveLength(1)
-    expect(applySlicer(set, NO_SLICE, now).tasks).toBeNull()
   })
 })

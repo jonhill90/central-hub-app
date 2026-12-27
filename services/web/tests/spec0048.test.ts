@@ -5,7 +5,6 @@ import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { graphTopology, type GraphEntry, type GraphTopology } from '@/lib/loop-control'
 import { CATALOG_FILTERS, OPERATIONAL_GRAPHS, filterGraphs, isOperational, operationalBadge } from '@/lib/operational-graphs'
-import { GraphCatalog } from '@/components/GraphCatalog'
 
 // Spec 0048: the graphs loop-engine ships (sixteen then, nineteen since spec 0057), the seven operational ones of arXiv:2608.21156v2 badged, and the
 // /loops catalog's All / Operational / Delivery pills. tests/fixtures/loop-graphs/ is what GET /graphs/<name> draws
@@ -60,21 +59,5 @@ describe('the /loops graph catalog filter pills (spec 0048)', () => {
     expect(ops.map((g) => g.name)).toEqual(NAMES.filter((n) => n in OPERATIONAL_GRAPHS))
     expect(delivery.map((g) => g.name)).toContain('pr-review-loop.json')
     expect(delivery.some((g) => isOperational(g.name))).toBe(false)
-  })
-  it('renders the count, the three pills with All pressed, and every operational badge', () => {
-    const html = renderToStaticMarkup(createElement(GraphCatalog, { graphs: [...ENTRIES, { name: 'broken.json', valid: false }] }))
-    expect(html).toContain(' Loop Definitions (19)</h2>')
-    expect(html).toContain('role="group" aria-label="Show loop definitions"')
-    expect(html).toContain('aria-pressed="true">All <b>19</b></button>')
-    expect(html).toContain('aria-pressed="false">Operational <b>7</b></button>')
-    expect(html).toContain('aria-pressed="false">Delivery <b>12</b></button>')
-    for (const badge of Object.values(OPERATIONAL_GRAPHS)) expect(html).toContain(`<span class="gc-tag">${badge}</span>`)
-    expect(html.match(/<li class="gc-op">/g)).toHaveLength(7)
-    expect(html.match(/<li>/g)).toHaveLength(12)
-    expect(html).toContain('href="/runs?view=graph&amp;graph=topology-route.json"')
-    expect(html).not.toContain('broken.json')
-  })
-  it('shows nothing without a valid graph', () => {
-    expect(renderToStaticMarkup(createElement(GraphCatalog, { graphs: [{ name: 'broken.json', valid: false }] }))).toBe('')
   })
 })

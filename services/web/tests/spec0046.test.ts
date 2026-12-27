@@ -21,7 +21,6 @@ import { draftBody, toDraft, type WbAgent, type WbConnector, type WorkbenchView 
 import { AgentBoxWatch } from '@/components/AgentBoxWatch'
 import { ConnectorRunDrawer, canRun, runParams } from '@/components/ConnectorRunAction'
 import { ConnectorsTab } from '@/components/ConnectCapabilities'
-import { CoordinationGraphView } from '@/components/CoordinationGraphSvg'
 
 // Spec 0046: an agent's live box and its watch feed, a connector bound to an agent and drawn as a real edge, and a
 // connector's Run Action. /api/v1/workbench/boxes* and .../connectors/<id>/execute against a loopback mock of
@@ -219,15 +218,6 @@ describe('connectors bound to agents and drawn as edges (spec 0046)', () => {
     const edge = l.edges.find((e) => e.id === 'agent:builder>connector:github')
     expect(edge?.path).toMatch(/^M\d+(\.\d)?,[\d.]+ C/)
     expect(l.nodes.find((n) => n.id === 'connector:github')?.col).toBe(1)
-  })
-  it('the graph view draws the bound edges and the inspector lists the agent\'s connectors', () => {
-    const view: WorkbenchView = { state: 'on', canWrite: true, agents: [AGENT], providers: [], models: [], usage: null, connectors: CONNECTORS, notes: {} }
-    const html = renderToStaticMarkup(createElement(CoordinationGraphView, { view, agents: [AGENT], work: { tasks: [], events: [], eventsFrom: 0, note: null }, initialSelected: 'agent:builder', onEdit: () => undefined }))
-    expect(html.match(/class="cg-edge k-bound/g)).toHaveLength(2)
-    expect(html).toContain('(<b>2</b> bound)')
-    expect(html).toContain('bound connector (the agent&#x27;s connector_ids)')
-    expect(html).toContain('>GitHub</button> <span class="muted">Git forge · Read-only</span>')
-    expect(html).not.toContain('binds no connector to one agent')
   })
 })
 

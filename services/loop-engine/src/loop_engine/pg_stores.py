@@ -255,6 +255,7 @@ CREATE TABLE IF NOT EXISTS loop.capability_gaps (
 );
 
 CREATE TABLE IF NOT EXISTS loop.harness_events (
+  id            BIGINT GENERATED ALWAYS AS IDENTITY,
   event_id      TEXT PRIMARY KEY,
   harness       TEXT NOT NULL,
   session_id    TEXT,
@@ -267,6 +268,8 @@ CREATE TABLE IF NOT EXISTS loop.harness_events (
   occurred_at   TEXT NOT NULL,
   recorded_at   TEXT NOT NULL
 );
+ALTER TABLE loop.harness_events ADD COLUMN IF NOT EXISTS id BIGINT GENERATED ALWAYS AS IDENTITY;
+CREATE INDEX IF NOT EXISTS idx_harness_events_id ON loop.harness_events (id);
 
 CREATE TABLE IF NOT EXISTS loop.harness_thread_acks (
   thread_id     TEXT PRIMARY KEY,
@@ -575,6 +578,27 @@ class PgPreferencesStore(_PgBase):
             "compiled_slice_bytes": compiled_bytes,
             "stale_count": stale_count,
             "total": len(rows),
+        }
+
+    def get_ontology_projection(
+        self,
+        *,
+        actor: str = "owner",
+        default_recorded_at: str | None = None,
+    ) -> dict[str, Any]:
+        """Project stored preferences into Living Knowledge Graph nodes and provenance edges."""
+        from .taste_ontology import project_preferences_to_graph
+
+        payload = self.get_payload()
+        projection = project_preferences_to_graph(
+            payload,
+            actor=actor,
+            default_recorded_at=default_recorded_at,
+        )
+        return {
+            "source": payload["source"],
+            "schema_version": payload["schema_version"],
+            **projection,
         }
 
     def upsert_item(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -1159,7 +1183,9 @@ class PgHarnessEventsStore(_PgBase):
 
     @staticmethod
     def _row_to_dict(row: Mapping[str, Any]) -> dict[str, Any]:
+        raw_id = row.get("id")
         return {
+            "id": int(raw_id) if raw_id is not None else None,
             "event_id": row["event_id"],
             "harness": row["harness"],
             "session_id": row["session_id"],
@@ -1177,7 +1203,7 @@ class PgHarnessEventsStore(_PgBase):
         event = _validate_he_payload(payload)
         recorded_at = _he_utc_now()
         metadata_json = json.dumps(event["metadata"]) if event["metadata"] is not None else None
-        self._exec(
+        row = self._exec(
             """
             INSERT INTO loop.harness_events (
               event_id, harness, session_id, event_type, tool_name,
@@ -1194,22 +1220,31 @@ class PgHarnessEventsStore(_PgBase):
               actor = EXCLUDED.actor,
               occurred_at = EXCLUDED.occurred_at,
               recorded_at = EXCLUDED.recorded_at
+            RETURNING id
             """,
             (
                 event["event_id"], event["harness"], event["session_id"], event["event_type"],
                 event["tool_name"], event["summary"], event["message"], metadata_json,
                 actor, event["occurred_at"], recorded_at,
             ),
-        )
-        return {**event, "actor": actor, "recorded_at": recorded_at}
+        ).fetchone()
+        cursor_id = int(row["id"]) if row and row.get("id") is not None else None
+        return {**event, "id": cursor_id, "actor": actor, "recorded_at": recorded_at}
 
     def list_events(
         self,
         *,
         harness: str | None = None,
         session_id: str | None = None,
+        after_id: int | None = None,
         limit: int = _HE_DEFAULT_LIMIT,
     ) -> dict[str, Any]:
+        """Return scrubbed harness telemetry events.
+
+        When ``after_id`` is provided, returns events with monotonic ``id > after_id``
+        ordered ascending so callers can paginate without missing events.
+        Otherwise returns newest-first events (preserving legacy callers).
+        """
         bounded = max(1, min(int(limit), _HE_MAX_LIMIT))
         clauses: list[str] = []
         args: list[Any] = []
@@ -1219,19 +1254,35 @@ class PgHarnessEventsStore(_PgBase):
         if session_id is not None and session_id.strip():
             clauses.append("session_id = %s")
             args.append(session_id.strip())
+        if after_id is not None:
+            if isinstance(after_id, bool) or int(after_id) < 0 or int(after_id) > (1 << 63) - 1:
+                raise HarnessEventInvalid("after_id must be a non-negative 64-bit integer")
+            clauses.append("id > %s")
+            args.append(int(after_id))
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        order = "ORDER BY id ASC" if after_id is not None else "ORDER BY recorded_at DESC, id DESC"
         args.append(bounded)
         rows = self._exec(
-            f"SELECT * FROM loop.harness_events {where} ORDER BY recorded_at DESC LIMIT %s",
+            f"SELECT * FROM loop.harness_events {where} {order} LIMIT %s",
             tuple(args),
         ).fetchall()
         events = [self._row_to_dict(r) for r in rows]
+        if events:
+            ids = [ev["id"] for ev in events if ev["id"] is not None]
+            if after_id is not None:
+                next_after_id: int | None = events[-1]["id"]
+            else:
+                next_after_id = max(ids) if ids else None
+        else:
+            next_after_id = int(after_id) if after_id is not None else None
         return {
             "events": events,
             "count": len(events),
+            "next_after_id": next_after_id,
             "filters": {
                 "harness": harness.strip().lower() if harness and harness.strip() else None,
                 "session_id": session_id.strip() if session_id and session_id.strip() else None,
+                "after_id": int(after_id) if after_id is not None else None,
                 "limit": bounded,
             },
         }

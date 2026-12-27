@@ -110,7 +110,7 @@ export interface RunHistoryItem {
   runKey: string
   title: string
   repo: string
-  verdict: 'PASS' | 'FAIL'
+  verdict: 'PASS' | 'FAIL' | 'UNMEASURED'
   duration: string
   receiptSha: string
   when: string
@@ -871,9 +871,9 @@ export function buildAgentProfileData(
       .find((s) => s.key === 'tools')
       ?.fields.flatMap((f) => parseListField(f.value)) ?? []
 
-  const host = sampleMode ? 'jumpbox.example.test' : (realHost ?? 'jumpbox.example.test')
-  const harnessShort = sampleMode ? 'HERMES' : (realHarness?.split(' ')[0]?.toUpperCase() ?? 'HERMES')
-  const primaryModelName = sampleMode ? 'Claude Sonnet 5.6' : (realModel ?? 'Claude Sonnet 5.6')
+  const host = sampleMode ? 'jumpbox.example.test' : (realHost ?? 'Unmeasured')
+  const harnessShort = sampleMode ? 'HERMES' : (realHarness?.split(' ')[0]?.toUpperCase() ?? 'UNMEASURED')
+  const primaryModelName = sampleMode ? 'Claude Sonnet 5.6' : (realModel ?? 'Unmeasured')
   const oidcPrincipal = `agent-${slug}`
 
   const connectedProviders: ConnectedProviderCard[] = [
@@ -1263,25 +1263,33 @@ export function buildAgentProfileData(
   const liveRuns: RunHistoryItem[] = c.activity
     .filter((a) => a.kind === 'run')
     .slice(0, 6)
-    .map((a, idx) => ({
-      id: `live-run-${idx}`,
-      runKey: `loop-run:live-${idx + 1}`,
-      title: a.title,
-      repo: 'central-hub-app',
-      branch: '—',
-      trigger: '—',
-      loop: '—',
-      tokens: '—',
-      model: '—',
-      verdict: 'PASS' as const,
-      duration: '—',
-      receiptSha: '—',
-      when: a.at,
-      brand: 'github',
-      href: a.href ?? '/runs',
-    }))
+    .map((a, idx) => {
+      const lowered = `${a.title} ${a.detail ?? ''}`.toLowerCase()
+      const derivedVerdict: RunHistoryItem['verdict'] = /\b(pass|passed|succeeded|done)\b/.test(lowered)
+        ? 'PASS'
+        : /\b(fail|failed|error|aborted)\b/.test(lowered)
+          ? 'FAIL'
+          : 'UNMEASURED'
+      return {
+        id: `live-run-${idx}`,
+        runKey: `loop-run:live-${idx + 1}`,
+        title: a.title,
+        repo: 'central-hub-app',
+        branch: '—',
+        trigger: '—',
+        loop: '—',
+        tokens: '—',
+        model: '—',
+        verdict: derivedVerdict,
+        duration: '—',
+        receiptSha: '—',
+        when: a.at,
+        brand: 'github',
+        href: a.href ?? '/runs',
+      }
+    })
 
-  const runs = !sampleMode && liveRuns.length > 0 ? liveRuns : sampleRuns
+  const runs = sampleMode ? sampleRuns : liveRuns
 
   const modelRouting: ModelRoutingData = {
     primary: {
@@ -1540,8 +1548,8 @@ export function buildAgentProfileData(
     {
       id: 'system',
       name: 'System Prompt',
-      path: 'compiled prefix · 18.4k tokens',
-      size: '18.4k tokens',
+      path: sampleMode ? 'compiled prefix · 18.4k tokens' : 'compiled prefix · unmeasured',
+      size: sampleMode ? '18.4k tokens' : 'Unmeasured',
       hash: '5m ephemeral cache',
       content: md(
         '# Compiled prefix (preview)',
@@ -1565,7 +1573,7 @@ export function buildAgentProfileData(
       brand: 'postgres',
       scope: 'Entities, predicates, task blocked_by & RBAC ceilings',
       freshness: 'Synced 4m ago',
-      entitiesCount: '184 entities · 612 edges',
+      entitiesCount: sampleMode ? '184 entities · 612 edges' : 'Unmeasured',
       href: '/facts',
     },
     {
@@ -2300,10 +2308,12 @@ export function buildAgentProfileData(
         drift: servedModel === primaryModelName ? 'synced' : 'drifted' },
       { field: 'Update frequency', value: '5m', sourceLayer: 'env', drift: 'drifted' },
     ],
-    changeHistory: [
-      { id: 'updates', when: '2h ago', actor: 'agent', target: 'Update frequency', summary: 'Reduced interval from 10m to 5m', reversible: true },
-      { id: 'policy', when: '2d ago', actor: 'operator', target: 'Branch policy', summary: 'Protected main', reversible: false },
-    ],
+    changeHistory: sampleMode
+      ? [
+          { id: 'updates', when: '2h ago', actor: 'agent', target: 'Update frequency', summary: 'Reduced interval from 10m to 5m', reversible: true },
+          { id: 'policy', when: '2d ago', actor: 'operator', target: 'Branch policy', summary: 'Protected main', reversible: false },
+        ]
+      : [],
   }
 
   return {

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { Hand, Maximize2, Monitor, Shield, TerminalSquare } from 'lucide-react'
 import { BoxTerminal } from '@/components/BoxTerminal'
@@ -85,13 +85,70 @@ export function ScreenWallClient({ initialData }: ScreenWallClientProps) {
   const [refreshing, setRefreshing] = useState(false)
   const [openTerminals, setOpenTerminals] = useState<Record<string, boolean>>({})
   const [takeovers, setTakeovers] = useState<Record<string, boolean>>({})
+  const [takeoverBusy, setTakeoverBusy] = useState<Record<string, boolean>>({})
+  const [takeoverError, setTakeoverError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let active = true
+    fetch('/api/v1/screens/takeovers', { cache: 'no-store' })
+      .then(async (res) => {
+        if (!res.ok) return null
+        return (await res.json().catch(() => null)) as {
+          takeovers?: Array<string | { tile_id?: string; tileId?: string }>
+        } | null
+      })
+      .then((payload) => {
+        if (!active || !payload || !Array.isArray(payload.takeovers)) return
+        const next: Record<string, boolean> = {}
+        for (const item of payload.takeovers) {
+          const id = typeof item === 'string' ? item : item.tile_id ?? item.tileId
+          if (typeof id === 'string' && id.trim()) next[id.trim()] = true
+        }
+        setTakeovers(next)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
 
   function toggleTerminal(id: string) {
     setOpenTerminals((prev) => ({ ...prev, [id]: !prev[id] }))
   }
 
-  function toggleTakeover(id: string) {
-    setTakeovers((prev) => ({ ...prev, [id]: !prev[id] }))
+  async function toggleTakeover(id: string) {
+    if (takeoverBusy[id]) return
+    const currentlyActive = Boolean(takeovers[id])
+    const method = currentlyActive ? 'DELETE' : 'POST'
+    setTakeoverBusy((prev) => ({ ...prev, [id]: true }))
+    setTakeoverError(null)
+    try {
+      const res = await fetch(`/api/v1/screens/${encodeURIComponent(id)}/takeover`, {
+        method,
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'x-central-hub-action': '1',
+        },
+        ...(method === 'POST' ? { body: JSON.stringify({ mode: 'delegate_human' }) } : {}),
+      })
+      const payload = (await res.json().catch(() => ({}))) as Record<string, unknown>
+      if (!res.ok) {
+        const msg =
+          typeof payload.error === 'string'
+            ? payload.error
+            : `Takeover ${method === 'POST' ? 'acquire' : 'release'} failed (HTTP ${res.status}).`
+        setTakeoverError(msg)
+        return
+      }
+      setTakeovers((prev) => ({ ...prev, [id]: method === 'POST' }))
+    } catch {
+      setTakeoverError('Could not reach takeover API; control state was not changed.')
+    } finally {
+      setTakeoverBusy((prev) => ({ ...prev, [id]: false }))
+    }
   }
 
   const activeTiles: ScreenTile[] = devMock ? fixtures.screensWall.tiles : data.tiles
@@ -198,6 +255,23 @@ export function ScreenWallClient({ initialData }: ScreenWallClientProps) {
           )
         })}
       </div>
+
+      {takeoverError && (
+        <div
+          role="alert"
+          data-testid="screen-takeover-error"
+          style={{
+            padding: '8px 12px',
+            borderRadius: 6,
+            border: '1px solid var(--danger)',
+            background: 'var(--danger-bg)',
+            color: 'var(--danger)',
+            fontSize: 12.5,
+          }}
+        >
+          {takeoverError}
+        </div>
+      )}
 
       {visibleTiles.length > 0 && (
         <div

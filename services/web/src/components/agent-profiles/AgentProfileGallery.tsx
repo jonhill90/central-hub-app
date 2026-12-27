@@ -60,9 +60,10 @@ function isProfileTab(v: string | null): v is ProfileTab {
   return PRIMARY_TABS.some((t) => t.id === v)
 }
 
-function verdictBadgeClass(verdict: 'ALLOW' | 'DENY' | 'GATE' | 'PASS' | 'FAIL'): string {
+function verdictBadgeClass(verdict: 'ALLOW' | 'DENY' | 'GATE' | 'PASS' | 'FAIL' | 'UNMEASURED'): string {
   if (verdict === 'ALLOW' || verdict === 'PASS') return 'apg-badge apg-badge-green'
   if (verdict === 'DENY' || verdict === 'FAIL') return 'apg-badge apg-badge-red'
+  if (verdict === 'UNMEASURED') return 'apg-badge'
   return 'apg-badge apg-badge-amber'
 }
 
@@ -95,6 +96,7 @@ export function AgentProfileView({ c, sections = [], raw, footnote }: AgentProfi
   const profile = useMemo(() => buildAgentProfileData(c, sections, sampleMode), [c, sections, sampleMode])
   const [activeLaneId, setActiveLaneId] = useState(profile.lanes[0]?.id ?? '')
   const [stopState, setStopState] = useState<StopState>(profile.status === 'paused' ? 'paused' : 'running')
+  const [stopMutating, setStopMutating] = useState(false)
   const firstLane = profile.lanes[0]?.id ?? ''
   useEffect(() => {
     setActiveLaneId(firstLane)
@@ -430,10 +432,30 @@ export function AgentProfileView({ c, sections = [], raw, footnote }: AgentProfi
                   <button
                     type="button"
                     className="apg-btn"
-                    title="Local preview · manage stop modes in Access"
+                    title="Send emergency-stop state to loop-engine"
+                    disabled={stopMutating}
                     onClick={() => {
-                      if (stopState === 'running' || stopState === 'paused') setStopState(paused ? 'running' : 'paused')
-                      else selectTab('access')
+                      if (stopState !== 'running' && stopState !== 'paused') {
+                        selectTab('access')
+                        return
+                      }
+                      const next: StopState = paused ? 'running' : 'paused'
+                      setStopMutating(true)
+                      void fetch(`/api/v1/agents/${encodeURIComponent(profile.id)}/emergency-stop`, {
+                        method: 'POST',
+                        headers: { 'content-type': 'application/json', 'x-central-hub-action': '1' },
+                        body: JSON.stringify({ state: next }),
+                      })
+                        .then((res) => {
+                          if (res.ok) setStopState(next)
+                          else selectTab('access')
+                        })
+                        .catch(() => {
+                          selectTab('access')
+                        })
+                        .finally(() => {
+                          setStopMutating(false)
+                        })
                     }}
                     aria-pressed={paused}
                   >

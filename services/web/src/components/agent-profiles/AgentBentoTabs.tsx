@@ -724,7 +724,7 @@ export function AgentBentoTabs({
       recentRuns: work.runs.slice(0, 6).map((r) => ({
         id: r.id,
         graph: r.loop,
-        status: r.verdict === 'PASS' ? 'done' : 'failed',
+        status: r.verdict === 'PASS' ? 'done' : r.verdict === 'FAIL' ? 'failed' : 'unknown',
         updatedAt: r.when,
       })),
       infraNodes: [],

@@ -74,15 +74,15 @@ plain_engineering_blocklist:
 pop_culture_blocklist:
   - pattern: '\bj[a]rvis\b'
     reason: Sci-fi assistant alias is banned; use Central Hub or the exact agent role name.
-  - pattern: '\bskynet\b'
+  - pattern: '\bskyn[e]t\b'
     reason: Sci-fi assistant alias is banned; use plain engineering names.
-  - pattern: '\bhal[- ]?9000\b'
+  - pattern: '\bhal[- ]?900[0]\b'
     reason: Sci-fi assistant alias is banned; use plain engineering names.
-  - pattern: '\bultron\b'
+  - pattern: '\bultr[o]n\b'
     reason: Sci-fi assistant alias is banned; use plain engineering names.
-  - pattern: '\bcortana\b'
+  - pattern: '\bcortan[a]\b'
     reason: Pop-culture assistant alias is banned; use plain engineering names.
-  - pattern: '\bsiri\b'
+  - pattern: '\bsir[i]\b'
     reason: Pop-culture assistant alias is banned; use plain engineering names.
-  - pattern: '\balexa\b'
+  - pattern: '\balex[a]\b'
     reason: Pop-culture assistant alias is banned; use plain engineering names.

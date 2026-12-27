@@ -101,6 +101,17 @@ class CodexLintTests(unittest.TestCase):
         errs = codex_lint.lint_repo(tmp)
         self.assertTrue(any("D-0013 leak" in e for e in errs), errs)
 
+    def test_d0013_rfc1918_172_leak_fails(self) -> None:
+        tmp = self._make_copy()
+        c4 = tmp / "docs/architecture/central-hub.likec4"
+        leak_ip = "172" + ".16.0.1"
+        c4.write_text(
+            c4.read_text(encoding="utf-8") + f"\n// leak {leak_ip}\n",
+            encoding="utf-8",
+        )
+        errs = codex_lint.lint_repo(tmp)
+        self.assertTrue(any("172.16-31" in e for e in errs), errs)
+
 
 if __name__ == "__main__":
     unittest.main()

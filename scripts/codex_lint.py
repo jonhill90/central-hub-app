@@ -30,6 +30,7 @@ PRIVATE_LEAK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("private tailnet hostname", re.compile(r"\bts\." + r"net\b", re.IGNORECASE)),
     ("local macOS home path", re.compile("/" + "Users/")),
     ("RFC1918 10.x address", re.compile(r"(?<![\d.])10\.\d{1,3}\.\d{1,3}\.\d{1,3}(?![\d.])")),
+    ("RFC1918 172.16-31.x address", re.compile(r"(?<![\d.])172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}(?![\d.])")),
     ("CGNAT 100.x address", re.compile(r"(?<![\d.])100\.\d{1,3}\.\d{1,3}\.\d{1,3}(?![\d.])")),
     ("RFC1918 192.168.x address", re.compile(r"(?<![\d.])192\.168\.\d{1,3}\.\d{1,3}(?![\d.])")),
 )

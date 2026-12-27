@@ -22,6 +22,7 @@ Design guarantees:
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sqlite3
@@ -134,6 +135,8 @@ def validate_argv(
 def validate_timeout(timeout_seconds: Any) -> float:
     if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)):
         raise BoxExecInvalid("timeout_seconds must be a number between 1 and 120")
+    if not math.isfinite(timeout_seconds):
+        raise BoxExecInvalid("timeout_seconds must be a finite number between 1 and 120")
     if timeout_seconds < MIN_TIMEOUT_SECONDS or timeout_seconds > MAX_TIMEOUT_SECONDS:
         raise BoxExecInvalid(
             f"timeout_seconds must be between {MIN_TIMEOUT_SECONDS} and {MAX_TIMEOUT_SECONDS}"
@@ -410,8 +413,17 @@ def execute_box_command(
 
     scrubbed_stdout = scrub_text(raw_stdout)
     scrubbed_stderr = scrub_text(raw_stderr)
-    out_text, out_trunc = _truncate_utf8(scrubbed_stdout, valid_max_bytes)
-    err_text, err_trunc = _truncate_utf8(scrubbed_stderr, valid_max_bytes)
+    out_raw_len = len(scrubbed_stdout.encode("utf-8", errors="replace"))
+    err_raw_len = len(scrubbed_stderr.encode("utf-8", errors="replace"))
+    if out_raw_len + err_raw_len <= valid_max_bytes:
+        out_text, out_trunc = scrubbed_stdout, False
+        err_text, err_trunc = scrubbed_stderr, False
+    else:
+        err_budget = min(err_raw_len, valid_max_bytes // 4) if err_raw_len > 0 else 0
+        out_budget = max(0, valid_max_bytes - err_budget)
+        out_text, out_trunc = _truncate_utf8(scrubbed_stdout, out_budget)
+        remaining_bytes = max(0, valid_max_bytes - len(out_text.encode("utf-8")))
+        err_text, err_trunc = _truncate_utf8(scrubbed_stderr, remaining_bytes)
     truncated = out_trunc or err_trunc
 
     ended_at = _utc_now_iso()

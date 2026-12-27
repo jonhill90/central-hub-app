@@ -112,7 +112,7 @@ def _scrub_metadata(raw: Any) -> dict[str, Any] | None:
     for idx, (k, v) in enumerate(raw.items()):
         if idx >= MAX_METADATA_KEYS:
             break
-        key = str(k).strip()[:64]
+        key = scrub_text(str(k).replace("\x00", "")).strip()[:64]
         if not key or "\x00" in key:
             continue
         if isinstance(v, str):
@@ -156,7 +156,7 @@ def validate_harness_event(payload: Any) -> dict[str, Any]:
         )
 
     event_id = _clean_optional_str(payload.get("event_id"), "event_id", max_len=MAX_ID_LEN) or f"he_{uuid.uuid4().hex[:14]}"
-    session_id = _clean_optional_str(payload.get("session_id"), "session_id", max_len=MAX_ID_LEN)
+    session_id = _clean_optional_str(payload.get("session_id"), "session_id", max_len=MAX_ID_LEN, scrub=True)
     tool_name = _clean_optional_str(payload.get("tool_name"), "tool_name", max_len=MAX_TOOL_LEN, scrub=True)
     summary = _clean_optional_str(payload.get("summary"), "summary", max_len=MAX_SUMMARY_LEN, scrub=True)
     message = _clean_optional_str(payload.get("message"), "message", max_len=MAX_MESSAGE_LEN, scrub=True)

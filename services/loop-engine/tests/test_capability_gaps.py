@@ -104,8 +104,8 @@ def test_rule_of_three_without_intake_store_defers_cleanly(tmp_path):
         for i in range(3):
             res = store.report_gap({"capability": "diff tool", "context": f"sample {i}"})
         assert res["hit_count"] == 3
-        assert res["promoted_to_intake"] is True
-        assert res["newly_promoted"] is True
+        assert res["promoted_to_intake"] is False
+        assert res["newly_promoted"] is False
         assert res["intake_id"] is None
         assert res["promotion_note"] == "deferred_no_intake_store"
     finally:

@@ -234,49 +234,81 @@ class CapabilityGapStore:
 
         row = self._conn.execute("SELECT * FROM capability_gaps WHERE gap_id = ?", (gap_id,)).fetchone()
         newly_promoted = False
-        if row is not None and int(row["hit_count"]) == RULE_OF_THREE and row["intake_id"] is None and not row["promoted_to_intake"]:
-            intake_id: str | None = None
-            promotion_note: str | None = None
-            if intake_store is not None:
-                title = f"Capability gap: {row['capability']}"[:200]
-                prompt_lines = [
-                    f"Signature: {row['signature']}",
-                    f"Hit count: {row['hit_count']}",
-                    f"Source harness: {row['source_harness']}",
-                ]
-                if row["suggested_solution"]:
-                    prompt_lines.append(f"Suggested solution: {row['suggested_solution']}")
-                samples_list = json.loads(row["samples_json"])
-                if samples_list:
-                    prompt_lines.append("Recent context: " + samples_list[-1]["context"])
-                res = intake_store.submit(
-                    {
-                        "title": title,
-                        "prompt": "\n".join(prompt_lines),
-                        "source_harness": row["source_harness"],
-                        "priority": "p2",
-                        "tags": ["capability-gap", "rule-of-3"],
-                    },
-                    actor=actor,
+        if row is not None and int(row["hit_count"]) >= RULE_OF_THREE and row["intake_id"] is None and not row["promoted_to_intake"]:
+            if intake_store is None:
+                self._conn.execute(
+                    """
+                    UPDATE capability_gaps
+                    SET promotion_note = 'deferred_no_intake_store'
+                    WHERE gap_id = ? AND promoted_to_intake = 0
+                    """,
+                    (gap_id,),
                 )
-                item = res.get("item") if isinstance(res, dict) else None
-                intake_id = item.get("intake_id") if isinstance(item, dict) else None
-                promotion_note = "auto_promoted_rule_of_3"
+                row = self._conn.execute("SELECT * FROM capability_gaps WHERE gap_id = ?", (gap_id,)).fetchone()
             else:
-                promotion_note = "deferred_no_intake_store"
+                self._conn.execute("BEGIN IMMEDIATE")
+                try:
+                    cur = self._conn.execute(
+                        """
+                        UPDATE capability_gaps
+                        SET promotion_note = 'promoting'
+                        WHERE gap_id = ?
+                          AND promoted_to_intake = 0
+                          AND intake_id IS NULL
+                          AND hit_count >= ?
+                          AND (promotion_note IS NULL OR promotion_note != 'promoting')
+                        """,
+                        (gap_id, RULE_OF_THREE),
+                    )
+                    claimed = cur.rowcount == 1
+                    self._conn.execute("COMMIT")
+                except Exception:
+                    self._conn.execute("ROLLBACK")
+                    raise
 
-            self._conn.execute(
-                """
-                UPDATE capability_gaps
-                SET promoted_to_intake = 1,
-                    intake_id = ?,
-                    promotion_note = ?
-                WHERE gap_id = ?
-                """,
-                (intake_id, promotion_note, gap_id),
-            )
-            newly_promoted = True
-            row = self._conn.execute("SELECT * FROM capability_gaps WHERE gap_id = ?", (gap_id,)).fetchone()
+                if claimed:
+                    title = f"Capability gap: {row['capability']}"[:200]
+                    prompt_lines = [
+                        f"Signature: {row['signature']}",
+                        f"Hit count: {row['hit_count']}",
+                        f"Source harness: {row['source_harness']}",
+                    ]
+                    if row["suggested_solution"]:
+                        prompt_lines.append(f"Suggested solution: {row['suggested_solution']}")
+                    samples_list = json.loads(row["samples_json"])
+                    if samples_list:
+                        prompt_lines.append("Recent context: " + samples_list[-1]["context"])
+                    try:
+                        res = intake_store.submit(
+                            {
+                                "title": title,
+                                "prompt": "\n".join(prompt_lines),
+                                "source_harness": row["source_harness"],
+                                "priority": "p2",
+                                "tags": ["capability-gap", "rule-of-3"],
+                            },
+                            actor=actor,
+                        )
+                    except Exception:
+                        self._conn.execute(
+                            "UPDATE capability_gaps SET promotion_note = NULL WHERE gap_id = ? AND promoted_to_intake = 0",
+                            (gap_id,),
+                        )
+                        raise
+                    item = res.get("item") if isinstance(res, dict) else None
+                    intake_id = item.get("intake_id") if isinstance(item, dict) else None
+                    self._conn.execute(
+                        """
+                        UPDATE capability_gaps
+                        SET promoted_to_intake = 1,
+                            intake_id = ?,
+                            promotion_note = 'auto_promoted_rule_of_3'
+                        WHERE gap_id = ?
+                        """,
+                        (intake_id, gap_id),
+                    )
+                    newly_promoted = True
+                row = self._conn.execute("SELECT * FROM capability_gaps WHERE gap_id = ?", (gap_id,)).fetchone()
 
         result = _row_to_dict(row)
         result["newly_promoted"] = newly_promoted

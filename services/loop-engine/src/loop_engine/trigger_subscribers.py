@@ -758,6 +758,71 @@ def register_production_subscribers(
     return manager
 
 
+def register_canary_subscriber(
+    bus: TriggerBusLike,
+    *,
+    box_score_factory: Callable[[], Any],
+    canary_check_fn: Callable[[dict[str, Any]], tuple[bool, int]] | None = None,
+) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    """Bind a bounded ``canary.triggered`` subscriber that runs a canary check and updates ``canary_runs``.
+
+    When ``box_score.py`` records a ``config_hash`` change it creates a ``canary_runs`` row with status
+    ``triggered``. This subscriber runs either the supplied ``canary_check_fn(record)`` (returning
+    ``(passed: bool, sample_size: int)``) or a default deterministic validation against the box-score bucket
+    and transitions the row to ``passed`` or ``failed``.
+    """
+
+    def _handle_canary(record: dict[str, Any]) -> dict[str, Any]:
+        payload = record.get("payload") if isinstance(record, Mapping) else {}
+        if not isinstance(payload, Mapping):
+            payload = {}
+        canary_id = str(payload.get("canary_id") or "").strip()
+        agent_id = str(payload.get("agent_id") or "").strip()
+        task_class = str(payload.get("task_class") or "").strip()
+        config_hash = str(payload.get("config_hash") or "").strip()
+
+        if not canary_id:
+            return {"status": "skipped", "reason": "missing_canary_id"}
+
+        passed = False
+        sample_size = 0
+        if canary_check_fn is not None:
+            try:
+                ok, n = canary_check_fn(dict(record))
+                passed = bool(ok)
+                sample_size = max(0, int(n))
+            except Exception:  # noqa: BLE001 - failed check transitions row to failed
+                passed = False
+        else:
+            if agent_id and config_hash:
+                with contextlib.closing(box_score_factory()) as store:
+                    scores = store.get_box_scores(
+                        agent_id=agent_id,
+                        task_class=task_class or None,
+                        include_stale=True,
+                    )
+                    buckets = scores.get("buckets", []) if isinstance(scores, Mapping) else []
+                    match = next((b for b in buckets if b.get("config_hash") == config_hash), None)
+                    if match is not None:
+                        sample_size = int(match.get("sample_size") or 0)
+                        passed = sample_size >= 1
+                    else:
+                        passed = False
+
+        next_status = "passed" if passed else "failed"
+        with contextlib.closing(box_score_factory()) as store:
+            updated = store.update_canary_status(canary_id, next_status, sample_size=sample_size)
+        return {
+            "canary_id": canary_id,
+            "status": next_status,
+            "sample_size": sample_size,
+            "updated": updated is not None,
+        }
+
+    bus.subscribe("canary.triggered", _handle_canary)
+    return _handle_canary
+
+
 __all__ = [
     "DEFAULT_DEDUP_MAX_ENTRIES",
     "DEFAULT_HISTORY_LIMIT",
@@ -769,5 +834,6 @@ __all__ = [
     "TriggerSubscriberManager",
     "build_graph_inputs",
     "build_run_id",
+    "register_canary_subscriber",
     "register_production_subscribers",
 ]

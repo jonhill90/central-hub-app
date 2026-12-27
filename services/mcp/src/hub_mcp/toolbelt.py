@@ -303,6 +303,53 @@ def _request_target(parsed: urllib.parse.SplitResult | urllib.parse.ParseResult)
     return path
 
 
+_ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
+_PROMPT_INJECTION_LINE_RE = re.compile(
+    r"(?i)^\s*(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?"
+    r"|disregard\s+(?:all\s+)?(?:previous|prior|system)\s+instructions?"
+    r"|system\s+override\s*:"
+    r"|you\s+are\s+now\s+in\s+(?:developer|jailbreak|dan)\s+mode"
+    r"|<\s*/?\s*(?:system|instructions|prompt|tool_call)\b[^>]*>)"
+)
+
+
+def _sanitize_fetched_text(text: str, *, source: str) -> tuple[str, dict]:
+    """Sanitize fetched page text via loop_engine.tool_sanitizer (or stdlib fallback) before agent context."""
+    try:
+        from loop_engine.tool_sanitizer import sanitize_text  # type: ignore[import-not-found]
+
+        res = sanitize_text(text, source=source)
+        return res.text, {
+            "sanitized": res.sanitized,
+            "stripped_directives": res.stripped_directives,
+            "stripped_tags": res.stripped_tags,
+            "stripped_zero_width": res.stripped_zero_width,
+            "risk_score": res.risk_score,
+            "findings": list(res.findings),
+            "source": "hub_mcp.fetch_page",
+        }
+    except ImportError:
+        cleaned_zw, zw_count = _ZERO_WIDTH_RE.subn("", text)
+        kept: list[str] = []
+        stripped_directives = 0
+        for line in cleaned_zw.splitlines():
+            if _PROMPT_INJECTION_LINE_RE.search(line):
+                stripped_directives += 1
+                continue
+            kept.append(line)
+        sanitized = "\n".join(kept)
+        risk = min(1.0, stripped_directives * 0.35 + (0.15 if zw_count else 0.0))
+        return sanitized, {
+            "sanitized": True,
+            "stripped_directives": stripped_directives,
+            "stripped_tags": 0,
+            "stripped_zero_width": zw_count,
+            "risk_score": round(risk, 2),
+            "findings": ["prompt_injection_directive"] if stripped_directives else [],
+            "source": "hub_mcp.fetch_page",
+        }
+
+
 def fetch_page(
     url: str,
     timeout_s: float | None = None,
@@ -385,6 +432,8 @@ def fetch_page(
     else:
         extracted, extractor = _extract_markdown(decoded)
 
+    sanitized_text, sanitization = _sanitize_fetched_text(extracted, source=f"hub_mcp.fetch_page:{current_url[:120]}")
+
     return {
         "url": initial_url,
         "final_url": current_url,
@@ -392,7 +441,9 @@ def fetch_page(
         "sha256": sha256,
         "content_bytes": len(raw_body),
         "extractor": extractor,
-        "markdown": _frame_untrusted(extracted),
+        "sanitized_text": sanitized_text,
+        "sanitization": sanitization,
+        "markdown": _frame_untrusted(sanitized_text),
     }
 
 

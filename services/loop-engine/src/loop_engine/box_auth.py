@@ -39,7 +39,7 @@ ENABLED_ENV = "LOOP_ENGINE_BOX_TOKENS"
 SECRET_ENV = "LOOP_ENGINE_BOX_TOKEN_SECRET"
 TTL_ENV = "LOOP_ENGINE_BOX_TOKEN_TTL_SECONDS"
 PREFIX = "chbx1"
-SCOPES = ("box:heartbeat", "box:events", "box:read", "work:read")
+SCOPES = ("box:heartbeat", "box:events", "box:read", "work:read", "box:egress")
 DEFAULT_SCOPES = SCOPES
 TTL_DEFAULT, TTL_MIN, TTL_MAX = 1800, 60, 14_400
 SKEW = 60
@@ -55,6 +55,9 @@ AGENT_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 JTI = re.compile(r"^[0-9a-f]{32}$")
 CLAIMS = frozenset({"v", "box_id", "agent_id", "run_id", "scopes", "iat", "exp", "jti"})
+OPTIONAL_CLAIMS = frozenset({"allowed_hosts"})
+ALL_CLAIMS = CLAIMS | OPTIONAL_CLAIMS
+HOST_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,252}$")
 REDACTED = "<redacted box token>"
 
 
@@ -108,6 +111,40 @@ def check_scopes(scopes: Any) -> list[str]:
             or any(s not in SCOPES for s in scopes):
         raise ValueError(f"a box token's scopes are 1 or more of {', '.join(SCOPES)}, each once")
     return list(scopes)
+
+
+def normalize_allowed_hosts(allowed_hosts: Any) -> list[str]:
+    """Validate and normalize an optional ``allowed_hosts`` claim to sorted lowercase hostnames."""
+    if not isinstance(allowed_hosts, (list, tuple)):
+        raise ValueError("allowed_hosts must be a list of hostnames")
+    normalized: set[str] = set()
+    for raw in allowed_hosts:
+        if not isinstance(raw, str):
+            raise ValueError("allowed_hosts entries must be strings")
+        host = raw.strip().lower().rstrip(".")
+        if not host or not HOST_RE.match(host):
+            raise ValueError(f"invalid hostname in allowed_hosts: {raw!r}")
+        normalized.add(host)
+    return sorted(normalized)
+
+
+def attenuate_allowed_hosts(parent_hosts: Any, requested_hosts: Any) -> list[str] | None:
+    """Intersect/attenuate child ``allowed_hosts`` against parent ``allowed_hosts``.
+
+    Returns ``None`` when neither parent nor child specifies ``allowed_hosts``.
+    Raises ``ValueError`` if child requests any host absent from parent's allowlist.
+    """
+    if parent_hosts is None:
+        return normalize_allowed_hosts(requested_hosts) if requested_hosts is not None else None
+    parent_norm = normalize_allowed_hosts(parent_hosts)
+    if requested_hosts is None:
+        return parent_norm
+    req_norm = normalize_allowed_hosts(requested_hosts)
+    parent_set = set(parent_norm)
+    escalated = [h for h in req_norm if h not in parent_set]
+    if escalated:
+        raise ValueError(f"allowed_hosts escalation denied: {', '.join(escalated)} not in parent allowed_hosts")
+    return req_norm
 
 
 def attenuate_scopes(parent_scopes: Any, requested_scopes: Any) -> list[str]:
@@ -174,7 +211,8 @@ class BoxTokens:
         return _b64(hmac.new(self._key, f"{PREFIX}.{body}".encode("ascii"), hashlib.sha256).digest())
 
     def mint(self, box_id: str, agent_id: str, run_id: str | None = None,
-             scopes: tuple[str, ...] | list[str] = DEFAULT_SCOPES, ttl: int | None = None) -> tuple[str, dict]:
+             scopes: tuple[str, ...] | list[str] = DEFAULT_SCOPES, ttl: int | None = None,
+             allowed_hosts: tuple[str, ...] | list[str] | None = None) -> tuple[str, dict]:
         """(token, claims) for one box; ValueError for a claim out of shape or a scope that is not a box's."""
         if not isinstance(box_id, str) or not BOX_ID.match(box_id):
             raise ValueError("box_id is a box id")
@@ -186,8 +224,12 @@ class BoxTokens:
         if type(life) is not int or not TTL_MIN <= life <= TTL_MAX:
             raise ValueError(f"a box token lives {TTL_MIN} to {TTL_MAX} seconds")
         now = int(self._clock())
-        claims = {"v": 1, "box_id": box_id, "agent_id": agent_id, "run_id": run_id, "scopes": check_scopes(scopes),
-                  "iat": now, "exp": now + life, "jti": secrets.token_hex(16)}
+        claims: dict[str, Any] = {
+            "v": 1, "box_id": box_id, "agent_id": agent_id, "run_id": run_id,
+            "scopes": check_scopes(scopes), "iat": now, "exp": now + life, "jti": secrets.token_hex(16),
+        }
+        if allowed_hosts is not None:
+            claims["allowed_hosts"] = normalize_allowed_hosts(allowed_hosts)
         body = _b64(json.dumps(claims, sort_keys=True, separators=(",", ":")).encode("utf-8"))
         with self._lock:
             self._by_box.setdefault(box_id, set()).add(claims["jti"])
@@ -201,11 +243,13 @@ class BoxTokens:
         agent_id: str | None = None,
         run_id: str | None = None,
         requested_scopes: tuple[str, ...] | list[str] | None = None,
+        allowed_hosts: tuple[str, ...] | list[str] | None = None,
         ttl: int | None = None,
     ) -> tuple[str, dict]:
         """Mint an attenuated child box token from a parent token string or verified claims dict.
 
         Raises BoxScopeEscalation if requested_scopes includes any scope outside the parent's scopes.
+        Attenuates ``allowed_hosts`` if present on parent or child.
         """
         parent_claims = self.verify(parent) if isinstance(parent, str) else dict(parent)
         parent_scopes = parent_claims.get("scopes")
@@ -221,6 +265,7 @@ class BoxTokens:
         child_run = parent_run if isinstance(parent_run, str) else run_id
         req = parent_scopes if requested_scopes is None else requested_scopes
         child_scopes = attenuate_scopes(parent_scopes, req)
+        child_hosts = attenuate_allowed_hosts(parent_claims.get("allowed_hosts"), allowed_hosts)
         life = self.ttl if ttl is None else ttl
         if type(life) is not int or not TTL_MIN <= life <= TTL_MAX:
             raise ValueError(f"a box token lives {TTL_MIN} to {TTL_MAX} seconds")
@@ -230,7 +275,8 @@ class BoxTokens:
             if remaining < TTL_MIN:
                 raise BoxTokenInvalid("expired")
             life = min(life, remaining)
-        return self.mint(box_id, child_agent, run_id=child_run, scopes=child_scopes, ttl=life)
+        return self.mint(box_id, child_agent, run_id=child_run, scopes=child_scopes, ttl=life,
+                         allowed_hosts=child_hosts)
 
     def verify(self, token: str) -> dict:
         """The claims of a sound, current, unrevoked token, or BoxTokenInvalid."""
@@ -243,7 +289,7 @@ class BoxTokens:
             claims = json.loads(_unb64(body).decode("utf-8"))
         except (binascii.Error, UnicodeDecodeError, ValueError):
             raise BoxTokenInvalid("malformed") from None
-        if not isinstance(claims, dict) or set(claims) != CLAIMS or claims["v"] != 1 \
+        if not isinstance(claims, dict) or not (CLAIMS <= set(claims) <= ALL_CLAIMS) or claims["v"] != 1 \
                 or not isinstance(claims["box_id"], str) or not BOX_ID.match(claims["box_id"]) \
                 or not isinstance(claims["agent_id"], str) or not AGENT_ID.match(claims["agent_id"]) \
                 or not (claims["run_id"] is None or (isinstance(claims["run_id"], str) and RUN_ID.match(claims["run_id"]))) \
@@ -253,6 +299,8 @@ class BoxTokens:
             raise BoxTokenInvalid("malformed")
         try:
             check_scopes(claims["scopes"])
+            if "allowed_hosts" in claims:
+                normalize_allowed_hosts(claims["allowed_hosts"])
         except ValueError:
             raise BoxTokenInvalid("malformed") from None
         now = int(self._clock())

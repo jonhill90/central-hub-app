@@ -40,8 +40,8 @@ export async function GET(
   } catch (e) {
     if (e instanceof Refused && (e.reason === 'loop_api_unreachable' || e.reason === 'loop_api_timeout')) {
       return NextResponse.json(
-        { agent_id: agentId, state: 'running', halted_boxes: 0, unreachable: true },
-        { status: 200, headers: { 'cache-control': 'no-store' } },
+        { agent_id: agentId, state: 'unknown', halted_boxes: 0, unreachable: true },
+        { status: 503, headers: { 'cache-control': 'no-store' } },
       )
     }
     return refusalResponse(e)

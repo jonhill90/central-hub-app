@@ -1057,6 +1057,61 @@ if _w44_box_exec.enabled():
     _w44_box_exec.register_box_exec_tool(mcp)
 
 
+def box_delegate(
+    box_id: str,
+    requested_scopes: list[str],
+    agent_id: str | None = None,
+    parent_token: str | None = None,
+    parent_scopes: list[str] | None = None,
+    run_id: str | None = None,
+    allowed_hosts: list[str] | None = None,
+    ttl: int | None = None,
+) -> dict:
+    """Admin only. Mint an attenuated child box token via POST /api/v1/boxes/delegate.
+
+    Enforces strict scope attenuation (and optional allowed_hosts attenuation) on loop-engine;
+    refuses scope escalation with HTTP 403 and records a governance audit event.
+    Registered when HUB_MCP_BOX_EXEC_ENABLED=1 or HUB_MCP_BOX_DELEGATE_ENABLED=1, preserving
+    the default 39-tool inventory contract when flags are unset.
+    """
+    def check() -> None:
+        if not isinstance(box_id, str) or not box_id.strip():
+            raise ValueError("box_id must be a non-empty string")
+        if not isinstance(requested_scopes, list) or not requested_scopes or not all(
+            isinstance(s, str) and s.strip() for s in requested_scopes
+        ):
+            raise ValueError("requested_scopes must be a non-empty list of scope strings")
+        if not parent_token and not parent_scopes:
+            raise ValueError("parent_token or parent_scopes is required")
+        if ttl is not None and (isinstance(ttl, bool) or not isinstance(ttl, int) or ttl < 60 or ttl > 14400):
+            raise ValueError("ttl must be an integer between 60 and 14400 seconds")
+
+    def build_body() -> tuple[str, dict]:
+        payload: dict = {
+            "box_id": box_id.strip(),
+            "requested_scopes": list(requested_scopes),
+        }
+        if agent_id is not None:
+            payload["agent_id"] = agent_id
+        if parent_token is not None:
+            payload["parent_token"] = parent_token
+        if parent_scopes is not None:
+            payload["parent_scopes"] = list(parent_scopes)
+        if run_id is not None:
+            payload["run_id"] = run_id
+        if allowed_hosts is not None:
+            payload["allowed_hosts"] = list(allowed_hosts)
+        if ttl is not None:
+            payload["ttl"] = ttl
+        return "/api/v1/boxes/delegate", payload
+
+    return loop_control._control(check, build_body, admin=True)  # noqa: SLF001 - contract reuse
+
+
+if _w44_box_exec.enabled() or os.environ.get("HUB_MCP_BOX_DELEGATE_ENABLED", "").strip() == "1":
+    mcp.tool()(box_delegate)
+
+
 @mcp.custom_route(HEALTH_PATH, methods=["GET"])
 async def healthz(request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok", "mode": orient.mode()})

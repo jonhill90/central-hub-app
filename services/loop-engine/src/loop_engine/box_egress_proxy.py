@@ -12,6 +12,8 @@ the box's short-lived `chbx1` token (in `Proxy-Authorization: Bearer <token>` or
 
 from __future__ import annotations
 
+import base64
+import binascii
 import http.client
 import json
 import os
@@ -61,12 +63,31 @@ def parse_allowed_hosts(value: str | None) -> frozenset[str]:
 
 
 def extract_box_token(headers: Mapping[str, Any]) -> str | None:
-    """Extract a `chbx1` token from `Proxy-Authorization`, `X-Hub-Box-Token`, or `Authorization`."""
+    """Extract a `chbx1` token from `Proxy-Authorization` (Bearer or Basic), `X-Hub-Box-Token`, or `Authorization`."""
     proxy_auth = str(headers.get("Proxy-Authorization", "") or "").strip()
-    if proxy_auth.lower().startswith("bearer "):
+    low_proxy = proxy_auth.lower()
+    if low_proxy.startswith("bearer "):
         token = proxy_auth[7:].strip()
         if token:
             return token
+    if low_proxy.startswith("basic "):
+        raw_b64 = proxy_auth[6:].strip()
+        if raw_b64:
+            try:
+                decoded = base64.b64decode(raw_b64, validate=True).decode("utf-8")
+            except (binascii.Error, UnicodeDecodeError, ValueError):
+                decoded = ""
+            if ":" in decoded:
+                user, password = decoded.split(":", 1)
+                if password.startswith("chbx1."):
+                    return password.strip()
+                if user.startswith("chbx1."):
+                    return user.strip()
+                candidate = (password or user).strip()
+                if candidate:
+                    return candidate
+            elif decoded.strip():
+                return decoded.strip()
     box_header = str(headers.get("X-Hub-Box-Token", "") or "").strip()
     if box_header:
         return box_header
@@ -202,26 +223,38 @@ class BoxEgressHandler(BaseHTTPRequestHandler):
             self._send_json(401, {"error": "unauthorized", "code": "missing_token"})
             return None
         try:
-            return self._config.box_tokens.verify(token)
+            claims = self._config.box_tokens.verify(token)
         except BoxTokenInvalid as exc:
             self._send_json(401, {"error": "unauthorized", "code": exc.code})
             return None
+        scopes = claims.get("scopes")
+        if not isinstance(scopes, (list, tuple)) or "box:egress" not in scopes:
+            self._send_json(403, {"error": "missing_egress_scope"})
+            return None
+        return claims
 
-    def _check_allowlist(self, host: str) -> bool:
-        if not self._config.is_host_allowed(host):
-            self._send_json(403, {"error": "host_not_allowed", "host": host})
+    def _check_allowlist(self, host: str, claims: Mapping[str, Any] | None = None) -> bool:
+        norm_host = host.strip().lower().rstrip(".")
+        if not self._config.is_host_allowed(norm_host):
+            self._send_json(403, {"error": "host_not_allowed", "host": norm_host})
             return False
+        if claims is not None and "allowed_hosts" in claims:
+            box_hosts = {str(h).strip().lower().rstrip(".") for h in (claims.get("allowed_hosts") or ())}
+            if norm_host not in box_hosts:
+                self._send_json(403, {"error": "host_not_allowed", "scope": "box", "host": norm_host})
+                return False
         return True
 
     def do_CONNECT(self) -> None:  # noqa: N802
-        if self._verify_auth() is None:
+        claims = self._verify_auth()
+        if claims is None:
             return
         try:
             host, port = _parse_connect_target(self.path)
         except ValueError:
             self._send_json(400, {"error": "invalid_connect_target"})
             return
-        if not self._check_allowlist(host):
+        if not self._check_allowlist(host, claims):
             return
         if port not in self._config.allowed_connect_ports and host not in ("127.0.0.1", "localhost", "::1"):
             self._send_json(403, {"error": "connect_port_not_allowed", "port": port})
@@ -257,7 +290,8 @@ class BoxEgressHandler(BaseHTTPRequestHandler):
         return self.rfile.read(length) if length > 0 else b""
 
     def _handle_http(self) -> None:
-        if self._verify_auth() is None:
+        claims = self._verify_auth()
+        if claims is None:
             return
         split = urlsplit(self.path)
         scheme = split.scheme.lower()
@@ -265,7 +299,7 @@ class BoxEgressHandler(BaseHTTPRequestHandler):
         if scheme not in ("http", "https") or not host:
             self._send_json(400, {"error": "invalid_proxy_url"})
             return
-        if not self._check_allowlist(host):
+        if not self._check_allowlist(host, claims):
             return
 
         body = self._read_request_body()

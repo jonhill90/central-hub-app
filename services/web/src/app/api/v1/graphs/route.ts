@@ -1,4 +1,5 @@
-import { NextResponse } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
+import { guardGovernanceMutation } from '@/lib/agent-governance-guard'
 import { ACTION_HEADER, readBearerToken } from '@/lib/loop-control'
 import {
   canonicalGraphFilename,
@@ -75,7 +76,9 @@ export async function GET() {
   }
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
+  const denied = guardGovernanceMutation(req)
+  if (denied) return denied
   if (req.headers.get(ACTION_HEADER) !== '1') {
     return NextResponse.json(
       { ok: false, status: 'forbidden', error: 'missing action header', reason: 'forbidden_cross_origin' },

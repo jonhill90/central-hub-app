@@ -27,7 +27,7 @@ AGENT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 ARTIFACT_HASH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/#-]{3,127}$")
 VALID_VERDICTS = ("PASS", "WARN", "FLAG", "FAIL")
 VALID_CHANNEL_MODES = ("read_only", "approval_gated", "notify", "full")
-VALID_STOP_STATES = ("running", "pause", "paused", "draining", "drain", "kill_all", "killed", "quarantined")
+VALID_STOP_STATES = ("running", "pause", "paused", "draining", "drain", "kill_all", "killed", "hard_kill", "quarantined")
 _STOP_CANONICAL = {
     "running": "running",
     "pause": "pause",
@@ -36,9 +36,10 @@ _STOP_CANONICAL = {
     "draining": "draining",
     "kill_all": "kill_all",
     "killed": "killed",
+    "hard_kill": "hard_kill",
     "quarantined": "quarantined",
 }
-_HALTING_STATES = frozenset({"pause", "paused", "kill_all", "killed", "quarantined"})
+_HALTING_STATES = frozenset({"pause", "paused", "draining", "kill_all", "killed", "hard_kill", "quarantined"})
 
 
 class AgentGovernanceInvalid(ValueError):
@@ -230,6 +231,51 @@ def validate_stop_state_payload(payload: Any) -> str:
 
 def is_halting_state(state: str) -> bool:
     return state in _HALTING_STATES
+
+
+def check_launch_allowed(
+    store: Any,
+    agent_id: str,
+    *,
+    domain: str | None = None,
+) -> dict[str, Any] | None:
+    """Return a structured rejection dict if governance blocks launching/dispatching ``agent_id``, else ``None``.
+
+    Checks persisted stop state (``pause``, ``paused``, ``draining``, ``kill_all``, ``killed``, ``hard_kill``,
+    ``quarantined`` -> HTTP ``409``) and ``hard_exclusion`` anti-resume rules (HTTP ``403``).
+    Works with both SQLite ``AgentGovernanceStore`` and PostgreSQL ``PgAgentGovernanceStore``.
+    """
+    aid = validate_agent_id(agent_id)
+    stop_info = store.get_stop_state(aid)
+    state = str(stop_info.get("state") or "running")
+    if is_halting_state(state):
+        return {
+            "status": 409,
+            "error": "agent_stopped",
+            "state": state,
+            "agent_id": aid,
+            "detail": f"agent {aid} is in state '{state}'; resume before launching",
+        }
+    anti_resume = store.list_anti_resume(aid)
+    target_domain = domain.strip().lower() if isinstance(domain, str) and domain.strip() else None
+    for item in anti_resume:
+        if not item.get("hard_exclusion"):
+            continue
+        rule_domain = str(item.get("domain") or "").strip().lower()
+        if target_domain is None or rule_domain in (target_domain, "*", "all"):
+            rule = {
+                "id": item.get("id"),
+                "domain": item.get("domain"),
+                "reason": item.get("reason"),
+            }
+            return {
+                "status": 403,
+                "error": "hard_exclusion",
+                "rule": rule,
+                "agent_id": aid,
+                "detail": f"agent {aid} blocked by hard_exclusion rule '{item.get('domain')}': {item.get('reason')}",
+            }
+    return None
 
 
 class AgentGovernanceStore:

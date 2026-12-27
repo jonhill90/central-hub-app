@@ -373,6 +373,54 @@ class BoxScoreStore:
             result["canary_run"] = canary_triggered
         return result
 
+    def update_canary_status(
+        self,
+        canary_id: str,
+        status: str,
+        *,
+        sample_size: int | None = None,
+    ) -> dict[str, Any] | None:
+        """Update a ``canary_runs`` row status (``triggered``, ``running``, ``passed``, ``failed``)."""
+        allowed_statuses = ("triggered", "running", "passed", "failed")
+        norm_status = str(status).strip().lower()
+        if norm_status not in allowed_statuses:
+            raise BoxScoreInvalid(f"canary status must be one of {', '.join(allowed_statuses)}")
+        with self._lock:
+            with self._conn:
+                if sample_size is not None:
+                    cur = self._conn.execute(
+                        "UPDATE canary_runs SET status = ?, sample_size = ? WHERE canary_id = ?",
+                        (norm_status, max(0, int(sample_size)), canary_id),
+                    )
+                else:
+                    cur = self._conn.execute(
+                        "UPDATE canary_runs SET status = ? WHERE canary_id = ?",
+                        (norm_status, canary_id),
+                    )
+                if cur.rowcount == 0:
+                    return None
+                row = self._conn.execute(
+                    """
+                    SELECT canary_id, agent_id, task_class, previous_config_hash,
+                           config_hash, trigger_reason, status, sample_size, recorded_at
+                    FROM canary_runs WHERE canary_id = ?
+                    """,
+                    (canary_id,),
+                ).fetchone()
+        if row is None:
+            return None
+        return {
+            "canary_id": row["canary_id"],
+            "agent_id": row["agent_id"],
+            "task_class": row["task_class"],
+            "previous_config_hash": row["previous_config_hash"],
+            "config_hash": row["config_hash"],
+            "trigger_reason": row["trigger_reason"],
+            "status": row["status"],
+            "sample_size": int(row["sample_size"]),
+            "recorded_at": row["recorded_at"],
+        }
+
     def list_canary_runs(self, *, agent_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         """List recent automatic canary calibration runs triggered by config_hash changes."""
         bounded = max(1, min(int(limit), 200))

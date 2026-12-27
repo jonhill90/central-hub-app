@@ -79,6 +79,7 @@ import unicodedata
 import urllib.parse
 from typing import Any, Callable, Mapping, Sequence
 
+from .agent_governance import check_launch_allowed
 from .box_auth import BoxTokens, redact_box_tokens
 from .box_runner import NAMESPACE, PINNED_IMAGE, TOKEN_SECRET_KEY, WATCH_IMAGE_ENV, box_spec, token_secret_name
 from .box_templates import TEMPLATE_ID, BoxTemplates
@@ -158,12 +159,16 @@ class BoxError(Exception):
 class BoxRefused(Exception):
     """A request refused: `status` its HTTP status, `code` a fixed reason, `detail` a fixed sentence."""
 
-    def __init__(self, status: int, code: str, detail: str) -> None:
+    def __init__(self, status: int, code: str, detail: str, *, extra: dict[str, Any] | None = None) -> None:
         super().__init__(detail)
         self.status, self.code, self.detail = status, code, detail
+        self.extra = dict(extra) if extra else {}
 
     def body(self) -> dict:
-        return {"error": self.detail, "code": self.code}
+        out: dict[str, Any] = {"error": self.detail, "code": self.code}
+        if self.extra:
+            out.update(self.extra)
+        return out
 
 
 class _Stale(Exception):
@@ -586,7 +591,8 @@ class BoxController:
                  target: str = "c1", max_active: int = DEFAULT_MAX_ACTIVE,
                  clock: Callable[[], datetime.datetime] = utc_now, timer: Callable[[], float] = time.monotonic,
                  secrets: Sequence[str] = (), tokens: BoxTokens | None = None, watch_image: str | None = None,
-                 watch_default: bool = False) -> None:
+                 watch_default: bool = False,
+                 governance_factory: Callable[[], Any] | None = None) -> None:
         if live and client is None:
             raise BoxError("k8s_misconfigured", "live boxes need a Kubernetes API client")
         if not K8S_NAME.match(namespace or ""):
@@ -604,6 +610,7 @@ class BoxController:
         if watch_default and watch_image is None:
             raise BoxError("k8s_misconfigured", f"{WATCH_DEFAULT_ENV}=1 needs {WATCH_IMAGE_ENV}")
         self.tokens, self.watch_image, self.watch_default = tokens, watch_image, watch_default
+        self.governance_factory = governance_factory
         self._heartbeats: dict[str, datetime.datetime] = {}  # spec 0058: in memory, gone at a restart
 
     def _secrets(self) -> tuple[str, ...]:
@@ -707,6 +714,16 @@ class BoxController:
             raise BoxRefused(409, "watch_unavailable", f"the watch sidecar needs {WATCH_IMAGE_ENV}, an image pinned by"
                              " digest; launch without watch")
         agent_id = check_slug(body["agent_id"], "agent_id")
+        if self.governance_factory is not None:
+            with contextlib.closing(self.governance_factory()) as gov_store:
+                blocked = check_launch_allowed(gov_store, agent_id)
+            if blocked is not None:
+                extra = {"agent_id": blocked["agent_id"]}
+                if "state" in blocked:
+                    extra["state"] = blocked["state"]
+                if "rule" in blocked:
+                    extra["rule"] = blocked["rule"]
+                raise BoxRefused(blocked["status"], blocked["error"], blocked["detail"], extra=extra)
         run_id, dry_run = body.get("run_id"), body.get("dry_run", False)
         if run_id is not None and (not isinstance(run_id, str) or not RUN_ID.match(run_id)):
             raise BoxRefused(400, "invalid_body", "run_id is null or a run id")
@@ -769,7 +786,21 @@ class BoxController:
                     f" ({checks})", now)
         secret = None
         if self.tokens is not None:  # spec 0058: minted now, handed to the cluster only, never kept or shown
-            token, claims = self.tokens.mint(box_id, agent_id, run_id)
+            from .box_auth import DEFAULT_SCOPES
+
+            if spec.get("egress_policy") == "https_allowlist":
+                mint_scopes = DEFAULT_SCOPES
+                mint_hosts = template.get("allowed_hosts") if isinstance(template, dict) else None
+            else:
+                mint_scopes = tuple(s for s in DEFAULT_SCOPES if s != "box:egress")
+                mint_hosts = None
+            token, claims = self.tokens.mint(
+                box_id,
+                agent_id,
+                run_id,
+                scopes=mint_scopes,
+                allowed_hosts=mint_hosts,
+            )
             secret = token_secret(job, token)
             del token
             with store._tx():

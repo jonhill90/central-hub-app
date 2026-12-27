@@ -10,6 +10,7 @@ Compact, machine-checked architectural and operational context for coding agents
 - Architecture overview: [`docs/architecture.md`](docs/architecture.md)
 - Zoomable C4 model: [`docs/architecture/central-hub.likec4`](docs/architecture/central-hub.likec4)
 - Component register & exit paths: [`docs/standards/0001-components.md`](docs/standards/0001-components.md)
+- Trust breadcrumbs ledger: [`docs/TRUSTED_LEDGER.json`](docs/TRUSTED_LEDGER.json)
 - Wave 42 spec: [`docs/specs/0106-project-codex-static-arch-guards-and-likec4-map.md`](docs/specs/0106-project-codex-static-arch-guards-and-likec4-map.md)
 - Wave 42 ADR: [`docs/decisions/0029-adopt-codex-md-static-boundary-guards-and-likec4.md`](docs/decisions/0029-adopt-codex-md-static-boundary-guards-and-likec4.md)
 - Decisions index: [`docs/decisions/README.md`](docs/decisions/README.md)
@@ -62,3 +63,8 @@ Measured (`max_iterations = 2`, external deterministic grading):
 | Small 3-file multi-slice | `agy -p` (single-thread) | `1` worktree per parallel worker | `3/3` pass in `77s`; shared-wt 3x `agy` timed out |
 | Headless Linux VM | `codex exec -s read-only` | `claude -p --allowedTools` | `8.6s` JSON+lint pass (`agy` unauth / `hermes` absent) |
 | Frontend UI + Playwright | `claude -p` / `agy -p` + hermetic `npm ci` | External 6-point browser gate | Symlinked `node_modules` fails Turbopack |
+
+## A/B Bake-Off Winners (`W51`)
+
+- Local bus JSONL `0.081ms` vs Tailnet HTTPS RTT `25-30ms` (`401` auth gate).
+- Mac parallel subagents `11.5s` / `run_workflow` `7.89s` vs remote Linux `t3 --worktree` `16.0s` (full isolation).

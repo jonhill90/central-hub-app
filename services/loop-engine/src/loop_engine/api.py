@@ -333,6 +333,7 @@ from .skill_distill import distill_run, redact_tainted_lessons, verify_candidate
 from .graph_analyze import MAX_DEPTH, MAX_HOPS, blast_radius, contradictions, neighbors, shortest_path
 from .ontology import GRADE_NAMES, ONTOLOGY, looks_like_a_credential, projection_status
 from . import secret_vault
+from .trust_ledger import evaluate_ledger, load_ledger
 from .secret_vault import Vault, VaultError
 from .rag_chunker import ChunkError, chunk_document
 from .rag_store import RagError, RagStore
@@ -637,6 +638,8 @@ def _mcp_route_allowed(method: str, parts: list[str]) -> tuple[bool, bool]:
     if len(parts) == 4 and parts[:3] == ["api", "v1", "packs"] and parts[3] and method == "GET":
         return True, False
     if parts == ["api", "v1", "tech-tree"] and method == "GET":
+        return True, False
+    if parts == ["api", "v1", "trust", "ledger"] and method == "GET":
         return True, False
     if parts == ["api", "v1", "harnesses", "agy", "status"] and method == "GET":
         return True, False
@@ -1162,6 +1165,18 @@ def make_handler(
                     return self._send(200, evaluate_tech_tree(installed_pack_ids=installed_ids))
                 except TechTreeError as exc:
                     raise _Refused(500, str(exc)) from None
+            if parts == ["api", "v1", "trust", "ledger"]:
+                if method != "GET":
+                    raise _Refused(405, "method not allowed")
+                if url.query:
+                    raise _Refused(400, "GET /api/v1/trust/ledger takes no query")
+                ledger_override = os.environ.get("HUB_TRUST_LEDGER_PATH", "").strip() or None
+                try:
+                    return self._send(200, evaluate_ledger(load_ledger(ledger_override)).to_dict())
+                except OSError:
+                    raise _Refused(503, "trust ledger unavailable") from None
+                except ValueError:
+                    raise _Refused(500, "trust ledger invalid") from None
             if parts[:3] == ["api", "v1", "preferences"]:
                 if url.query:
                     raise _Refused(400, "/api/v1/preferences takes no query")

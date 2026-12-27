@@ -15,6 +15,7 @@ import { CapabilityRegistryPanel } from './CapabilityRegistryPanel'
 import { ConnectViewSwitcher, useUrlSyncedView } from './ConnectViewSwitcher'
 import { EmptyStateVisual } from './EmptyStateVisual'
 import { SystemsCommandView } from './SystemsCommandView'
+import { TrustLedgerCard } from './TrustLedgerCard'
 
 const gib = (b: number | null) => (b == null ? 'unknown' : `${(b / 2 ** 30).toFixed(1)} GiB`)
 const pct = (a: number | null, b: number | null) => (a == null || !b ? 'unknown' : `${Math.round((a / b) * 100)}%`)
@@ -145,7 +146,12 @@ export function SystemsPageClient({
         data-view-panel={activeView}
       >
         {activeView === 'fleet' && (
-          <SystemsCommandView tiles={tiles} rows={rows} live={live} />
+          <>
+            <div style={{ marginBottom: '0.75rem' }}>
+              <TrustLedgerCard />
+            </div>
+            <SystemsCommandView tiles={tiles} rows={rows} live={live} />
+          </>
         )}
 
         {activeView === 'proxmox' && (

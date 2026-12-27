@@ -97,6 +97,7 @@ import {
 } from './LiveFeatureWidgets'
 import { LiveGraphReplayWidget } from './LiveGraphReplayWidget'
 import { AckInboxWidget } from './AckInboxWidget'
+import { TrustLedgerCard } from '../TrustLedgerCard'
 
 export const STUDIO_BLOCK_DRAG_MIME = 'application/x-central-hub-studio-item'
 
@@ -2055,6 +2056,9 @@ export function HubBlockRenderer({
 
     case 'Dictionary':
       return wrap(<DictionaryWidget title={String(p.title || 'Dictionary')} />)
+
+    case 'TrustLedger':
+      return wrap(<TrustLedgerCard title={String(p.title || 'Trust Ledger')} compact />)
 
     case 'AgentProfileHeader':
       return wrap(<AgentProfileHeaderWidget agentId={String(p.agentId || '')} title={String(p.title || '')} />)

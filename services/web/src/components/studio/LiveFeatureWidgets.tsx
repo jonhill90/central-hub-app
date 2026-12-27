@@ -14,6 +14,8 @@ import { NowStrip } from '@/components/control/NowStrip'
 import { DevMockBadge, useDevMock } from '@/components/control/DevMockContext'
 import { TasteConstraintDeck } from '@/components/control/TasteConstraintDeck'
 import { DecisionCards } from '@/components/control/DecisionCards'
+import { Modal } from '@/components/ui/Modal'
+import { inferProviderLabel, isSafeEmbedUrl, type ScreenSourceKind } from '@/lib/screen-wall-helpers'
 
 type LoadState<T> = {
   loading: boolean
@@ -433,6 +435,7 @@ export function SubagentChatWidget({ title = 'Subagent Chat' }: { title?: string
 export function ScreensWallWidget({ title = 'Screens Wall' }: { title?: string }) {
   const { devMock, fixtures } = useDevMock()
   const [tick, setTick] = useState(0)
+  const [expandedScreen, setExpandedScreen] = useState<Record<string, unknown> | null>(null)
   const state = useJsonWidget<Record<string, unknown>>('/api/v1/screens/wall', tick)
   const data = devMock ? (fixtures.screensWall as unknown as Record<string, unknown>) : state.data
   const screens = Array.isArray(data?.tiles)
@@ -440,6 +443,9 @@ export function ScreensWallWidget({ title = 'Screens Wall' }: { title?: string }
     : Array.isArray(data?.screens)
       ? (data.screens as Array<Record<string, unknown>>)
       : []
+  const expandedEmbedUrl = expandedScreen
+    ? isSafeEmbedUrl(typeof expandedScreen.embedUrl === 'string' ? expandedScreen.embedUrl : null)
+    : null
 
   return (
     <div className="hub-card" data-testid="widget-screens-wall">
@@ -458,11 +464,27 @@ export function ScreensWallWidget({ title = 'Screens Wall' }: { title?: string }
             Standby ({state.error})
           </span>
         ) : screens.length === 0 ? (
-          <span className="text-[var(--muted)]">Screen wall online — 0 active remote displays attached.</span>
+          <div className="flex flex-col gap-2" data-testid="widget-screens-empty">
+            <span className="text-[var(--muted)]">
+              No active streaming screens — plug in a SPEC-0087 screen-provider pack (ttyd, neko, noVNC, or rex).
+            </span>
+            <Link
+              href="/connect"
+              className="w-fit font-medium text-[var(--accent)] no-underline hover:underline"
+            >
+              Install a screen pack
+            </Link>
+          </div>
         ) : (
           <div className="grid grid-cols-2 gap-2">
             {screens.slice(0, 6).map((s, idx) => {
               const status = String(s.status ?? 'unmeasured')
+              const providerLabel = inferProviderLabel({
+                providerPack: typeof s.providerPack === 'string' ? s.providerPack : undefined,
+                sourceKind: typeof s.sourceKind === 'string' ? (s.sourceKind as ScreenSourceKind) : undefined,
+                id: typeof s.id === 'string' ? s.id : undefined,
+              })
+              const trustZone = typeof s.trustZone === 'string' && s.trustZone ? s.trustZone : 'unassigned'
               const dotClass =
                 status === 'live'
                   ? 'bg-[var(--live)]'
@@ -470,21 +492,81 @@ export function ScreensWallWidget({ title = 'Screens Wall' }: { title?: string }
                     ? 'bg-[var(--warn)]'
                     : 'bg-[var(--muted)] opacity-60'
               return (
-                <div
+                <button
                   key={String(s.id ?? idx)}
+                  type="button"
                   data-screen-status={status}
-                  className="flex items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 py-2"
+                  data-testid={`widget-screen-tile-${String(s.id ?? idx)}`}
+                  onClick={() => setExpandedScreen(s)}
+                  className="flex cursor-pointer flex-col gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 py-2 text-left text-inherit hover:border-[var(--accent)]"
                 >
-                  <span className="truncate font-medium text-[var(--text)]">
-                    {String(s.laneLabel ?? s.agentName ?? s.title ?? s.label ?? s.id ?? `Screen ${idx + 1}`)}
-                  </span>
-                  <span className={`h-2 w-2 shrink-0 rounded-full ${dotClass}`} title={status} aria-label={status} />
-                </div>
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <span className="truncate font-medium text-[var(--text)]">
+                      {String(s.laneLabel ?? s.agentName ?? s.title ?? s.label ?? s.id ?? `Screen ${idx + 1}`)}
+                    </span>
+                    <span className={`h-2 w-2 shrink-0 rounded-full ${dotClass}`} title={status} aria-label={status} />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1 font-mono text-[10px]">
+                    <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg)] px-1.5 py-0.5 text-[var(--accent)]">
+                      {providerLabel}
+                    </span>
+                    <span className="truncate rounded border border-[var(--border-subtle)] bg-[var(--bg)] px-1.5 py-0.5 text-[var(--muted)]">
+                      {trustZone}
+                    </span>
+                  </div>
+                </button>
               )
             })}
           </div>
         )}
       </div>
+      {expandedScreen && (
+        <Modal
+          open
+          size="lg"
+          testId="screens-widget-modal"
+          title={String(expandedScreen.agentName ?? expandedScreen.laneLabel ?? expandedScreen.id ?? 'Screen')}
+          subtitle={`${inferProviderLabel({
+            providerPack: typeof expandedScreen.providerPack === 'string' ? expandedScreen.providerPack : undefined,
+            sourceKind:
+              typeof expandedScreen.sourceKind === 'string'
+                ? (expandedScreen.sourceKind as ScreenSourceKind)
+                : undefined,
+            id: typeof expandedScreen.id === 'string' ? expandedScreen.id : undefined,
+          })} · ${typeof expandedScreen.trustZone === 'string' ? expandedScreen.trustZone : 'unassigned'} · ${expandedScreen.controlMode === 'takeover_ready' ? 'takeover-ready' : 'view-only'}`}
+          icon={<Monitor size={16} aria-hidden="true" />}
+          onClose={() => setExpandedScreen(null)}
+        >
+          <div className="flex flex-col gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-[var(--muted)]">
+              <span>status: {String(expandedScreen.status ?? 'unmeasured')}</span>
+              <span>·</span>
+              <span>provenance: {String(expandedScreen.provenance ?? 'unmeasured')}</span>
+              {expandedScreen.host ? (
+                <>
+                  <span>·</span>
+                  <span>host: {String(expandedScreen.host)}</span>
+                </>
+              ) : null}
+              {devMock && <DevMockBadge />}
+            </div>
+            {expandedEmbedUrl && (
+              <iframe
+                title={`${String(expandedScreen.agentName ?? expandedScreen.laneLabel ?? 'Screen')} stream`}
+                src={expandedEmbedUrl}
+                sandbox="allow-scripts allow-same-origin"
+                loading="lazy"
+                className="h-80 w-full rounded border border-[var(--border)] bg-[var(--bg)]"
+              />
+            )}
+            <pre className="m-0 whitespace-pre-wrap break-words rounded border border-[var(--border)] bg-[var(--bg)] p-3 font-mono text-[11px] leading-relaxed text-[var(--text)]">
+              {Array.isArray(expandedScreen.previewLines) && expandedScreen.previewLines.length > 0
+                ? expandedScreen.previewLines.map(String).join('\n')
+                : 'No preview lines available.'}
+            </pre>
+          </div>
+        </Modal>
+      )}
     </div>
   )
 }

@@ -45,7 +45,25 @@ export interface DevMockFixtures {
     streams: Array<{ id: string; subagentName: string; status: string; messages: Array<{ text: string }> }>
   }
   screensWall: {
-    tiles: Array<{ id: string; laneLabel: string; status: string }>
+    tiles: Array<{
+      id: string
+      agentId: string
+      agentName: string
+      role: string
+      laneLabel: string
+      sourceKind: 'terminal_pty' | 'browser' | 'desktop_vnc' | 'rex_pane' | 'acpx_stream'
+      status: 'live' | 'idle' | 'offline' | 'unmeasured'
+      provenance: 'measured_live' | 'offline' | 'unmeasured'
+      controlMode: 'view_only' | 'takeover_ready'
+      host: string
+      target: string
+      contextFillPct: number | null
+      providerPack: string
+      trustZone: string
+      previewLines: string[]
+      lastUpdated: string | null
+      embedUrl: string | null
+    }>
   }
   dictionary: {
     cards: Array<{ id: string; term: string; summary: string }>
@@ -172,10 +190,98 @@ export const DEV_MOCK_FIXTURES: DevMockFixtures = {
   },
   screensWall: {
     tiles: [
-      { id: 'mock-sw-1', laneLabel: 'Studio Preview', status: 'live' },
-      { id: 'mock-sw-2', laneLabel: 'Chat Focus', status: 'live' },
-      { id: 'mock-sw-3', laneLabel: 'Runs Monitor', status: 'idle' },
-      { id: 'mock-sw-4', laneLabel: 'Pack Probe', status: 'idle' },
+      {
+        id: 'mock-ttyd-1',
+        agentId: 'box-shell',
+        agentName: 'Agent Box Shell',
+        role: 'Sandbox PTY',
+        laneLabel: 'ttyd-shell',
+        sourceKind: 'terminal_pty',
+        status: 'live',
+        provenance: 'measured_live',
+        controlMode: 'takeover_ready',
+        host: 'agent-box-sandbox',
+        target: 'pty/ttyd-1',
+        contextFillPct: null,
+        providerPack: 'ttyd-terminal',
+        trustZone: 'zone-1-agent-box',
+        previewLines: [
+          '$ npm test -- screen-wall',
+          'PASS tests/w32-screen-wall-and-subchats.test.ts',
+          'Ready for interactive takeover via ttyd.',
+        ],
+        lastUpdated: '2026-12-27T03:00:00Z',
+        embedUrl: null,
+      },
+      {
+        id: 'mock-neko-1',
+        agentId: 'box-browser',
+        agentName: 'Playwright Chromium',
+        role: 'Browser Stage',
+        laneLabel: 'neko-browser',
+        sourceKind: 'browser',
+        status: 'live',
+        provenance: 'measured_live',
+        controlMode: 'takeover_ready',
+        host: 'agent-box-sandbox',
+        target: 'rtc/neko-1',
+        contextFillPct: null,
+        providerPack: 'neko-browser',
+        trustZone: 'zone-1-agent-box',
+        previewLines: [
+          'viewport: 1440x900 @ 30fps (WebRTC)',
+          'url: /screens (sample preview)',
+          'console_errors: 0 · network_errors: 0',
+        ],
+        lastUpdated: '2026-12-27T03:00:00Z',
+        embedUrl: null,
+      },
+      {
+        id: 'mock-novnc-1',
+        agentId: 'box-desktop',
+        agentName: 'Linux Desktop',
+        role: 'Desktop VNC',
+        laneLabel: 'novnc-desktop',
+        sourceKind: 'desktop_vnc',
+        status: 'live',
+        provenance: 'measured_live',
+        controlMode: 'view_only',
+        host: 'agent-box-sandbox',
+        target: 'vnc/display-0',
+        contextFillPct: null,
+        providerPack: 'novnc-desktop',
+        trustZone: 'zone-1-agent-box',
+        previewLines: [
+          'display: :0 (1920x1080)',
+          'session: Xvfb + x11vnc + websockify',
+          'mode: view-only observer',
+        ],
+        lastUpdated: '2026-12-27T03:00:00Z',
+        embedUrl: null,
+      },
+      {
+        id: 'mock-rex-1',
+        agentId: 'control-plane',
+        agentName: 'Orchestrator Pane',
+        role: 'Control Plane',
+        laneLabel: 'rex-main',
+        sourceKind: 'rex_pane',
+        status: 'live',
+        provenance: 'measured_live',
+        controlMode: 'view_only',
+        host: 'control-plane-host',
+        target: 'rex/window-0/pane-1',
+        contextFillPct: null,
+        providerPack: 'rex',
+        trustZone: 'zone-2-control-plane',
+        previewLines: [
+          'wave: active orchestration pane',
+          'ci: all checks green',
+          'mode: read-only mirror',
+        ],
+        lastUpdated: '2026-12-27T03:00:00Z',
+        embedUrl: null,
+      },
     ],
   },
   dictionary: {

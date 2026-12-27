@@ -5,7 +5,8 @@ The image a live box runs ([spec 0058](../../docs/specs/0058-usable-agent-boxes-
 | File | What it is |
 |---|---|
 | `Dockerfile` | The box: the platform's pinned `python:3.12.12-slim-bookworm` with bash, git, curl, jq, ripgrep, openssh-client, CA certificates and tini; user `agent`, UID and GID 1000; `HOME=/workspace`; no secret |
-| `agent-box-entrypoint.sh` | `/usr/local/bin/agent-box-entrypoint`: keeps the box alive until SIGTERM (exit 0), sends the box token's heartbeat when one is mounted, `--self-check [--expect-read-only]` prints the tool inventory, `--shell` is the terminal's login shell, its transcript in `$HUB_WATCH_DIR` for the sidecar |
+| `Dockerfile.playwright` | Headless Playwright Chromium runtime (#3, [spec 0109](../../docs/specs/0109-swappable-screen-packs-four-core-slots-and-agent-box-playwright.md)): companion image with `PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright`, UID/GID 1000, read-only rootfs compatible, zero baked-in secrets |
+| `agent-box-entrypoint.sh` | `/usr/local/bin/agent-box-entrypoint`: keeps the box alive until SIGTERM (exit 0), sends the box token's heartbeat when one is mounted, `--self-check [--expect-read-only]` prints the tool inventory and `playwright: ready\|absent`, `--shell` is the terminal's login shell, its transcript in `$HUB_WATCH_DIR` for the sidecar |
 | `Dockerfile.watch` | The watch sidecar: ttyd 1.7.7's static release, checked by sha256 (`fetch-ttyd.py`), UID 1000 |
 | `agent-box-watch.sh` | `/usr/local/bin/agent-box-watch`: ttyd read-only on `127.0.0.1:7681`, following the transcript; refuses any other bind |
 | `fetch-ttyd.py` | The build stage's fetch of ttyd, pinned by version and sha256 per architecture |

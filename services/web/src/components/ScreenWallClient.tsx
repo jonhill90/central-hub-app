@@ -1,7 +1,12 @@
 'use client'
 
 import { useState } from 'react'
-import type { ScreenSourceKind, ScreenTile, ScreenWallResponse } from '@/lib/screen-wall'
+import Link from 'next/link'
+import { Maximize2, Monitor, Shield } from 'lucide-react'
+import { DevMockBadge, useDevMock } from '@/components/control/DevMockContext'
+import { Modal } from '@/components/ui/Modal'
+import { inferProviderLabel, isSafeEmbedUrl, type ScreenSourceKind } from '@/lib/screen-wall-helpers'
+import type { ScreenTile, ScreenWallResponse } from '@/lib/screen-wall'
 
 export interface ScreenWallClientProps {
   initialData: ScreenWallResponse
@@ -30,15 +35,31 @@ const PROVENANCE_DOT: Record<ScreenTile['provenance'], string> = {
   unmeasured: '',
 }
 
+function summarizeTiles(tiles: ScreenTile[]) {
+  return tiles.reduce(
+    (acc, tile) => {
+      acc[tile.provenance] += 1
+      return acc
+    },
+    { measured_live: 0, offline: 0, unmeasured: 0 },
+  )
+}
+
 export function ScreenWallClient({ initialData }: ScreenWallClientProps) {
+  const { devMock, fixtures } = useDevMock()
   const [data, setData] = useState<ScreenWallResponse>(initialData)
   const [filter, setFilter] = useState<'all' | ScreenSourceKind>('all')
   const [selectedId, setSelectedId] = useState<string | null>(initialData.tiles[0]?.id ?? null)
+  const [expandedId, setExpandedId] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
 
+  const activeTiles: ScreenTile[] = devMock ? fixtures.screensWall.tiles : data.tiles
+  const summary = devMock ? summarizeTiles(activeTiles) : data.provenance_summary
   const visibleTiles =
-    filter === 'all' ? data.tiles : data.tiles.filter((tile) => tile.sourceKind === filter)
+    filter === 'all' ? activeTiles : activeTiles.filter((tile) => tile.sourceKind === filter)
   const selectedTile = visibleTiles.find((t) => t.id === selectedId) ?? visibleTiles[0] ?? null
+  const expandedTile = expandedId ? activeTiles.find((t) => t.id === expandedId) ?? null : null
+  const expandedEmbedUrl = expandedTile ? isSafeEmbedUrl(expandedTile.embedUrl) : null
 
   async function refreshWall() {
     if (refreshing) return
@@ -62,29 +83,32 @@ export function ScreenWallClient({ initialData }: ScreenWallClientProps) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, padding: 16 }}>
       <header style={{ display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: 20 }}>Screen Wall</h1>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <h1 style={{ margin: 0, fontSize: 20 }}>Screen Wall</h1>
+            {devMock && <DevMockBadge />}
+          </div>
           <p className="apg-muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
-            Read-only Classroom view of parallel agent screens. Secrets are scrubbed before display.
+            Read-only Classroom view of parallel agent screens backed by swappable SPEC-0087 screen-provider packs. Secrets are scrubbed before display.
           </p>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
           <span className="apg-state" data-testid="wall-summary-live">
             <span className="apg-dot is-ok" />
-            {data.provenance_summary.measured_live} live
+            {summary.measured_live} live
           </span>
           <span className="apg-state" data-testid="wall-summary-offline">
             <span className="apg-dot is-warn" />
-            {data.provenance_summary.offline} offline
+            {summary.offline} offline
           </span>
           <span className="apg-state" data-testid="wall-summary-unmeasured">
             <span className="apg-dot" />
-            {data.provenance_summary.unmeasured} unmeasured
+            {summary.unmeasured} unmeasured
           </span>
           <button
             type="button"
             className="apg-btn apg-btn-sm"
             onClick={refreshWall}
-            disabled={refreshing}
+            disabled={refreshing || devMock}
           >
             {refreshing ? 'Refreshing…' : 'Refresh'}
           </button>
@@ -105,79 +129,176 @@ export function ScreenWallClient({ initialData }: ScreenWallClientProps) {
         ))}
       </div>
 
-      <div
-        data-testid="screen-wall-grid"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))',
-          gap: 12,
-        }}
-      >
-        {visibleTiles.map((tile) => {
-          const isSelected = selectedTile?.id === tile.id
-          return (
-            <button
-              key={tile.id}
-              type="button"
-              data-testid={`screen-tile-${tile.id}`}
-              aria-pressed={isSelected}
-              onClick={() => setSelectedId(tile.id)}
-              style={{
-                font: 'inherit',
-                textAlign: 'left',
-                color: 'var(--text)',
-                background: isSelected ? 'var(--raised)' : 'var(--surface)',
-                border: `1px solid ${isSelected ? 'var(--info)' : 'var(--border)'}`,
-                borderRadius: 8,
-                padding: 12,
-                cursor: 'pointer',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
-                <strong className="apg-cut">{tile.agentName}</strong>
-                <span className="apg-state">
-                  <span className={`apg-dot ${PROVENANCE_DOT[tile.provenance]}`} />
-                  {tile.provenance}
-                </span>
-              </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: 12 }} className="apg-muted">
-                <span>{SOURCE_LABELS[tile.sourceKind]}</span>
-                <span>·</span>
-                <span>{tile.laneLabel}</span>
-                <span>·</span>
-                <span data-testid={`screen-control-${tile.id}`}>
-                  {tile.controlMode === 'takeover_ready' ? 'takeover-ready' : 'view-only'}
-                </span>
-              </div>
-              <pre
+      {visibleTiles.length > 0 && (
+        <div
+          data-testid="screen-wall-grid"
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))',
+            gap: 12,
+          }}
+        >
+          {visibleTiles.map((tile) => {
+            const isSelected = selectedTile?.id === tile.id
+            const providerLabel = inferProviderLabel(tile)
+            const trustZone = tile.trustZone ?? 'unassigned'
+            return (
+              <div
+                key={tile.id}
+                data-testid={`screen-tile-${tile.id}`}
                 style={{
-                  margin: 0,
-                  padding: 8,
-                  borderRadius: 6,
-                  background: 'var(--bg)',
-                  border: '1px solid var(--border)',
-                  fontSize: 11,
-                  lineHeight: 1.4,
-                  overflow: 'hidden',
-                  whiteSpace: 'pre-wrap',
-                  wordBreak: 'break-word',
-                  minHeight: 54,
+                  color: 'var(--text)',
+                  background: isSelected ? 'var(--raised)' : 'var(--surface)',
+                  border: `1px solid ${isSelected ? 'var(--info)' : 'var(--border)'}`,
+                  borderRadius: 8,
+                  padding: 12,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
                 }}
               >
-                {tile.previewLines.slice(-4).join('\n') || 'No preview lines available.'}
-              </pre>
-            </button>
-          )
-        })}
-      </div>
+                <button
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => setSelectedId(tile.id)}
+                  style={{
+                    font: 'inherit',
+                    textAlign: 'left',
+                    color: 'inherit',
+                    background: 'transparent',
+                    border: 0,
+                    padding: 0,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+                    <strong className="apg-cut">{tile.agentName}</strong>
+                    <span className="apg-state">
+                      <span className={`apg-dot ${PROVENANCE_DOT[tile.provenance]}`} />
+                      {tile.provenance}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', fontSize: 11 }}>
+                    <span
+                      data-testid={`screen-provider-${tile.id}`}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        padding: '2px 6px',
+                        borderRadius: 4,
+                        background: 'var(--bg)',
+                        border: '1px solid var(--border)',
+                        fontFamily: 'var(--font-mono, monospace)',
+                        color: 'var(--accent)',
+                      }}
+                    >
+                      {providerLabel}
+                    </span>
+                    <span
+                      data-testid={`screen-zone-${tile.id}`}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        padding: '2px 6px',
+                        borderRadius: 4,
+                        background: 'var(--bg)',
+                        border: '1px solid var(--border)',
+                        fontFamily: 'var(--font-mono, monospace)',
+                        color: 'var(--muted)',
+                      }}
+                    >
+                      <Shield size={10} aria-hidden="true" />
+                      {trustZone}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: 12 }} className="apg-muted">
+                    <span>{SOURCE_LABELS[tile.sourceKind]}</span>
+                    <span>·</span>
+                    <span>{tile.laneLabel}</span>
+                    <span>·</span>
+                    <span data-testid={`screen-control-${tile.id}`}>
+                      {tile.controlMode === 'takeover_ready' ? 'takeover-ready' : 'view-only'}
+                    </span>
+                  </div>
+                  <pre
+                    style={{
+                      margin: 0,
+                      padding: 8,
+                      borderRadius: 6,
+                      background: 'var(--bg)',
+                      border: '1px solid var(--border)',
+                      fontSize: 11,
+                      lineHeight: 1.4,
+                      overflow: 'hidden',
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word',
+                      minHeight: 54,
+                    }}
+                  >
+                    {tile.previewLines.slice(-4).join('\n') || 'No preview lines available.'}
+                  </pre>
+                </button>
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    className="apg-btn apg-btn-sm"
+                    data-testid={`screen-expand-${tile.id}`}
+                    onClick={() => {
+                      setSelectedId(tile.id)
+                      setExpandedId(tile.id)
+                    }}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                  >
+                    <Maximize2 size={12} aria-hidden="true" />
+                    <span>Expand</span>
+                  </button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
 
       {visibleTiles.length === 0 && (
-        <p className="apg-muted" style={{ fontSize: 13 }}>
-          No screens match this filter.
-        </p>
+        <section
+          className="apg-panel is-static"
+          data-testid="screen-wall-empty"
+          style={{
+            padding: 24,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'flex-start',
+            gap: 10,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Monitor size={18} style={{ color: 'var(--accent)' }} aria-hidden="true" />
+            <h2 style={{ margin: 0, fontSize: 16 }}>No active streaming screens</h2>
+          </div>
+          <p className="apg-muted" style={{ margin: 0, fontSize: 13, maxWidth: 580, lineHeight: 1.5 }}>
+            {activeTiles.length === 0
+              ? 'Screen backends plug in as swappable SPEC-0087 screen-provider packs (ttyd, neko, noVNC, or rex). No live sessions are currently reported.'
+              : 'No active screens match the selected source filter.'}
+          </p>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
+            <Link href="/connect" className="apg-btn apg-btn-sm">
+              Install a screen pack
+            </Link>
+            {filter !== 'all' && activeTiles.length > 0 && (
+              <button
+                type="button"
+                className="apg-btn apg-btn-sm"
+                onClick={() => setFilter('all')}
+              >
+                Show all sources
+              </button>
+            )}
+          </div>
+        </section>
       )}
 
       {selectedTile && (
@@ -192,14 +313,26 @@ export function ScreenWallClient({ initialData }: ScreenWallClientProps) {
                 {selectedTile.agentName} · {SOURCE_LABELS[selectedTile.sourceKind]}
               </h2>
               <span className="apg-panel-meta">
+                {inferProviderLabel(selectedTile)} · {selectedTile.trustZone ?? 'unassigned'} ·{' '}
                 {selectedTile.host} · {selectedTile.target} ·{' '}
                 {selectedTile.controlMode === 'takeover_ready' ? 'takeover-ready' : 'view-only'}
               </span>
             </div>
-            <span className="apg-state">
-              <span className={`apg-dot ${PROVENANCE_DOT[selectedTile.provenance]}`} />
-              {selectedTile.status} ({selectedTile.provenance})
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span className="apg-state">
+                <span className={`apg-dot ${PROVENANCE_DOT[selectedTile.provenance]}`} />
+                {selectedTile.status} ({selectedTile.provenance})
+              </span>
+              <button
+                type="button"
+                className="apg-btn apg-btn-sm"
+                onClick={() => setExpandedId(selectedTile.id)}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              >
+                <Maximize2 size={12} aria-hidden="true" />
+                <span>Expand</span>
+              </button>
+            </div>
           </div>
           <div className="apg-pad">
             <pre
@@ -219,6 +352,65 @@ export function ScreenWallClient({ initialData }: ScreenWallClientProps) {
             </pre>
           </div>
         </section>
+      )}
+
+      {expandedTile && (
+        <Modal
+          open
+          size="xl"
+          testId="screen-wall-modal"
+          title={expandedTile.agentName}
+          subtitle={`${inferProviderLabel(expandedTile)} · ${expandedTile.trustZone ?? 'unassigned'} · ${expandedTile.controlMode === 'takeover_ready' ? 'takeover-ready' : 'view-only'}`}
+          icon={<Monitor size={18} aria-hidden="true" />}
+          onClose={() => setExpandedId(null)}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: 12 }}>
+              <span className="apg-state">
+                <span className={`apg-dot ${PROVENANCE_DOT[expandedTile.provenance]}`} />
+                {expandedTile.status} ({expandedTile.provenance})
+              </span>
+              <span className="apg-state">pack: {expandedTile.providerPack ?? inferProviderLabel(expandedTile)}</span>
+              <span className="apg-state">zone: {expandedTile.trustZone ?? 'unassigned'}</span>
+              <span className="apg-state">host: {expandedTile.host}</span>
+              <span className="apg-state">target: {expandedTile.target}</span>
+              {devMock && <DevMockBadge />}
+            </div>
+
+            {expandedEmbedUrl && (
+              <iframe
+                title={`${expandedTile.agentName} live stream`}
+                src={expandedEmbedUrl}
+                sandbox="allow-scripts allow-same-origin"
+                loading="lazy"
+                style={{
+                  width: '100%',
+                  height: 380,
+                  border: '1px solid var(--border)',
+                  borderRadius: 6,
+                  background: 'var(--bg)',
+                }}
+              />
+            )}
+
+            <pre
+              style={{
+                margin: 0,
+                padding: 12,
+                borderRadius: 6,
+                background: 'var(--bg)',
+                border: '1px solid var(--border)',
+                fontSize: 12,
+                lineHeight: 1.5,
+                overflowX: 'auto',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+              }}
+            >
+              {expandedTile.previewLines.join('\n') || 'No preview lines available.'}
+            </pre>
+          </div>
+        </Modal>
       )}
     </div>
   )

@@ -42,6 +42,22 @@ token_state() {
   else echo "absent"; fi
 }
 
+playwright_state() {
+  local browsers_dir="${PLAYWRIGHT_BROWSERS_PATH:-/opt/ms-playwright}" bin=""
+  for bin in chromium chromium-browser google-chrome; do
+    if command -v "$bin" >/dev/null 2>&1; then
+      echo "ready ($(command -v "$bin"))"
+      return 0
+    fi
+  done
+  if [ -d "$browsers_dir" ] && find "$browsers_dir" -maxdepth 3 \( -name 'chrome' -o -name 'headless_shell' -o -name 'chrome-headless-shell' \) -type f 2>/dev/null | grep -q .; then
+    echo "ready ($browsers_dir)"
+    return 0
+  fi
+  echo "absent"
+  return 0
+}
+
 self_check() {
   local expect_ro=0 failed=0 tool path
   [ "${1:-}" = "--expect-read-only" ] && expect_ro=1
@@ -63,6 +79,7 @@ self_check() {
        if [ "$expect_ro" = 1 ]; then echo "FAIL: the root filesystem is writable"; failed=1; fi ;;
   esac
   echo "box token: $(token_state)"
+  echo "playwright: $(playwright_state)"
   if [ -d "$WATCH_DIR" ] && writable "$WATCH_DIR"; then echo "watch transcript: $WATCH_DIR (writable)"
   else echo "watch transcript: off"; fi
   if [ "$failed" = 0 ]; then echo "self-check: ok"; else echo "self-check: failed"; fi

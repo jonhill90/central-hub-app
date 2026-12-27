@@ -188,7 +188,7 @@ describe('Studio presets and 5-tool client layout store (SPEC-0097)', () => {
 })
 
 describe('GET /api/v1/packs/widgets and StudioPresetsAndWidgets rendering (SPEC-0097)', () => {
-  it('loads all 19 pack manifests when LOOP_ENGINE_API_URL is unset', async () => {
+  it('loads all 22 pack manifests when LOOP_ENGINE_API_URL is unset', async () => {
     const prev = process.env.LOOP_ENGINE_API_URL
     delete process.env.LOOP_ENGINE_API_URL
     try {
@@ -203,7 +203,7 @@ describe('GET /api/v1/packs/widgets and StudioPresetsAndWidgets rendering (SPEC-
       }
       expect(data.available).toBe(true)
       expect(data.source).toBe('pack-manifests')
-      expect(data.count).toBe(19)
+      expect(data.count).toBe(22)
       expect(data.widget_count).toBeGreaterThanOrEqual(38)
       const ids = data.packs.map((p) => p.pack_id)
       expect(ids).toContain('docker')
@@ -255,7 +255,7 @@ describe('GET /api/v1/packs/widgets and StudioPresetsAndWidgets rendering (SPEC-
     expect(markup).toContain('manifest_ready')
     expect(markup).toContain('Change widget kind')
     expect(markup).toContain('Change column span')
-    expect(packs).toHaveLength(19)
+    expect(packs).toHaveLength(22)
   })
 
   it('parses /studio?view=presets and sets theme/density attributes cleanly', () => {

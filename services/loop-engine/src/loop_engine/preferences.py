@@ -526,6 +526,27 @@ class PreferencesStore:
             "stale_count": stale_count,
         }
 
+    def get_ontology_projection(
+        self,
+        *,
+        actor: str = "owner",
+        default_recorded_at: str | None = None,
+    ) -> dict[str, Any]:
+        """Project stored preferences into Living Knowledge Graph nodes and provenance edges."""
+        from .taste_ontology import project_preferences_to_graph
+
+        payload = self.get_payload()
+        projection = project_preferences_to_graph(
+            payload,
+            actor=actor,
+            default_recorded_at=default_recorded_at,
+        )
+        return {
+            "source": payload["source"],
+            "schema_version": payload["schema_version"],
+            **projection,
+        }
+
     def upsert_item(self, payload: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(payload, dict):
             raise ValueError("body must be a JSON object")

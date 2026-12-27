@@ -46,9 +46,9 @@ import { BUNDLED_ONTOLOGY, type Ontology } from '@/lib/ontology'
 import { THEME_EVENT, PREFS_EVENT, loadPrefs } from '@/lib/profile-prefs'
 import { brandMark, isBrandSlug } from '@/lib/brand-icons'
 import {
-  NODE_CAP, TOUCH_KINDS, agentTouches, blastRadius, bounds, buildLivingGraph, factsValidAt, filterFacts, fitView, graphMetrics, hash01, kindCounts, neighbours,
-  placeLabels, searchNodes, seedConstellation, settle, stepLayout, validTicks, zoomAt, type BlastRadius, type GraphMetrics, type LgAttr, type LgEdge, type LgNode,
-  type LivingGraph, type PlacedLabel, type Touch,
+  NODE_CAP, TOUCH_KINDS, agentTouches, blastRadius, bounds, buildLivingGraph, factsValidAt, filterFacts, fitView, graphMetrics, hash01, isTasteFact, kindCounts, mergeTasteIntoGraphInput, neighbours,
+  normalizeTasteOntologyResponse, placeLabels, searchNodes, seedConstellation, settle, stepLayout, tastePredicateOf, validTicks, zoomAt, type BlastRadius, type GraphMetrics, type LgAttr, type LgEdge, type LgNode,
+  type LivingGraph, type PlacedLabel, type TasteOntologyGraph, type Touch,
 } from '@/lib/living-graph'
 import { BRAIN, brainLayout, cometsFromEvents, type Comet } from '@/lib/facts-brain'
 import { BlastAndPath, SourceBadge } from './FactsKnowledge'
@@ -783,9 +783,39 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
     mq?.addEventListener?.('change', read); document.addEventListener(PREFS_EVENT, read)
     return () => { mq?.removeEventListener?.('change', read); document.removeEventListener(PREFS_EVENT, read) }
   }, [])
-  const meta = entityMeta
-  const rTicks = useMemo(() => asOfTicks(facts), [facts])
-  const vTicks = useMemo(() => validTicks(facts), [facts])
+  const [tasteOntology, setTasteOntology] = useState<TasteOntologyGraph | null>(null)
+  const [showTaste, setShowTaste] = useState(true)
+  useEffect(() => {
+    let active = true
+    const loadTaste = async () => {
+      try {
+        const res = await fetch('/api/v1/preferences/ontology', { cache: 'no-store' })
+        if (res.ok) {
+          const parsed = normalizeTasteOntologyResponse(await res.json())
+          if (active && parsed) { setTasteOntology(parsed); return }
+        }
+        if (res.status === 404) {
+          const fb = await fetch('/api/v1/preferences', { cache: 'no-store' })
+          if (fb.ok) {
+            const parsed = normalizeTasteOntologyResponse(await fb.json())
+            if (active && parsed) setTasteOntology(parsed)
+          }
+        }
+      } catch {
+        // Non-blocking fallback when loop-engine is offline
+      }
+    }
+    void loadTaste()
+    const onUpdated = () => { void loadTaste() }
+    window.addEventListener('hub:preferences-updated', onUpdated)
+    return () => { active = false; window.removeEventListener('hub:preferences-updated', onUpdated) }
+  }, [])
+  const mergedInput = useMemo(() => (showTaste ? mergeTasteIntoGraphInput(facts, entityMeta, tasteOntology) : { facts: facts.filter((f) => !isTasteFact(f)), meta: { ...entityMeta } }), [facts, entityMeta, tasteOntology, showTaste])
+  const allFacts = mergedInput.facts
+  const meta = mergedInput.meta
+  const tasteFactCount = tasteOntology?.facts.length ?? facts.filter((f) => isTasteFact(f)).length
+  const rTicks = useMemo(() => asOfTicks(allFacts), [allFacts])
+  const vTicks = useMemo(() => validTicks(allFacts), [allFacts])
   const [grade, setGrade] = useState<TrustGrade | null>(initialGrade)
   const [kinds, setKinds] = useState<Set<EntityKind> | null>(null)
   const [asOf, setAsOf] = useState<number | null>(initialAsOf)
@@ -819,11 +849,11 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
   const [cmd, setCmd] = useState<StageProps['command']>({ op: 'fit', n: 0 })
   const at = asOf === null || rTicks.length < 2 ? null : rTicks[Math.min(asOf, rTicks.length - 1)]
   const vAt = validIdx === null || vTicks.length < 2 ? null : vTicks[Math.min(validIdx, vTicks.length - 1)]
-  const known = useMemo(() => factsAsOf(facts, at), [facts, at])
+  const known = useMemo(() => factsAsOf(allFacts, at), [allFacts, at])
   const valid = useMemo(() => factsValidAt(known, vAt), [known, vAt])
   const graded = useMemo(() => factsOfGrade(valid, grade), [valid, grade])
   const shown = useMemo(() => (kinds ? filterFacts(graded, kinds, null, meta) : graded), [graded, kinds, meta])
-  const lg = useMemo(() => (live ? buildLivingGraph(shown, NODE_CAP, { meta, showValues }) : null), [live, shown, meta, showValues])
+  const lg = useMemo(() => (live ? buildLivingGraph(shown, NODE_CAP, { meta, showValues, includeTaste: showTaste }) : null), [live, shown, meta, showValues, showTaste])
   const sg = useMemo(() => (live ? null : layoutFactsGraph(shown, undefined, meta)), [live, shown, meta])
   const [sel, setSel] = useState<string | null>(initialSelected)
   const [pathTo, setPathTo] = useState(initialPathTo ?? '')
@@ -923,6 +953,7 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
           <button type="button" className="btn sm" onClick={() => setCmd((c) => ({ op: 'fit', n: c.n + 1 }))}><RotateCcw size={14} aria-hidden="true" /> Reset</button>
           <button type="button" className="btn sm lkg-holo-toggle" aria-pressed={hologram} onClick={() => setHologram(!hologram)}><Sparkles size={14} aria-hidden="true" /> <span className="lkg-btn-text">Hologram · Living Brain</span></button>
           <button type="button" className="btn sm lkg-values-toggle" aria-pressed={showValues} title="Draw each value as a leaf of its entity" onClick={() => setShowValues(!showValues)}><Tags size={14} aria-hidden="true" /> <span className="lkg-btn-text">Show values</span></button>
+          <button type="button" className="btn sm lkg-taste-toggle" data-testid="lkg-taste-toggle" aria-pressed={showTaste} title="Project Taste & Preferences nodes with PREFERS, CONSTRAINS, and DECIDED_BY edges" onClick={() => setShowTaste(!showTaste)}><Sparkles size={14} aria-hidden="true" /> <span className="lkg-btn-text">Taste{tasteFactCount > 0 ? ` · ${tasteFactCount}` : ''}</span></button>
           {/* Spec 0063: the view switch, 3D WebGL first and the default. */}
           <div className="lkg-modes" role="group" aria-label="Graph view" data-graph-mode={mode}>
             <button type="button" className="btn sm lkg-mode-3d" aria-pressed={mode === '3d'} title={noGl ? 'This browser gives no WebGL: 3D is drawn as 2D Flat' : 'A real 3D force-directed graph: drag to orbit, scroll to zoom'} onClick={() => setMode('3d')}><Box size={14} aria-hidden="true" /> <span className="lkg-btn-text">3D WebGL</span></button>
@@ -1005,6 +1036,21 @@ export function LivingKnowledgeGraph({ facts, query, initialGrade = null, initia
               {!sel.startsWith('lit:') && selLabel !== sel && <p className="small muted"><code className="wrap">{sel}</code></p>}
               <p className="small muted">{own.outgoing.length} outgoing · {own.incoming.length} incoming{at ? ` · as recorded at ${when(at, '')}` : ''}{vAt ? ` · valid at ${when(vAt, '')}` : ''}</p>
               {selNode && selNode.attrs.length > 0 && <><h4>Attributes</h4><AttrList attrs={selNode.attrs} facts={factById} /></>}
+              {(selNode?.isTaste || own.outgoing.some((f) => tastePredicateOf(f.predicate)) || own.incoming.some((f) => tastePredicateOf(f.predicate))) && (
+                <div className="lkg-taste-insp" data-testid="lkg-taste-inspector">
+                  <h4>Taste &amp; Provenance</h4>
+                  <ul className="insp-list">
+                    {[...own.outgoing, ...own.incoming].filter((f) => tastePredicateOf(f.predicate)).map((f) => (
+                      <li key={f.fact_id} className="insp-fact">
+                        <span className="chip">{f.predicate}</span>{' '}
+                        {f.subject_id === sel ? <code>{f.object_value}</code> : <code>{f.subject_id}</code>}
+                        {f.superseded_at && <span className="chip">retired</span>}
+                        {f.evidence.notes && <><br /><small className="muted">{f.evidence.notes}</small></>}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {blast && (
                 <div className="lkg-blast" aria-label="Impact neighbourhood">
                   <h4>Impact neighbourhood <span className="muted small">(two hops, every fact)</span></h4>

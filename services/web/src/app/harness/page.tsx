@@ -60,7 +60,8 @@ export default async function Harness({ searchParams }: { searchParams: Promise<
       <div className="wb-page-head hub-sf-head">
         <h1><Layers size={24} aria-hidden="true" /> System Architecture</h1>
         <p className="muted">
-          Control-plane topology and C4 model. The REST API and hub-mcp tools live on{' '}
+          Control-plane topology and C4 model. Open the interactive{' '}
+          <Link href="/architecture">LikeC4 Architecture Map</Link>; REST API and hub-mcp tools live on{' '}
           <Link href="/developer/api">API &amp; Developer</Link>; agent harnesses live on{' '}
           <Link href="/connect/harnesses">/connect/harnesses</Link>; workflows live on{' '}
           <Link href="/loops">Workflows</Link>.

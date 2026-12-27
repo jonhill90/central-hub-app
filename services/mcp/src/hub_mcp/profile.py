@@ -1,0 +1,136 @@
+"""Lean hub-mcp tool profile filtering and tools/list_changed notification helper (W55).
+
+Pure stdlib helper so ``full`` remains the default (preserving the 39-tool contract tested by
+``test_tool_inventory.py``) while ``HUB_MCP_PROFILE=lean`` or ``?profile=lean`` exposes a curated
+core set of 15 high-frequency tools (<= 18).
+"""
+
+from __future__ import annotations
+
+import contextvars
+import os
+from collections.abc import Callable, Sequence
+from typing import Any
+from urllib.parse import parse_qs
+
+PROFILE_ENV = "HUB_MCP_PROFILE"
+DEFAULT_PROFILE = "full"
+VALID_PROFILES = frozenset({"full", "lean"})
+
+# Curated core set of 15 high-frequency tools covering orient/health, trust_ledger,
+# brain_search/radar, events, graph/loop, pack_action, box_exec, preferences, and work/signals.
+LEAN_TOOLS: tuple[str, ...] = (
+    "hub_orient",
+    "trust_ledger",
+    "brain_search",
+    "brain_radar",
+    "events_recent",
+    "graph_query",
+    "loop_runs",
+    "loop_start",
+    "pack_action",
+    "box_exec",
+    "preferences_list",
+    "work_list",
+    "work_create",
+    "signals_list",
+    "notebook_search",
+)
+
+LEAN_TOOL_SET: frozenset[str] = frozenset(LEAN_TOOLS)
+
+_active_profile: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "hub_mcp_profile", default=None
+)
+
+ToolsChangedListener = Callable[[dict[str, Any]], Any]
+_tools_changed_listeners: list[ToolsChangedListener] = []
+
+
+def resolve_profile(query_profile: str | None = None, env: dict[str, str] | None = None) -> str:
+    """Resolve effective profile from request query param, ContextVar, or env var."""
+    if query_profile:
+        norm = query_profile.strip().lower()
+        if norm in VALID_PROFILES:
+            return norm
+    ctx = _active_profile.get()
+    if ctx in VALID_PROFILES:
+        return ctx
+    source = os.environ if env is None else env
+    raw = source.get(PROFILE_ENV, "").strip().lower()
+    if raw in VALID_PROFILES:
+        return raw
+    return DEFAULT_PROFILE
+
+
+def current_profile() -> str:
+    """Return the active profile for this request or process."""
+    return resolve_profile()
+
+
+def filter_tools(tools: Sequence[Any], profile: str | None = None) -> list[Any]:
+    """Filter a list of MCP Tool objects (or tool name strings) by profile."""
+    effective = resolve_profile(profile)
+    if effective != "lean":
+        return list(tools)
+    out: list[Any] = []
+    for item in tools:
+        name = item if isinstance(item, str) else getattr(item, "name", "")
+        if name in LEAN_TOOL_SET:
+            out.append(item)
+    return out
+
+
+def profile_from_query_string(query_string: bytes | str) -> str | None:
+    """Extract ``?profile=lean|full`` from an ASGI query string."""
+    raw = query_string.decode("latin-1") if isinstance(query_string, bytes) else query_string
+    if not raw:
+        return None
+    params = parse_qs(raw, keep_blank_values=False)
+    values = params.get("profile")
+    if not values:
+        return None
+    norm = values[0].strip().lower()
+    return norm if norm in VALID_PROFILES else None
+
+
+def register_tools_changed_listener(listener: ToolsChangedListener) -> None:
+    """Register a callback invoked whenever dynamic pack tools change (RB-0314)."""
+    if listener not in _tools_changed_listeners:
+        _tools_changed_listeners.append(listener)
+
+
+def unregister_tools_changed_listener(listener: ToolsChangedListener) -> None:
+    """Remove a previously registered tools/list_changed listener."""
+    if listener in _tools_changed_listeners:
+        _tools_changed_listeners.remove(listener)
+
+
+def notify_tools_list_changed(reason: str = "packs_updated") -> dict[str, Any]:
+    """Build and dispatch an MCP ``notifications/tools/list_changed`` notification."""
+    payload: dict[str, Any] = {
+        "jsonrpc": "2.0",
+        "method": "notifications/tools/list_changed",
+        "params": {"reason": reason},
+    }
+    for listener in list(_tools_changed_listeners):
+        listener(payload)
+    return payload
+
+
+class ProfileMiddleware:
+    """Pure ASGI middleware that binds ``?profile=lean|full`` for the request lifecycle."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        qp = profile_from_query_string(scope.get("query_string", b""))
+        token = _active_profile.set(qp)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _active_profile.reset(token)

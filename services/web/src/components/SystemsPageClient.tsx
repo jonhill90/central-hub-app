@@ -128,6 +128,9 @@ export function SystemsPageClient({
         testId="systems-page-view-switcher"
         trailing={
           <>
+            <Link className="btn sm" href="/architecture" data-testid="systems-architecture-link">
+              Architecture Map <ArrowUpRight size={13} aria-hidden="true" />
+            </Link>
             <Link className="btn sm" href="/systems/sandboxes" data-testid="systems-sandboxes-link">
               Sandboxes &amp; Boxes <ArrowUpRight size={13} aria-hidden="true" />
             </Link>

@@ -30,6 +30,9 @@ ALLOWED_HARNESSES: tuple[str, ...] = (
     "claude-acpx",
     "codex-acpx",
     "gemini-acpx",
+    "rex",
+    "t3",
+    "grok",
     "unknown",
 )
 ALLOWED_EVENT_TYPES: tuple[str, ...] = (
@@ -59,6 +62,16 @@ class HarnessEventInvalid(ValueError):
     """Raised when a harness telemetry event payload fails validation."""
 
 
+_TIMING_FIELDS: tuple[str, ...] = (
+    "brief",
+    "build",
+    "review",
+    "ci",
+    "tokens_per_sec",
+)
+_CONTEXT_STR_FIELDS: tuple[str, ...] = ("host", "model")
+MAX_CONTEXT_STR_LEN = 128
+
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS harness_events (
     event_id TEXT PRIMARY KEY,
@@ -70,6 +83,13 @@ CREATE TABLE IF NOT EXISTS harness_events (
     message TEXT,
     metadata_json TEXT,
     actor TEXT,
+    brief REAL,
+    build REAL,
+    review REAL,
+    ci REAL,
+    tokens_per_sec REAL,
+    host TEXT,
+    model TEXT,
     occurred_at TEXT NOT NULL,
     recorded_at TEXT NOT NULL
 );
@@ -87,6 +107,16 @@ CREATE TABLE IF NOT EXISTS harness_thread_acks (
     last_event_id TEXT
 );
 """
+
+_MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("brief", "REAL"),
+    ("build", "REAL"),
+    ("review", "REAL"),
+    ("ci", "REAL"),
+    ("tokens_per_sec", "REAL"),
+    ("host", "TEXT"),
+    ("model", "TEXT"),
+)
 
 
 def _utc_now() -> str:
@@ -112,6 +142,17 @@ def _clean_optional_str(
     if len(cleaned) > max_len:
         cleaned = cleaned[:max_len]
     return cleaned
+
+
+def _clean_optional_number(value: Any, field_name: str) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise HarnessEventInvalid(f"{field_name} must be a non-negative number or null")
+    num = float(value)
+    if num != num or num in (float("inf"), float("-inf")) or num < 0:
+        raise HarnessEventInvalid(f"{field_name} must be a finite non-negative number")
+    return num
 
 
 def _scrub_metadata(raw: Any) -> dict[str, Any] | None:
@@ -172,6 +213,12 @@ def validate_harness_event(payload: Any) -> dict[str, Any]:
     summary = _clean_optional_str(payload.get("summary"), "summary", max_len=MAX_SUMMARY_LEN, scrub=True)
     message = _clean_optional_str(payload.get("message"), "message", max_len=MAX_MESSAGE_LEN, scrub=True)
     metadata = _scrub_metadata(payload.get("metadata"))
+    timings = {
+        field: _clean_optional_number(payload.get(field), field)
+        for field in _TIMING_FIELDS
+    }
+    host = _clean_optional_str(payload.get("host"), "host", max_len=MAX_CONTEXT_STR_LEN, scrub=True)
+    model = _clean_optional_str(payload.get("model"), "model", max_len=MAX_CONTEXT_STR_LEN, scrub=True)
 
     occurred_raw = _clean_optional_str(payload.get("occurred_at"), "occurred_at", max_len=64)
     if occurred_raw is None:
@@ -197,6 +244,9 @@ def validate_harness_event(payload: Any) -> dict[str, Any]:
         "summary": summary,
         "message": message,
         "metadata": metadata,
+        **timings,
+        "host": host,
+        "model": model,
         "occurred_at": occurred_at,
     }
 
@@ -214,6 +264,15 @@ class HarnessEventsStore:
         with self._lock:
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.executescript(_SCHEMA_SQL)
+            existing_cols = {
+                row["name"]
+                for row in self._conn.execute("PRAGMA table_info(harness_events)").fetchall()
+            }
+            for col_name, col_type in _MIGRATION_COLUMNS:
+                if col_name not in existing_cols:
+                    self._conn.execute(
+                        f"ALTER TABLE harness_events ADD COLUMN {col_name} {col_type}"
+                    )
             self._conn.commit()
 
     def close(self) -> None:
@@ -223,7 +282,9 @@ class HarnessEventsStore:
     def _row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
         raw_meta = row["metadata_json"]
         metadata = json.loads(raw_meta) if raw_meta else None
+        keys = set(row.keys())
         return {
+            "id": int(row["rowid"]) if "rowid" in keys else None,
             "event_id": row["event_id"],
             "harness": row["harness"],
             "session_id": row["session_id"],
@@ -233,6 +294,13 @@ class HarnessEventsStore:
             "message": row["message"],
             "metadata": metadata,
             "actor": row["actor"],
+            "brief": row["brief"] if "brief" in keys else None,
+            "build": row["build"] if "build" in keys else None,
+            "review": row["review"] if "review" in keys else None,
+            "ci": row["ci"] if "ci" in keys else None,
+            "tokens_per_sec": row["tokens_per_sec"] if "tokens_per_sec" in keys else None,
+            "host": row["host"] if "host" in keys else None,
+            "model": row["model"] if "model" in keys else None,
             "occurred_at": row["occurred_at"],
             "recorded_at": row["recorded_at"],
         }
@@ -247,8 +315,10 @@ class HarnessEventsStore:
                 """
                 INSERT INTO harness_events (
                     event_id, harness, session_id, event_type, tool_name,
-                    summary, message, metadata_json, actor, occurred_at, recorded_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    summary, message, metadata_json, actor,
+                    brief, build, review, ci, tokens_per_sec, host, model,
+                    occurred_at, recorded_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(event_id) DO UPDATE SET
                     harness = excluded.harness,
                     session_id = excluded.session_id,
@@ -258,6 +328,13 @@ class HarnessEventsStore:
                     message = excluded.message,
                     metadata_json = excluded.metadata_json,
                     actor = excluded.actor,
+                    brief = excluded.brief,
+                    build = excluded.build,
+                    review = excluded.review,
+                    ci = excluded.ci,
+                    tokens_per_sec = excluded.tokens_per_sec,
+                    host = excluded.host,
+                    model = excluded.model,
                     occurred_at = excluded.occurred_at,
                     recorded_at = excluded.recorded_at
                 """,
@@ -271,21 +348,39 @@ class HarnessEventsStore:
                     event["message"],
                     metadata_json,
                     actor,
+                    event["brief"],
+                    event["build"],
+                    event["review"],
+                    event["ci"],
+                    event["tokens_per_sec"],
+                    event["host"],
+                    event["model"],
                     event["occurred_at"],
                     recorded_at,
                 ),
             )
+            row = self._conn.execute(
+                "SELECT rowid FROM harness_events WHERE event_id = ?",
+                (event["event_id"],),
+            ).fetchone()
             self._conn.commit()
-        return {**event, "actor": actor, "recorded_at": recorded_at}
+        cursor_id = int(row["rowid"]) if row else None
+        return {**event, "id": cursor_id, "actor": actor, "recorded_at": recorded_at}
 
     def list_events(
         self,
         *,
         harness: str | None = None,
         session_id: str | None = None,
+        after_id: int | None = None,
         limit: int = DEFAULT_LIMIT,
     ) -> dict[str, Any]:
-        """Return newest-first scrubbed harness telemetry events."""
+        """Return scrubbed harness telemetry events.
+
+        When ``after_id`` is provided, returns events with monotonic ``id > after_id``
+        ordered ascending so callers can paginate without missing events.
+        Otherwise returns newest-first events (preserving legacy callers).
+        """
         bounded_limit = max(1, min(int(limit), MAX_LIMIT))
         clauses: list[str] = []
         args: list[Any] = []
@@ -295,20 +390,36 @@ class HarnessEventsStore:
         if session_id is not None and session_id.strip():
             clauses.append("session_id = ?")
             args.append(session_id.strip())
+        if after_id is not None:
+            if isinstance(after_id, bool) or int(after_id) < 0:
+                raise HarnessEventInvalid("after_id must be a non-negative integer")
+            clauses.append("rowid > ?")
+            args.append(int(after_id))
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        order = "ORDER BY rowid ASC" if after_id is not None else "ORDER BY recorded_at DESC, rowid DESC"
         args.append(bounded_limit)
         with self._lock:
             rows = self._conn.execute(
-                f"SELECT * FROM harness_events {where} ORDER BY recorded_at DESC, rowid DESC LIMIT ?",
+                f"SELECT rowid, * FROM harness_events {where} {order} LIMIT ?",
                 args,
             ).fetchall()
         events = [self._row_to_dict(r) for r in rows]
+        if events:
+            next_after_id: int | None = (
+                events[-1]["id"]
+                if after_id is not None
+                else max(ev["id"] for ev in events if ev["id"] is not None)
+            )
+        else:
+            next_after_id = int(after_id) if after_id is not None else None
         return {
             "events": events,
             "count": len(events),
+            "next_after_id": next_after_id,
             "filters": {
                 "harness": harness.strip().lower() if harness and harness.strip() else None,
                 "session_id": session_id.strip() if session_id and session_id.strip() else None,
+                "after_id": int(after_id) if after_id is not None else None,
                 "limit": bounded_limit,
             },
         }
@@ -429,7 +540,7 @@ class HarnessEventsStore:
             event_rows = list(
                 reversed(
                     self._conn.execute(
-                        "SELECT * FROM harness_events ORDER BY recorded_at DESC, rowid DESC LIMIT ?",
+                        "SELECT rowid, * FROM harness_events ORDER BY recorded_at DESC, rowid DESC LIMIT ?",
                         (fetch_limit,),
                     ).fetchall()
                 )

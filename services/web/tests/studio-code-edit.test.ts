@@ -226,7 +226,34 @@ describe('studio diff and revert API routes', () => {
     expect(afterSingle.files.map((f) => f.path)).toEqual(['other.txt'])
     expect(fs.readFileSync(path.join(wt, 'hello.txt'), 'utf8')).toBe('line 1\nline 2\n')
 
-    // Revert remaining tracked changes
+    // Reject pathspec magic (e.g. ":/") and empty revert payload (fail-closed unless all: true)
+    const magicRes = await postStudioDiffRevert(
+      loopbackRequest('http://127.0.0.1:3000/api/v1/studio/diff/revert', {
+        method: 'POST',
+        headers: {
+          origin: 'http://127.0.0.1:3000',
+          'content-type': 'application/json',
+          'x-central-hub-action': '1',
+        },
+        body: JSON.stringify({ path: ':/' }),
+      }),
+    )
+    expect(magicRes.status).toBe(400)
+
+    const emptyRes = await postStudioDiffRevert(
+      loopbackRequest('http://127.0.0.1:3000/api/v1/studio/diff/revert', {
+        method: 'POST',
+        headers: {
+          origin: 'http://127.0.0.1:3000',
+          'content-type': 'application/json',
+          'x-central-hub-action': '1',
+        },
+        body: JSON.stringify({}),
+      }),
+    )
+    expect(emptyRes.status).toBe(400)
+
+    // Revert remaining tracked changes via explicit all: true
     const allRes = revertWorktreePaths(wt)
     expect(allRes).toEqual({ ok: true, reverted: ['.'] })
     expect(getWorktreeDiff(wt).files).toEqual([])

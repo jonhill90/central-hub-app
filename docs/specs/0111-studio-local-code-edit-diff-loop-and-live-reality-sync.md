@@ -23,7 +23,10 @@ superseded-by:
     2. Loopback request URL and loopback `Host` / `X-Forwarded-Host` headers (`127.0.0.1`, `localhost`, `::1`).
     3. `STUDIO_CODE_EDIT_WORKTREE` set to an existing directory containing `.git` that passes `git rev-parse --is-inside-work-tree`.
   - Sanitize child process environments by stripping token/secret/key/password/cookie/auth/DSN keys before running `git` or local `agy`.
-  - Validate every relative file path against the canonicalized worktree root (rejecting `..`, absolute paths, drive prefixes, null bytes, `.git` paths, and symlink escapes).
+  - Validate every relative file path against the worktree root (rejecting `..`, absolute paths, drive prefixes, null bytes, `.git` paths, leading `:` pathspec magic, and tracked git symlink mode `120000`) and run `git --literal-pathspecs checkout -- <path>` with explicit `{ all: true }` required for full reverts.
+- **Live Reality Sync Invariants (W48-S1a / W48-S1b):**
+  - `pack_telemetry.py` accepts `not_configured`, `remote_probe`, and `cluster_side` and degrades unknown statuses per-pack instead of rejecting the entire batch with HTTP 400; `screen-wall.ts` uses an 8s upstream timeout and surfaces real active `rex`/`agy` tiles.
+  - `/agents/[agent]` removes duplicate `Customize` tab / `Edit Layout` controls, gates all sample `W24-S1` / `142` data strictly behind `Dev Mock` (including Overview, Work tab, and Active modal), and probes `LOOP_ENGINE_API_URL/healthz` server-side with Bearer auth.
 - **Local Diff, Revert, and Code-Edit API Routes:**
   - `GET /api/v1/studio/diff`: returns HTTP `200` with `{ enabled: false, reason, files: [], diff: '' }` when disabled (zero 4xx console noise during capability discovery), and `{ enabled: true, worktree, branch, files, diff, stat, truncated }` when enabled.
   - `POST /api/v1/studio/diff/revert`: fails closed with HTTP `403` when disabled or cross-origin; reverts either a validated relative `path` / `paths[]` or all tracked changes via `git checkout -- <path>` using argument arrays (never shell string interpolation).
@@ -36,7 +39,7 @@ superseded-by:
 ## D-0005 6+2 Pillars
 
 - **Reliability:** Clean `enabled: false` discovery prevents browser console errors; revert restores tracked files deterministically.
-- **Security:** Triple fail-closed prod gate (`loopback-none` + loopback headers + explicit worktree env), child env secret scrubbing, `execFile`/`execFileSync` argument arrays, path traversal and symlink rejection, and zero `--dangerously-skip-permissions`.
+- **Security:** Triple fail-closed prod gate (`loopback-none` + loopback headers + explicit worktree env), child env secret scrubbing, `execFile`/`execFileSync` argument arrays, path traversal / pathspec-magic / tracked-symlink (`120000`) rejection with `git --literal-pathspecs`, explicit `{ all: true }` revert guard, and zero `--dangerously-skip-permissions`.
 - **Operational Excellence:** Inline diff preview, branch badge, shortstat summary, and one-click PR handoff copy.
 - **Cost Optimization:** `$0` extra spend; uses local git and existing local `agy` CLI with zero new npm dependencies.
 - **Performance Efficiency:** Diff output capped at 200,000 characters; capability probe runs once per dock mount.

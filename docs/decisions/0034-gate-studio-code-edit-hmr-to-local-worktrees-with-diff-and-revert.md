@@ -25,7 +25,7 @@ Operators previewing UI changes locally need `FloatingStudioDock` to turn picked
 
 - Guarantee zero code-edit or git-mutation surface in production.
 - Avoid 4xx browser console noise when checking whether local HMR code-edit is enabled.
-- Prevent command injection, path traversal, symlink escapes, and secret leakage to child processes.
+- Prevent command injection, path traversal, pathspec magic, tracked symlink (`120000`) checkout, and secret leakage to child processes.
 - Keep zero new runtime dependencies and CSS-variable-only styling.
 
 ## Considered Options
@@ -76,7 +76,7 @@ Remove `studio-code-edit.ts`, the three `/api/v1/studio/*` routes, and `studio-c
 ## D-0005 6+2 Pillars
 
 - **Reliability:** Clean `enabled: false` discovery and deterministic git revert.
-- **Security:** Triple fail-closed gate, env scrubbing, argument-array execution, and path/symlink validation.
+- **Security:** Triple fail-closed gate, env scrubbing, argument-array execution, `git --literal-pathspecs`, path/pathspec/tracked-symlink (`120000`) validation, and explicit `{ all: true }` revert guard.
 - **Operational Excellence:** Inline diff preview and one-click PR handoff copy.
 - **Cost Optimization:** `$0` extra spend; zero new dependencies.
 - **Performance Efficiency:** Diff preview capped at 200k characters.

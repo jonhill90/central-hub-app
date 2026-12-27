@@ -167,6 +167,13 @@ describe('W48-S1b /agents/[agent] Live cleanup & Loop Engine Health', () => {
     expect(typeof body.loopEngine.latencyMs).toBe('number')
   })
 
+  it('does not fall back to 142 runsCount in Live mode and gates Work tab behind Dev Mock', () => {
+    const dataSrc = src('src/components/agent-profiles/AgentProfileData.ts')
+    expect(dataSrc).not.toMatch(/runs\.known \? Number\(c\.stats\.runs\.value\) \|\| 142 : 142/)
+    const bentoSrc = src('src/components/agent-profiles/AgentBentoTabs.tsx')
+    expect(bentoSrc).toMatch(/if \(tab === 'work'\) \{\s*if \(dataMode !== 'mock'\)/)
+  })
+
   it('keeps zero hex color literals in modified source files', () => {
     for (const file of [
       'src/components/agent-profiles/AgentProfileGallery.tsx',

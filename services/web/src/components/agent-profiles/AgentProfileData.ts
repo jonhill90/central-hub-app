@@ -2289,7 +2289,7 @@ export function buildAgentProfileData(
     harnessShort,
     host,
     stats: {
-      runsCount: sampleMode ? 142 : c.stats.runs.known ? Number(c.stats.runs.value) || 142 : 142,
+      runsCount: sampleMode ? 142 : c.stats.runs.known ? Number(c.stats.runs.value) || 0 : 0,
       ciPassRate: 98.4,
       tokensPerRun: '42k tok/run',
       // Headroom left in the tightest 5h pool.

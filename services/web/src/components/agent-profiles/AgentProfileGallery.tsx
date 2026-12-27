@@ -230,7 +230,7 @@ export function AgentProfileView({ c, sections = [], raw, footnote }: AgentProfi
     { title: string; category: string; brand: string; href: string; hrefLabel: string }
   > = {
     active: {
-      title: `${profile.work.active.code} · ${profile.work.active.title}`,
+      title: sampleMode ? `${profile.work.active.code} · ${profile.work.active.title}` : 'Active Slice · idle',
       category: 'Work · Active Slice',
       brand: 'github',
       href: profile.work.active.chatHref,
@@ -579,7 +579,12 @@ export function AgentProfileView({ c, sections = [], raw, footnote }: AgentProfi
 
             <div className="apg-modal-body">
               {/* ACTIVE WORK MODAL */}
-              {activeModal === 'active' && (
+              {activeModal === 'active' && !sampleMode && (
+                <p className="apg-modal-desc">
+                  No active live work slice recorded for {profile.handle} yet. Switch to Dev Mock to preview sample slices.
+                </p>
+              )}
+              {activeModal === 'active' && sampleMode && (
                 <>
                   <p className="apg-modal-desc">{profile.work.active.summary}</p>
                   <div className="apg-chip-wrap">

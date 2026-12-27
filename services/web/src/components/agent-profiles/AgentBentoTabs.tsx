@@ -757,6 +757,40 @@ export function AgentBentoTabs({
 
   /* ---------------- Work ---------------- */
   if (tab === 'work') {
+    if (dataMode !== 'mock') {
+      return (
+        <div className="apg-tab-layout apg-enriched" key="work">
+          <KpiStrip
+            size={4}
+            onOpenModal={onOpenModal}
+            kpis={[
+              { label: 'Total Runs', value: `${profile.stats.runsCount}`, sub: 'live measured', modal: 'runs' },
+              { label: 'CI Pass Rate', value: 'unmeasured', sub: 'awaiting live runs', modal: 'runs' },
+              { label: 'Active Slice', value: 'idle', sub: 'no active run', modal: 'active' },
+              { label: 'Ready / Blocked', value: '0 / 0', sub: 'no queued tasks', modal: 'queue' },
+            ]}
+          />
+          <div className="apg-bottom-band">
+            <ConsoleCard
+              id="work.live-empty"
+              title="Live Work Queue"
+              meta="idle"
+              className="apg-span-12"
+              views={[
+                {
+                  name: 'Status',
+                  body: (
+                    <div className="apg-list-row apg-muted">
+                      No active live work slice or run history recorded yet. Switch to Dev Mock for sample slices, queue, and runs.
+                    </div>
+                  ),
+                },
+              ]}
+            />
+          </div>
+        </div>
+      )
+    }
     const ready = work.queue.filter((q) => q.blockedBy.length === 0)
     const blocked = work.queue.filter((q) => q.blockedBy.length > 0)
     const queueRow = (q: (typeof work.queue)[number], indent = false) => (

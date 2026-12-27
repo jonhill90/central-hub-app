@@ -184,13 +184,17 @@ export function validateRelativeRepoPath(
   if (path.isAbsolute(trimmed) || /^[a-zA-Z]:/.test(trimmed)) {
     return { ok: false, error: 'absolute_path_rejected' }
   }
+  if (trimmed.startsWith(':')) {
+    return { ok: false, error: 'pathspec_magic_rejected' }
+  }
   const normalized = path.posix.normalize(trimmed.replace(/\\/g, '/'))
   if (
     !normalized ||
     normalized === '.' ||
     normalized === '..' ||
     normalized.startsWith('../') ||
-    normalized.includes('/../')
+    normalized.includes('/../') ||
+    normalized.startsWith(':')
   ) {
     return { ok: false, error: 'path_traversal_rejected' }
   }
@@ -201,6 +205,21 @@ export function validateRelativeRepoPath(
   const absCandidate = path.resolve(rootResolved, normalized)
   if (absCandidate !== rootResolved && !absCandidate.startsWith(rootResolved + path.sep)) {
     return { ok: false, error: 'path_outside_worktree' }
+  }
+  // Reject tracked symlinks (git index mode 120000) without touching node:fs
+  try {
+    const lsOut = execFileSync('git', ['--literal-pathspecs', 'ls-files', '-s', '--', normalized], {
+      cwd: worktree,
+      env: sanitizeChildEnv(),
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 5000,
+    }).trim()
+    if (lsOut && lsOut.split('\n').some((line) => line.startsWith('120000 '))) {
+      return { ok: false, error: 'symlink_escape_rejected' }
+    }
+  } catch {
+    // Non-fatal if git ls-files returns empty; checkout below still uses --literal-pathspecs
   }
   return { ok: true, relPath: normalized }
 }
@@ -287,14 +306,18 @@ export function revertWorktreePaths(
 ): { ok: true; reverted: string[] } | { ok: false; error: string } {
   const env = sanitizeChildEnv()
   if (!paths || paths.length === 0) {
-    execFileSync('git', ['checkout', '--', '.'], {
-      cwd: worktree,
-      env,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 8000,
-    })
-    return { ok: true, reverted: ['.'] }
+    try {
+      execFileSync('git', ['--literal-pathspecs', 'checkout', '--', '.'], {
+        cwd: worktree,
+        env,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 8000,
+      })
+      return { ok: true, reverted: ['.'] }
+    } catch {
+      return { ok: false, error: 'revert_failed' }
+    }
   }
 
   const validated: string[] = []
@@ -307,13 +330,17 @@ export function revertWorktreePaths(
   }
 
   for (const rel of validated) {
-    execFileSync('git', ['checkout', '--', rel], {
-      cwd: worktree,
-      env,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 8000,
-    })
+    try {
+      execFileSync('git', ['--literal-pathspecs', 'checkout', '--', rel], {
+        cwd: worktree,
+        env,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 8000,
+      })
+    } catch {
+      return { ok: false, error: `revert_failed_or_untracked:${rel}` }
+    }
   }
   return { ok: true, reverted: validated }
 }

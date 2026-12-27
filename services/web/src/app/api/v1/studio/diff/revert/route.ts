@@ -24,29 +24,43 @@ export async function POST(req: Request) {
   }
 
   let paths: string[] | undefined
+  let revertAll = false
   try {
     const raw = (await req.json()) as unknown
-    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-      const obj = raw as Record<string, unknown>
-      if (typeof obj.path === 'string' && obj.path.trim()) {
-        paths = [obj.path.trim()]
-      } else if (Array.isArray(obj.paths)) {
-        const list = obj.paths.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-        if (list.length !== obj.paths.length) {
-          return NextResponse.json(
-            { ok: false, reason: 'invalid_paths' },
-            { status: 400, headers: { 'cache-control': 'no-store' } },
-          )
-        }
-        paths = list.length > 0 ? list : undefined
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return NextResponse.json(
+        { ok: false, reason: 'invalid_revert_payload' },
+        { status: 400, headers: { 'cache-control': 'no-store' } },
+      )
+    }
+    const obj = raw as Record<string, unknown>
+    if (obj.all === true) {
+      revertAll = true
+    } else if (typeof obj.path === 'string' && obj.path.trim()) {
+      paths = [obj.path.trim()]
+    } else if (Array.isArray(obj.paths) && obj.paths.length > 0) {
+      const list = obj.paths.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      if (list.length !== obj.paths.length) {
+        return NextResponse.json(
+          { ok: false, reason: 'invalid_paths' },
+          { status: 400, headers: { 'cache-control': 'no-store' } },
+        )
       }
+      paths = list
+    } else {
+      return NextResponse.json(
+        { ok: false, reason: 'explicit_path_or_all_required' },
+        { status: 400, headers: { 'cache-control': 'no-store' } },
+      )
     }
   } catch {
-    // Allow empty body to mean revert all tracked changes
-    paths = undefined
+    return NextResponse.json(
+      { ok: false, reason: 'invalid_json' },
+      { status: 400, headers: { 'cache-control': 'no-store' } },
+    )
   }
 
-  const result = revertWorktreePaths(gate.worktree, paths)
+  const result = revertWorktreePaths(gate.worktree, revertAll ? undefined : paths)
   if (!result.ok) {
     return NextResponse.json(
       { ok: false, reason: result.error },

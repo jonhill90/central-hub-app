@@ -841,7 +841,7 @@ export function FloatingStudioDock({
           'Content-Type': 'application/json',
           'X-Central-Hub-Action': '1',
         },
-        body: JSON.stringify(targetPath ? { path: targetPath } : {}),
+        body: JSON.stringify(targetPath ? { path: targetPath } : { all: true }),
       })
       const json = (await res.json().catch(() => null)) as
         | (Partial<StudioDiffState> & { ok?: boolean; reason?: string })

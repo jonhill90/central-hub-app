@@ -13,6 +13,7 @@ import {
   encodeWorkspaceForC1,
   makeBlock,
   migrateLegacyOverviewGrid,
+  migrateWorkspaceDoc,
   moveBlockBetweenPages,
   resetPageBlocksDoc,
   savePageAsBlueprint,
@@ -131,6 +132,24 @@ describe('W43-S1a Single Unified Editor & Building Gadgets', () => {
       matches = ''
     }
     expect(matches.trim()).toBe('')
+  })
+
+  it('preserves saved blueprints across encodeWorkspaceForC1 -> decodeWorkspaceFromC1 -> migrateWorkspaceDoc -> applyBlueprintToPage', () => {
+    const pageId = DEFAULT_WORKSPACE_DOC.pages[0].id
+    const withBp = savePageAsBlueprint(DEFAULT_WORKSPACE_DOC, pageId, 'Roundtrip BP')
+    const wire = JSON.parse(JSON.stringify(encodeWorkspaceForC1(withBp)))
+    const decoded = decodeWorkspaceFromC1(wire)
+    expect(decoded).not.toBeNull()
+    const p = decoded as unknown as Record<string, unknown>
+    const pages = Array.isArray(p.pages) ? p.pages : []
+    const hydrated = migrateWorkspaceDoc({ ...p, pages })
+    expect(hydrated).not.toBeNull()
+    expect(hydrated!.blueprints).toHaveLength(1)
+    expect(hydrated!.blueprints![0].blocks.length).toBe(DEFAULT_WORKSPACE_DOC.pages[0].blocks.length)
+    const applied = applyBlueprintToPage(hydrated!, pageId, hydrated!.blueprints![0].id)
+    expect(applied.pages.find((pg) => pg.id === pageId)!.blocks.length).toBe(
+      DEFAULT_WORKSPACE_DOC.pages[0].blocks.length,
+    )
   })
 
   it('contains zero hex color literals in AgentProfileWidgets.tsx and studio.css', () => {

@@ -97,10 +97,9 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
       .then((res) => {
         const rawPayload = res?.result?.dashboard?.payload ?? res?.dashboard?.payload
         if (!active || !res?.available || !rawPayload) return
-        const p = rawPayload as Record<string, unknown>
-        const rawPages = Array.isArray(p.pages) ? (p.pages as Array<Record<string, unknown>>) : null
-        const decoded = decodeWorkspaceFromC1(p)
-        const pages = decoded ? decoded.pages : rawPages
+        const decoded = decodeWorkspaceFromC1(rawPayload)
+        const p = (decoded ?? rawPayload) as Record<string, unknown>
+        const pages = Array.isArray(p.pages) ? p.pages : []
         const migrated = migrateWorkspaceDoc({ ...p, pages })
         if (migrated) {
           setDocState(migrated)

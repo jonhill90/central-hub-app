@@ -105,24 +105,27 @@ def _compute_by_stage(
     run_id: str | None = None,
     slice_id: str | None = None,
 ) -> dict[str, dict[str, Any]]:
-    clauses: list[str] = []
-    args: list[str] = []
-    if run_id is not None:
-        clauses.append("run_id = ?")
-        args.append(run_id)
-    if wave_id is not None:
-        clauses.append("wave_id = ?")
-        args.append(wave_id)
-    if slice_id is not None:
-        clauses.append("slice_id = ?")
-        args.append(slice_id)
-    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    if hasattr(store, "list_spans"):
+        rows = store.list_spans(run_id=run_id, wave_id=wave_id, slice_id=slice_id)
+    else:
+        clauses: list[str] = []
+        args: list[str] = []
+        if run_id is not None:
+            clauses.append("run_id = ?")
+            args.append(run_id)
+        if wave_id is not None:
+            clauses.append("wave_id = ?")
+            args.append(wave_id)
+        if slice_id is not None:
+            clauses.append("slice_id = ?")
+            args.append(slice_id)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
 
-    with store._lock:
-        rows = store._conn.execute(
-            f"SELECT step_name, category, started_at, ended_at, duration_ms, status FROM step_timing_spans {where}",
-            args,
-        ).fetchall()
+        with store._lock:
+            rows = store._conn.execute(
+                f"SELECT step_name, category, started_at, ended_at, duration_ms, status FROM step_timing_spans {where}",
+                args,
+            ).fetchall()
 
     stage_buckets: dict[str, dict[str, Any]] = {}
     for stage in WAVE_STAGES:

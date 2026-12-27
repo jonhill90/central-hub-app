@@ -1,0 +1,66 @@
+{
+  "schema_version": "1",
+  "id": "openclaw",
+  "name": "OpenClaw",
+  "version": "1.0.0",
+  "license": "MIT",
+  "description": "Read-only OpenClaw harness integration for daemon health, channel status, and recent agent runs.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "http-loopback",
+      "method": "GET",
+      "path": "/health",
+      "expected_status": 200
+    },
+    "auth": {
+      "type": "bearer",
+      "url_env": "${OPENCLAW_GATEWAY_URL}",
+      "token": "${OPENCLAW_GATEWAY_TOKEN}"
+    },
+    "actions": [
+      {
+        "id": "openclaw_status",
+        "summary": "Check OpenClaw gateway health and connected channels (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "openclaw_runs",
+        "summary": "List recent OpenClaw execution runs and outcomes (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "openclaw-stats",
+      "primitive": "stat-strip",
+      "title": "OpenClaw Health"
+    },
+    {
+      "id": "openclaw-channels",
+      "primitive": "status-list",
+      "title": "Connected Channels"
+    },
+    {
+      "id": "openclaw-feed",
+      "primitive": "live-feed",
+      "title": "Recent Runs"
+    }
+  ],
+  "room": {
+    "slug": "openclaw"
+  },
+  "skill_path": "SKILL.md",
+  "deploy": {
+    "supported": false
+  },
+  "tags": [
+    "openclaw",
+    "harness",
+    "gateway",
+    "agents",
+    "foss"
+  ]
+}

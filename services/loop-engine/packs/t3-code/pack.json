@@ -1,0 +1,60 @@
+{
+  "schema_version": "1",
+  "id": "t3-code",
+  "name": "T3 Code",
+  "version": "1.0.0",
+  "license": "MIT",
+  "description": "Read-only T3 Code multi-agent control plane integration for server health, paired threads, and workflow status.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "cli",
+      "command": "t3",
+      "args": ["--version"],
+      "expected_exit_code": 0
+    },
+    "auth": {
+      "type": "local-cli-or-loopback",
+      "url_env": "${T3_SERVER_URL}"
+    },
+    "actions": [
+      {
+        "id": "t3_status",
+        "summary": "Check T3 Code CLI/service health and connected providers (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "t3_threads",
+        "summary": "List active T3 Code threads and workflow states (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "t3-stats",
+      "primitive": "stat-strip",
+      "title": "T3 Code Status"
+    },
+    {
+      "id": "t3-threads",
+      "primitive": "data-table",
+      "title": "Active Threads"
+    }
+  ],
+  "room": {
+    "slug": "t3-code"
+  },
+  "skill_path": "SKILL.md",
+  "deploy": {
+    "supported": false
+  },
+  "tags": [
+    "t3-code",
+    "control-plane",
+    "acp",
+    "threads",
+    "foss"
+  ]
+}

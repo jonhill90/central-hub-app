@@ -1,0 +1,73 @@
+{
+  "schema_version": "1",
+  "id": "antigravity",
+  "name": "Google Antigravity",
+  "version": "1.0.0",
+  "license": "MIT",
+  "description": "Read-only Google Antigravity integration using the official first-party agy CLI, ACP dispatch builder, and loopback Conversations HTTP+JSON API.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "http-loopback",
+      "method": "GET",
+      "path": "/v1/conversations",
+      "expected_status": 200
+    },
+    "auth": {
+      "type": "local-loopback-or-cli",
+      "conversations_url_env": "${AGY_CONVERSATIONS_URL}"
+    },
+    "actions": [
+      {
+        "id": "agy_status",
+        "summary": "Check local agy CLI availability, loopback Conversations API health, and scrubbed usage summary (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "agy_conversations",
+        "summary": "List conversations from the loopback Antigravity Conversations HTTP+JSON API (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "agy_usage",
+        "summary": "Run official agy usage CLI command and return secret- and email-scrubbed usage output (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "agy-stats",
+      "primitive": "stat-strip",
+      "title": "Antigravity Status"
+    },
+    {
+      "id": "agy-health",
+      "primitive": "status-list",
+      "title": "CLI & Loopback Health"
+    },
+    {
+      "id": "agy-conversations-table",
+      "primitive": "data-table",
+      "title": "Recent Conversations"
+    }
+  ],
+  "room": {
+    "slug": "antigravity"
+  },
+  "skill_path": "SKILL.md",
+  "deploy": {
+    "supported": false,
+    "optional": false,
+    "notes": "Connect Existing only: requires an already-installed official agy CLI or loopback Conversations API."
+  },
+  "tags": [
+    "antigravity",
+    "agy",
+    "acp",
+    "google-lens",
+    "harness",
+    "foss"
+  ]
+}

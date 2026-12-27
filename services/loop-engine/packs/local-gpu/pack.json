@@ -1,0 +1,61 @@
+{
+  "schema_version": "1",
+  "id": "local-gpu",
+  "name": "Local GPU Inference",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "description": "Read-only integration for an OpenAI-compatible local GPU inference endpoint (vLLM, llama.cpp, or Ollama) exposing models and health.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "http",
+      "method": "GET",
+      "path": "/v1/models",
+      "expected_status": 200
+    },
+    "auth": {
+      "type": "bearer",
+      "base_url_env": "${LOCAL_LLM_BASE_URL}",
+      "token": "${LOCAL_LLM_API_KEY}"
+    },
+    "actions": [
+      {
+        "id": "gpu_models",
+        "summary": "List loaded models on the local GPU inference server (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "gpu_health",
+        "summary": "Probe inference endpoint readiness and latency (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "gpu-stats",
+      "primitive": "stat-strip",
+      "title": "GPU Endpoint"
+    },
+    {
+      "id": "gpu-models",
+      "primitive": "data-table",
+      "title": "Loaded Models"
+    }
+  ],
+  "room": {
+    "slug": "local-gpu"
+  },
+  "skill_path": "SKILL.md",
+  "deploy": {
+    "supported": false
+  },
+  "tags": [
+    "gpu",
+    "llm",
+    "inference",
+    "openai-compatible",
+    "foss"
+  ]
+}

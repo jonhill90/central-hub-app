@@ -1,0 +1,68 @@
+{
+  "schema_version": "1",
+  "id": "docker",
+  "name": "Docker Engine",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "description": "Read-only Docker Engine integration for container inventory, health probes, and optional local compose deployment metadata.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "http-unix-or-tcp",
+      "method": "GET",
+      "path": "/_ping",
+      "expected_status": 200
+    },
+    "auth": {
+      "type": "socket-or-mtls",
+      "host_env": "${DOCKER_HOST}",
+      "tls_verify_env": "${DOCKER_TLS_VERIFY}"
+    },
+    "actions": [
+      {
+        "id": "list_containers",
+        "summary": "List running and stopped containers (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "inspect_container",
+        "summary": "Inspect container health and metadata (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "engine_info",
+        "summary": "Read Docker Engine version and resource summary (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "engine-stats",
+      "primitive": "stat-strip",
+      "title": "Engine Summary"
+    },
+    {
+      "id": "container-status",
+      "primitive": "status-list",
+      "title": "Containers"
+    }
+  ],
+  "room": {
+    "slug": "docker"
+  },
+  "skill_path": "SKILL.md",
+  "deploy": {
+    "supported": true,
+    "method": "compose",
+    "optional": true,
+    "notes": "Connect Existing is the default; optional local compose recipes may be attached here."
+  },
+  "tags": [
+    "docker",
+    "containers",
+    "infrastructure",
+    "foss"
+  ]
+}

@@ -375,7 +375,13 @@ def _rag_factory(args: argparse.Namespace) -> Callable[[], Any]:
 
 
 def _intake_factory(args: argparse.Namespace) -> Callable[[], Any]:
-    """serve's event-driven feature intake SQLite store, opened per request."""
+    """serve's event-driven feature intake store, on PostgreSQL when --pg-dsn-env is set, else SQLite."""
+    pg_dsn_env = getattr(args, "pg_dsn_env", None)
+    if pg_dsn_env:
+        dsn = _pg_dsn(pg_dsn_env)
+        from .pg_stores import PgIntakeStore
+
+        return lambda: PgIntakeStore(dsn, env_name=pg_dsn_env)
     from .intake import IntakeStore
 
     db_path = os.environ.get("LOOP_ENGINE_INTAKE_DB", "").strip()
@@ -385,7 +391,13 @@ def _intake_factory(args: argparse.Namespace) -> Callable[[], Any]:
 
 
 def _mastery_factory(args: argparse.Namespace) -> Callable[[], Any]:
-    """serve's automated tool mastery SQLite store, opened per request."""
+    """serve's automated tool mastery store, on PostgreSQL when --pg-dsn-env is set, else SQLite."""
+    pg_dsn_env = getattr(args, "pg_dsn_env", None)
+    if pg_dsn_env:
+        dsn = _pg_dsn(pg_dsn_env)
+        from .pg_stores import PgToolMasteryStore
+
+        return lambda: PgToolMasteryStore(dsn, env_name=pg_dsn_env)
     from .tool_mastery import ToolMasteryStore
 
     db_path = os.environ.get("LOOP_ENGINE_MASTERY_DB", "").strip()
@@ -395,7 +407,13 @@ def _mastery_factory(args: argparse.Namespace) -> Callable[[], Any]:
 
 
 def _trigger_bus(args: argparse.Namespace) -> Any:
-    """serve's SQLite-backed in-process event trigger bus (W27-S2)."""
+    """serve's in-process event trigger bus (W27-S2), on PostgreSQL when --pg-dsn-env is set, else SQLite."""
+    pg_dsn_env = getattr(args, "pg_dsn_env", None)
+    if pg_dsn_env:
+        dsn = _pg_dsn(pg_dsn_env)
+        from .pg_stores import PgTriggerBus
+
+        return PgTriggerBus(dsn, env_name=pg_dsn_env)
     import tempfile
     from .trigger_bus import TriggerBus
 
@@ -403,8 +421,16 @@ def _trigger_bus(args: argparse.Namespace) -> Any:
     if not db_path:
         db_path = getattr(args, "db", None) or os.path.join(tempfile.gettempdir(), "trigger_events.sqlite")
     return TriggerBus(db_path)
+
+
 def _box_score_factory(args: argparse.Namespace) -> Callable[[], Any]:
-    """serve's passive agent box score SQLite store, opened per request."""
+    """serve's passive agent box score store, on PostgreSQL when --pg-dsn-env is set, else SQLite."""
+    pg_dsn_env = getattr(args, "pg_dsn_env", None)
+    if pg_dsn_env:
+        dsn = _pg_dsn(pg_dsn_env)
+        from .pg_stores import PgBoxScoreStore
+
+        return lambda: PgBoxScoreStore(dsn, env_name=pg_dsn_env)
     import tempfile
 
     from .box_score import BoxScoreStore
@@ -416,7 +442,13 @@ def _box_score_factory(args: argparse.Namespace) -> Callable[[], Any]:
 
 
 def _step_timing_factory(args: argparse.Namespace) -> Callable[[], Any]:
-    """serve's step timing SQLite store, opened per request."""
+    """serve's step timing store, on PostgreSQL when --pg-dsn-env is set, else SQLite."""
+    pg_dsn_env = getattr(args, "pg_dsn_env", None)
+    if pg_dsn_env:
+        dsn = _pg_dsn(pg_dsn_env)
+        from .pg_stores import PgStepTimingStore
+
+        return lambda: PgStepTimingStore(dsn, env_name=pg_dsn_env)
     import tempfile
 
     from .step_timing import StepTimingStore
@@ -428,7 +460,13 @@ def _step_timing_factory(args: argparse.Namespace) -> Callable[[], Any]:
 
 
 def _pr_roti_factory(args: argparse.Namespace) -> Callable[[], Any]:
-    """serve's passive real-PR ROTI SQLite store, opened per request."""
+    """serve's passive real-PR ROTI store, on PostgreSQL when --pg-dsn-env is set, else SQLite."""
+    pg_dsn_env = getattr(args, "pg_dsn_env", None)
+    if pg_dsn_env:
+        dsn = _pg_dsn(pg_dsn_env)
+        from .pg_stores import PgPrRotiStore
+
+        return lambda: PgPrRotiStore(dsn, env_name=pg_dsn_env)
     import tempfile
 
     from .pr_roti import PrRotiStore
@@ -818,6 +856,8 @@ def _serve(args: argparse.Namespace) -> int:
             step_timing_factory=_step_timing_factory(args),
             pr_roti_factory=_pr_roti_factory(args),
             synergy_factory=_synergy_factory(args), mcp_token=mcp_token,
+            pg_dsn=_pg_dsn(args.pg_dsn_env) if getattr(args, "pg_dsn_env", None) else None,
+            pg_dsn_env=getattr(args, "pg_dsn_env", None),
         )
     except (_Usage, StartupError, CheckpointError) as exc:
         print(f"loop-engine serve: {exc}", file=sys.stderr)

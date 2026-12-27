@@ -1,0 +1,214 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://central-hub.example.test/schemas/pack.schema.json",
+  "title": "Dual-Unlock Integration Pack Manifest v1",
+  "description": "Declarative manifest for a Central Hub Dual-Unlock Integration Pack combining connector metadata, optional deployment metadata, room binding, and typed UI widget declarations.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "name",
+    "version",
+    "license",
+    "description",
+    "connector",
+    "widgets"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1",
+      "description": "Manifest schema version."
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,62}$",
+      "description": "Lowercase slug identifier matching the pack directory name."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "Human-readable display name."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$",
+      "description": "Semantic version string."
+    },
+    "license": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "OSI-approved SPDX license identifier."
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "description": "Short plain-English summary of what the pack integrates."
+    },
+    "connector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "probe", "auth", "actions"],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["connect-existing", "deploy-optional"],
+          "description": "Whether the pack only connects to an existing service or also offers optional deployment metadata."
+        },
+        "read_only": {
+          "type": "boolean",
+          "default": true,
+          "description": "Default safety posture for connector actions."
+        },
+        "probe": {
+          "type": "object",
+          "description": "Read-only connectivity probe specification."
+        },
+        "auth": {
+          "type": "object",
+          "description": "Authentication scheme metadata using env-var placeholders only (never literal secrets)."
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "summary": { "type": "string" },
+              "read_only": { "type": "boolean", "default": true }
+            }
+          },
+          "description": "Declared connector actions (read-only by default)."
+        }
+      }
+    },
+    "widgets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "primitive", "title"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          },
+          "primitive": {
+            "type": "string",
+            "enum": [
+              "stat-strip",
+              "status-list",
+              "data-table",
+              "log-stream",
+              "timeline",
+              "key-value",
+              "action-bar",
+              "live-feed"
+            ],
+            "description": "One of the 8 core Central Hub widget primitives."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "config": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "room": {
+      "type": "object",
+      "description": "Optional workspace room binding metadata."
+    },
+    "skill_path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "Relative path to the pack's SKILL.md guide."
+    },
+    "deploy": {
+      "type": "object",
+      "description": "Optional deployment recipe metadata slot."
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 48
+      }
+    },
+    "core_slot": {
+      "type": "string",
+      "enum": [
+        "compute-provider",
+        "screen-provider",
+        "browser-zone",
+        "identity-zone"
+      ],
+      "description": "Optional SPEC-0087 core agent-box slot binding."
+    },
+    "trust_zone": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Optional trust zone classification (e.g. zone-1-agent-box, zone-2-control-plane, zone-0-personal)."
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional 4 Core Slots capability bounds.",
+      "properties": {
+        "read_probe": { "type": "boolean", "default": true },
+        "widget_render": { "type": "boolean", "default": true },
+        "mcp_read_tool": { "type": "boolean", "default": false },
+        "infra_claim_pr": { "type": "boolean", "default": false }
+      }
+    },
+    "infra_claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target", "module_ref", "gitops_pr_only"],
+      "description": "Optional GitOps values-only infrastructure claim (Option A PR artifact; never mutates prod directly).",
+      "properties": {
+        "target": {
+          "type": "string",
+          "enum": ["c1-helm", "proxmox-vm", "vps-compose"]
+        },
+        "module_ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "values": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "gitops_pr_only": {
+          "type": "boolean",
+          "const": true
+        }
+      }
+    },
+    "paid_edition_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "checked_date"],
+      "description": "Optional STD-0006 verification that no paywalled open-core edition is required.",
+      "properties": {
+        "url": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "checked_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" }
+      }
+    },
+    "digest_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "Optional pinned SHA-256 digest of the pack manifest and SKILL.md."
+    }
+  }
+}

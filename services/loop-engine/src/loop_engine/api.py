@@ -302,6 +302,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import sys
 import threading
 import urllib.parse
@@ -440,6 +441,7 @@ from .ops_brief import (
     OpsBriefStore,
 )
 from .prompt_compiler import PromptCompilerInvalid, compile_prompt
+from .pg_stores import PgStoreFactory
 from .studio_api import StudioLayoutInvalid, StudioLayoutStore, StudioWidgetNotFound
 from .trigger_bus import TriggerBus, TriggerBusInvalid
 from .leases import LIST_MAX as LEASES_MAX
@@ -660,6 +662,43 @@ def _mcp_route_allowed(method: str, parts: list[str]) -> tuple[bool, bool]:
         return True, False
     if parts == ["api", "v1", "timings", "span"] and method == "POST":
         return True, True
+    # W49A: W44 hub-mcp control-plane routes (reads open to mcp token; writes require verified mcp:* actor)
+    if parts == ["api", "v1", "events", "emit"] and method == "POST":
+        return True, True
+    if parts == ["api", "v1", "events", "recent"] and method == "GET":
+        return True, False
+    if parts == ["api", "v1", "preferences"] and method == "GET":
+        return True, False
+    if parts == ["api", "v1", "preferences"] and method in ("POST", "PUT", "DELETE"):
+        return True, True
+    if len(parts) == 5 and parts[:3] == ["api", "v1", "preferences"] and parts[3] and parts[4] in ("retire", "restore") and method == "POST":
+        return True, True
+    if len(parts) >= 4 and parts[:4] == ["api", "v1", "decisions", "cards"]:
+        if method == "GET":
+            return True, False
+        if method in ("POST", "PUT", "PATCH", "DELETE"):
+            return True, True
+    if parts == ["api", "v1", "harnesses", "status"] and method == "GET":
+        return True, False
+    if parts == ["api", "v1", "harnesses", "dispatch"] and method == "POST":
+        return True, True
+    if len(parts) >= 3 and parts[:3] == ["api", "v1", "capability-gaps"]:
+        if method == "GET":
+            return True, False
+        if method in ("POST", "PUT", "PATCH", "DELETE"):
+            return True, True
+    if len(parts) in (5, 6) and parts[:3] == ["api", "v1", "boxes"] and parts[3] and parts[4] == "exec":
+        if method == "GET":
+            return True, False
+        if method == "POST":
+            return True, True
+    if parts == ["api", "v1", "telemetry", "spans"]:
+        if method == "GET":
+            return True, False
+        if method == "POST":
+            return True, True
+    if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[3] and parts[4] == "replay" and method == "GET":
+        return True, False
     return False, False
 
 
@@ -806,58 +845,79 @@ def make_handler(
     step_timing_factory: Callable[[], StepTimingStore] | None = None,
     pr_roti_factory: Callable[[], PrRotiStore] | None = None,
     pack_telemetry: PackTelemetryStore | None = None,
+    box_exec_runner: Callable[..., Any] | None = None,
+    pg_dsn: str | None = None,
+    pg_dsn_env: str | None = None,
 ) -> type:
     boxes = box_controller if box_controller is not None else BoxController()
     telemetry = pack_telemetry if pack_telemetry is not None else PackTelemetryStore()
-    prefs_holder: list[PreferencesStore] = []
+    _pg_env_name = pg_dsn_env or "LOOP_ENGINE_PG_DSN"
+    pg_stores = (
+        PgStoreFactory(pg_dsn=pg_dsn, env_name=_pg_env_name)
+        if pg_dsn is not None
+        else PgStoreFactory.from_env(env_name=_pg_env_name)
+    )
+    prefs_holder: list[Any] = []
     prefs_lock = threading.Lock()
 
-    def _prefs() -> PreferencesStore:
+    def _prefs() -> Any:
         if not prefs_holder:
             with prefs_lock:
                 if not prefs_holder:
-                    prefs_holder.append(PreferencesStore())
+                    prefs_holder.append(pg_stores.open("preferences"))
         return prefs_holder[0]
 
     w44_data_dir = Path(os.environ.get("LOOP_ENGINE_DATA_DIR", "/tmp/loop-engine-w44"))
     w44_lock = threading.Lock()
-    cap_gaps_holder: list[CapabilityGapStore] = []
-    box_exec_holder: list[BoxExecStore] = []
-    harness_events_holder: list[HarnessEventsStore] = []
-    default_step_timing_holder: list[StepTimingStore] = []
+    cap_gaps_holder: list[Any] = []
+    box_exec_holder: list[Any] = []
+    harness_events_holder: list[Any] = []
+    default_step_timing_holder: list[Any] = []
 
-    def _cap_gaps() -> CapabilityGapStore:
+    def _cap_gaps() -> Any:
         if not cap_gaps_holder:
             with w44_lock:
                 if not cap_gaps_holder:
-                    w44_data_dir.mkdir(parents=True, exist_ok=True)
-                    cap_gaps_holder.append(CapabilityGapStore(w44_data_dir / "capability_gaps.sqlite"))
+                    if not pg_stores.is_postgres:
+                        w44_data_dir.mkdir(parents=True, exist_ok=True)
+                    cap_gaps_holder.append(
+                        pg_stores.open("capability_gaps", sqlite_path=w44_data_dir / "capability_gaps.sqlite")
+                    )
         return cap_gaps_holder[0]
 
-    def _box_exec_store() -> BoxExecStore:
+    def _box_exec_store() -> Any:
         if not box_exec_holder:
             with w44_lock:
                 if not box_exec_holder:
-                    w44_data_dir.mkdir(parents=True, exist_ok=True)
-                    box_exec_holder.append(BoxExecStore(w44_data_dir / "box_exec_audit.sqlite"))
+                    if not pg_stores.is_postgres:
+                        w44_data_dir.mkdir(parents=True, exist_ok=True)
+                    box_exec_holder.append(
+                        pg_stores.open("box_exec", sqlite_path=w44_data_dir / "box_exec_audit.sqlite")
+                    )
         return box_exec_holder[0]
 
-    def _harness_events_store() -> HarnessEventsStore:
+    def _harness_events_store() -> Any:
         if not harness_events_holder:
             with w44_lock:
                 if not harness_events_holder:
-                    w44_data_dir.mkdir(parents=True, exist_ok=True)
-                    harness_events_holder.append(HarnessEventsStore(w44_data_dir / "harness_events.sqlite"))
+                    if not pg_stores.is_postgres:
+                        w44_data_dir.mkdir(parents=True, exist_ok=True)
+                    harness_events_holder.append(
+                        pg_stores.open("harness_events", sqlite_path=w44_data_dir / "harness_events.sqlite")
+                    )
         return harness_events_holder[0]
 
-    def _step_timing_store() -> StepTimingStore:
+    def _step_timing_store() -> Any:
         if step_timing_factory is not None:
             return step_timing_factory()
         if not default_step_timing_holder:
             with w44_lock:
                 if not default_step_timing_holder:
-                    w44_data_dir.mkdir(parents=True, exist_ok=True)
-                    default_step_timing_holder.append(StepTimingStore(w44_data_dir / "step_timings.sqlite"))
+                    if not pg_stores.is_postgres:
+                        w44_data_dir.mkdir(parents=True, exist_ok=True)
+                    default_step_timing_holder.append(
+                        pg_stores.open("step_timing", sqlite_path=w44_data_dir / "step_timings.sqlite")
+                    )
         return default_step_timing_holder[0]
     ttys = tty_sessions if tty_sessions is not None else TtySessions(boxes, store_factory=workbench_factory)  # off
     watch = watch_relay if watch_relay is not None else WatchRelay(boxes, mode=ttys.mode)
@@ -1138,9 +1198,11 @@ def make_handler(
                 if method == "GET":
                     return self._send(200, _prefs().list_decision_cards())
                 if method == "POST":
+                    actor = self._verified_actor()
                     body = self._body(WORKBENCH_MAX_BODY)
+                    payload = {**body, "actor": actor} if isinstance(body, dict) and actor else body
                     try:
-                        return self._send(200, _prefs().apply_decision_card(body))
+                        return self._send(200, _prefs().apply_decision_card(payload))
                     except KeyError as exc:
                         raise _Refused(404, str(exc)) from None
                     except ValueError as exc:
@@ -2344,7 +2406,7 @@ def make_handler(
         def _studio_room_layout(self, method: str, room_id: str, query: str) -> None:
             if query:
                 raise _Refused(400, "studio room layout path takes no query")
-            store = StudioLayoutStore()
+            store = pg_stores.open("studio_layout")
             try:
                 if method == "GET":
                     return self._send(200, store.list_widgets(room_id))
@@ -2558,11 +2620,55 @@ def make_handler(
                 if workbench_factory is None:
                     return None
                 try:
+                    from .box_live import get_box as _box_live_get_box
+
                     with contextlib.closing(workbench_factory()) as wb_store:
-                        box = wb_store.get_box(bid) if hasattr(wb_store, "get_box") else None
-                        return box
+                        try:
+                            box = _box_live_get_box(wb_store, bid)
+                            if box is not None:
+                                return box
+                        except BoxRefused:
+                            pass
+                        return wb_store.get_box(bid) if hasattr(wb_store, "get_box") else None
                 except Exception:
                     return None
+
+            def _active_box_runner(
+                bid: str,
+                argv: list[str],
+                timeout_seconds: float,
+                max_output_bytes: int,
+                cwd_val: str | None,
+            ) -> dict[str, Any]:
+                if box_exec_runner is not None:
+                    return dict(box_exec_runner(bid, argv, timeout_seconds, max_output_bytes, cwd_val))
+                if box_controller is None or workbench_factory is None:
+                    raise BoxExecForbidden(
+                        f"no sandbox runner attached for box {bid!r}; host execution is forbidden"
+                    )
+                with contextlib.closing(workbench_factory()) as wb_store:
+                    exec_res = boxes.exec(
+                        wb_store,
+                        bid,
+                        {"command": shlex.join(argv)},
+                        actor=actor,
+                    )
+                stdout_lines: list[str] = []
+                stderr_lines: list[str] = []
+                for ev in exec_res.get("events", []):
+                    if isinstance(ev, dict):
+                        kind = ev.get("kind")
+                        text = str(ev.get("text") or ev.get("line") or "")
+                        if kind == "stderr":
+                            stderr_lines.append(text)
+                        elif kind in ("stdout", "output"):
+                            stdout_lines.append(text)
+                return {
+                    "exit_code": exec_res.get("exit_code", 0),
+                    "stdout": "\n".join(stdout_lines),
+                    "stderr": "\n".join(stderr_lines),
+                    "timed_out": bool(exec_res.get("timed_out", False)),
+                }
 
             try:
                 result = execute_box_command(
@@ -2574,6 +2680,7 @@ def make_handler(
                     cwd=body.get("cwd"),
                     snapshot_ref=body.get("snapshot_ref"),
                     box_lookup=_lookup_box,
+                    runner=_active_box_runner if (box_exec_runner is not None or box_controller is not None) else None,
                     store=store,
                 )
             except BoxExecInvalid as exc:
@@ -2701,7 +2808,7 @@ def make_handler(
                 if rest == ["brief"]:
                     if method != "GET":
                         raise _Refused(405, "method not allowed")
-                    with contextlib.closing(OpsBriefStore()) as store:
+                    with contextlib.closing(pg_stores.open("ops_brief")) as store:
                         return self._send(200, store.build_brief())
 
                 if rest == ["candidates"]:
@@ -2710,12 +2817,12 @@ def make_handler(
                         limit_raw = params.get("limit", ["4"])[0]
                         if not re.fullmatch(r"[0-9]{1,9}", limit_raw) or int(limit_raw) < 1:
                             raise _Refused(400, "limit must be an integer >= 1")
-                        with contextlib.closing(OpsBriefStore()) as store:
+                        with contextlib.closing(pg_stores.open("ops_brief")) as store:
                             return self._send(200, store.list_candidates(limit=int(limit_raw)))
                     if method == "POST":
                         actor = self._workbench_actor()
                         body = self._body(limit=MAX_BODY)
-                        with contextlib.closing(OpsBriefStore()) as store:
+                        with contextlib.closing(pg_stores.open("ops_brief")) as store:
                             result = store.ingest_candidate(body, actor=actor)
                         return self._send(201, result)
                     raise _Refused(405, "method not allowed")
@@ -2726,7 +2833,7 @@ def make_handler(
                     actor = self._workbench_actor()
                     body = self._body(limit=MAX_BODY)
                     candidate_id = urllib.parse.unquote(rest[1])
-                    with contextlib.closing(OpsBriefStore()) as store:
+                    with contextlib.closing(pg_stores.open("ops_brief")) as store:
                         result = store.decide_candidate(
                             candidate_id,
                             str(body.get("decision", "")),
@@ -2740,7 +2847,7 @@ def make_handler(
                         raise _Refused(405, "method not allowed")
                     actor = self._workbench_actor()
                     body = self._body(limit=MAX_BODY)
-                    with contextlib.closing(OpsBriefStore()) as store:
+                    with contextlib.closing(pg_stores.open("ops_brief")) as store:
                         result = store.dispatch_action(
                             str(body.get("action", "")),
                             params=body.get("params") if isinstance(body.get("params"), dict) else None,
@@ -3869,6 +3976,9 @@ def make_server(
     box_score_factory: Callable[[], BoxScoreStore] | None = None,
     step_timing_factory: Callable[[], StepTimingStore] | None = None,
     pr_roti_factory: Callable[[], PrRotiStore] | None = None,
+    box_exec_runner: Callable[..., Any] | None = None,
+    pg_dsn: str | None = None,
+    pg_dsn_env: str | None = None,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
@@ -3900,7 +4010,10 @@ def make_server(
                      connector_executor, scheduler, tty_sessions, watch_relay, marketplace_import,
                      signals_factory, signal_transport, signal_system1, synergy_factory, mcp_token, intake_factory,
                      mastery_factory, trigger_bus,
-                     box_score_factory, step_timing_factory, pr_roti_factory),
+                     box_score_factory, step_timing_factory, pr_roti_factory,
+                     box_exec_runner=box_exec_runner,
+                     pg_dsn=pg_dsn,
+                     pg_dsn_env=pg_dsn_env),
     )
     server.daemon_threads = True
     return server

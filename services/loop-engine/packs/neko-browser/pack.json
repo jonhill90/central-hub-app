@@ -1,0 +1,60 @@
+{
+  "schema_version": "1",
+  "id": "neko-browser",
+  "name": "Neko Browser",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "description": "Strict-FOSS self-hosted virtual browser screen provider (m1k1o/neko, Apache-2.0) for zone-1 agent-box WebRTC sessions.",
+  "core_slot": "screen-provider",
+  "trust_zone": "zone-1-agent-box",
+  "connector": {
+    "mode": "deploy-optional",
+    "read_only": true,
+    "probe": {
+      "type": "http",
+      "env_url": "NEKO_URL",
+      "path": "/health",
+      "expected_status": 200
+    },
+    "auth": {
+      "type": "token",
+      "token": "${NEKO_API_TOKEN}"
+    },
+    "actions": [
+      {
+        "id": "neko_status",
+        "summary": "Check Neko WebRTC browser endpoint health (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "neko-status",
+      "primitive": "status-list",
+      "title": "Neko Browser Screen"
+    },
+    {
+      "id": "neko-stats",
+      "primitive": "stat-strip",
+      "title": "Browser Session Metrics"
+    }
+  ],
+  "room": {
+    "slug": "screens"
+  },
+  "deploy": {
+    "supported": true,
+    "method": "docker-compose",
+    "optional": true,
+    "notes": "Set NEKO_URL to probe a running m1k1o/neko instance."
+  },
+  "tags": [
+    "neko",
+    "webrtc",
+    "browser",
+    "screen-provider",
+    "zone-1-agent-box",
+    "foss"
+  ]
+}

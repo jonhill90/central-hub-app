@@ -474,7 +474,7 @@ class JWTVerifier:
 
 METADATA_PATH = "/.well-known/oauth-protected-resource"
 # RFC 9728 metadata for an OIDC sign-in: what a client may ask the issuer for. Never the JWKS URL or CA bundle.
-SCOPES_SUPPORTED = ("openid", "profile", "email")
+SCOPES_SUPPORTED = ("openid", "profile", "email", "offline_access")
 # A Host header value: a DNS name or IPv4 address, or a bracketed IPv6 address, and an optional port. Nothing else.
 _HOST_RE = re.compile(r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*"
                       r"|\[[0-9A-Fa-f:.]{2,45}\])(?::[0-9]{1,5})?")

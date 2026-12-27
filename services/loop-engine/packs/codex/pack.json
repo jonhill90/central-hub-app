@@ -1,0 +1,60 @@
+{
+  "schema_version": "1",
+  "id": "codex",
+  "name": "Codex CLI",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "description": "Read-only adapter manifest for the official codex CLI harness: binary availability, version probe, and review capability metadata.",
+  "connector": {
+    "mode": "connect-existing",
+    "read_only": true,
+    "probe": {
+      "type": "cli",
+      "command": "codex",
+      "args": ["--version"],
+      "expected_exit_code": 0
+    },
+    "auth": {
+      "type": "official-cli-session",
+      "binary_env": "${CODEX_CLI_BIN}"
+    },
+    "actions": [
+      {
+        "id": "codex_status",
+        "summary": "Check official codex CLI availability and version (read-only).",
+        "read_only": true
+      },
+      {
+        "id": "codex_capabilities",
+        "summary": "Report documented codex CLI flags and sandbox modes (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "codex-stats",
+      "primitive": "stat-strip",
+      "title": "Codex CLI Status"
+    },
+    {
+      "id": "codex-meta",
+      "primitive": "key-value",
+      "title": "Adapter Metadata"
+    }
+  ],
+  "room": {
+    "slug": "codex"
+  },
+  "skill_path": "SKILL.md",
+  "deploy": {
+    "supported": false
+  },
+  "tags": [
+    "codex",
+    "cli",
+    "harness",
+    "verifier",
+    "foss"
+  ]
+}

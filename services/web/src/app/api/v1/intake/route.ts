@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { loadConfig } from '@/lib/auth/config'
 import { SESSION_COOKIE } from '@/lib/auth/guard'
 import {
   REASONS,
@@ -38,12 +39,24 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (!sameOrigin(req.headers, req.url, env)) {
       throw new Refused(403, 'forbidden_cross_origin')
     }
-    const session = sessionFrom(cookieValue(req.headers, SESSION_COOKIE), env)
-    if (!session) {
-      throw new Refused(401, 'sign_in_required')
+    const authCfg = loadConfig(env)
+    let isLoopbackHost = false
+    try {
+      const host = new URL(req.url).hostname.toLowerCase()
+      isLoopbackHost = host === '127.0.0.1' || host === 'localhost' || host === '::1'
+    } catch {
+      isLoopbackHost = false
     }
-    if (!isAdmin(session, env)) {
-      throw new Refused(403, 'forbidden_admin_required')
+    const explicitLocalNoAuth =
+      env.HUB_AUTH_MODE?.trim() === 'loopback-none' || env.HUB_AUTH?.trim() === 'off'
+    if (!(explicitLocalNoAuth && authCfg.mode === 'off' && isLoopbackHost)) {
+      const session = sessionFrom(cookieValue(req.headers, SESSION_COOKIE), env)
+      if (!session) {
+        throw new Refused(401, 'sign_in_required')
+      }
+      if (!isAdmin(session, env)) {
+        throw new Refused(403, 'forbidden_admin_required')
+      }
     }
     let parsed: unknown
     try {

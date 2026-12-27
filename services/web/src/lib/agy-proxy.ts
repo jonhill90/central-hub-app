@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { loadConfig } from './auth/config'
 import { SESSION_COOKIE } from './auth/guard'
 import {
   REASONS,
@@ -12,7 +13,7 @@ import {
   sessionFrom,
 } from './loop-control'
 
-const TIMEOUT_MS = 3000
+const TIMEOUT_MS = 8000
 const TELEMETRY_STR_MAX = 240
 export const AGY_JOB_ID_RE = /^hj-[0-9a-f]{8,64}$/
 
@@ -212,12 +213,25 @@ export async function proxyAgyPostConversation(req: Request) {
     if (!sameOrigin(req.headers, req.url, env)) {
       throw new Refused(403, 'forbidden_cross_origin')
     }
-    const session = sessionFrom(cookieValue(req.headers, SESSION_COOKIE), env)
-    if (!session) {
-      throw new Refused(401, 'sign_in_required')
+    const authCfg = loadConfig(env)
+    let isLoopbackHost = false
+    try {
+      const host = new URL(req.url).hostname.toLowerCase()
+      isLoopbackHost = host === '127.0.0.1' || host === 'localhost' || host === '::1'
+    } catch {
+      isLoopbackHost = false
     }
-    if (!isAdmin(session, env)) {
-      throw new Refused(403, 'forbidden_admin_required')
+    const explicitLocalNoAuth =
+      env.HUB_AUTH_MODE?.trim() === 'loopback-none' || env.HUB_AUTH?.trim() === 'off'
+    const isLoopbackNone = explicitLocalNoAuth && authCfg.mode === 'off' && isLoopbackHost
+    if (!isLoopbackNone) {
+      const session = sessionFrom(cookieValue(req.headers, SESSION_COOKIE), env)
+      if (!session) {
+        throw new Refused(401, 'sign_in_required')
+      }
+      if (!isAdmin(session, env)) {
+        throw new Refused(403, 'forbidden_admin_required')
+      }
     }
     const contentType = (req.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
     if (contentType !== 'application/json') {

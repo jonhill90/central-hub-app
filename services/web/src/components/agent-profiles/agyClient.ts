@@ -208,3 +208,66 @@ export async function compilePromptWithApi(
     }
   }
 }
+
+export interface AgyTurnResult {
+  dispatched: boolean
+  status?: 'completed' | 'failed' | 'cancelled' | 'running'
+  jobId?: string
+  reply?: string
+  error?: string
+}
+
+export async function dispatchAgyTurn(
+  prompt: string,
+  onQueued?: (jobId: string) => void,
+  fetcher: typeof fetch = fetch,
+): Promise<AgyTurnResult> {
+  try {
+    const dispatchRes = await fetcher('/api/v1/harnesses/agy/conversations', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Central-Hub-Action': '1',
+      },
+      body: JSON.stringify({ prompt }),
+    })
+    if (!dispatchRes.ok) return { dispatched: false }
+    const dispatched = (await dispatchRes.json()) as {
+      job_id?: string
+      job?: { job_id?: string }
+      result_text?: string
+    }
+    if (typeof dispatched.result_text === 'string' && dispatched.result_text.trim()) {
+      return { dispatched: true, status: 'completed', reply: dispatched.result_text.trim() }
+    }
+    const jobId = dispatched.job_id || dispatched.job?.job_id
+    if (!jobId) return { dispatched: false }
+    onQueued?.(jobId)
+    const deadline = Date.now() + 60_000
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 800))
+      const pollRes = await fetcher(`/api/v1/harnesses/agy/jobs/${encodeURIComponent(jobId)}`, {
+        cache: 'no-store',
+      })
+      if (!pollRes.ok) break
+      const polled = (await pollRes.json()) as {
+        status?: string
+        result_text?: string
+        error_text?: string
+        job?: { status?: string; result_text?: string; error_text?: string }
+      }
+      const st = polled.status || polled.job?.status
+      const reply = polled.result_text ?? polled.job?.result_text
+      const err = polled.error_text ?? polled.job?.error_text
+      if (st === 'completed') {
+        return { dispatched: true, status: 'completed', jobId, reply: (reply || 'Completed').trim() }
+      }
+      if (st === 'failed' || st === 'cancelled') {
+        return { dispatched: true, status: st, jobId, error: err || 'worker error' }
+      }
+    }
+    return { dispatched: true, status: 'running', jobId }
+  } catch {
+    return { dispatched: false }
+  }
+}

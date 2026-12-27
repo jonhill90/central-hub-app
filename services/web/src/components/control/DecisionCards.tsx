@@ -24,12 +24,13 @@ export interface DecisionCardItem {
 
 function normalizeOption(raw: unknown, fallbackLabel: string): DecisionOption {
   const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+  const tradeoffs = r.tradeoffs && typeof r.tradeoffs === 'object' ? (r.tradeoffs as Record<string, unknown>) : {}
   return {
     label: String(r.label ?? fallbackLabel),
     summary: String(r.summary ?? r.description ?? ''),
-    cost: String(r.cost ?? '—'),
-    risk: String(r.risk ?? '—'),
-    speed: String(r.speed ?? '—'),
+    cost: String(tradeoffs.cost ?? r.cost ?? '—'),
+    risk: String(tradeoffs.risk ?? r.risk ?? '—'),
+    speed: String(tradeoffs.speed ?? r.speed ?? '—'),
   }
 }
 
@@ -50,7 +51,7 @@ export function normalizeDecisionCard(raw: unknown): DecisionCardItem | null {
   return {
     id,
     title: String(r.title ?? id),
-    question: String(r.question ?? r.summary ?? ''),
+    question: String(r.context ?? r.question ?? r.summary ?? ''),
     option_a: normalizeOption(r.option_a ?? r.a, 'Option A'),
     option_b: normalizeOption(r.option_b ?? r.b, 'Option B'),
     status,

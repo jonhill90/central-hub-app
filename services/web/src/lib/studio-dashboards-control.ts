@@ -13,6 +13,7 @@
 //    rebuilt to the contract's fields, each checked, else 502 `loop_api_bad_response`.
 //
 // A refusal is the app's own sentence for loop-engine's status, never loop-engine's text. Every answer is no-store.
+import { loadConfig } from './auth/config'
 import { SESSION_COOKIE } from './auth/guard'
 import { Refused, call, callDeps, configured, cookieValue, isAdmin, sameOrigin, sessionFrom, type Answer, type Deps } from './loop-control'
 import { ACTOR_HEADER, LEFT_KEY, WB_REASONS, changeActor, isObj, looksLikeAKey } from './workbench-control'
@@ -137,9 +138,22 @@ export async function dashboardsRequest(req: Request, op: DashboardOp, id: strin
       throw new Refused(503, 'loop_control_not_configured')
     }
     if (write && !sameOrigin(req.headers, req.url, env)) throw new Refused(403, 'forbidden_cross_origin')
-    const session = sessionFrom(cookieValue(req.headers, SESSION_COOKIE), env, deps.now)
+    const authCfg = loadConfig(env)
+    let isLoopbackHost = false
+    try {
+      const host = new URL(req.url).hostname.toLowerCase()
+      isLoopbackHost = host === '127.0.0.1' || host === 'localhost' || host === '::1'
+    } catch {
+      isLoopbackHost = false
+    }
+    const explicitLocalNoAuth =
+      env.HUB_AUTH_MODE?.trim() === 'loopback-none' || env.HUB_AUTH?.trim() === 'off'
+    const isLocalLoopback = explicitLocalNoAuth && authCfg.mode === 'off' && isLoopbackHost
+    const session = isLocalLoopback
+      ? { sub: 'local-operator', name: 'local-operator', groups: ['lab-admins'], exp: Math.floor(Date.now() / 1000) + 3600 }
+      : sessionFrom(cookieValue(req.headers, SESSION_COOKIE), env, deps.now)
     if (!session) throw new Refused(401, 'sign_in_required')
-    if (write && !isAdmin(session, env)) throw new Refused(403, 'forbidden_admin_required')
+    if (write && !isLocalLoopback && !isAdmin(session, env)) throw new Refused(403, 'forbidden_admin_required')
     if (new URL(req.url).search) bad('the dashboard paths take no query')
     const dashboardId = op === 'list' ? null : checkDashboardId(id)
     const path = '/workbench/studio/dashboards' + (dashboardId ? `/${dashboardId}` : '')

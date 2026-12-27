@@ -135,14 +135,24 @@ def test_build_agy_command_allowlist_and_injection_rejection():
     )
     assert argv == [
         "agy",
-        "-p",
         "--output-format",
         "stream-json",
         "--model",
         "gemini-2.5-flash",
+        "--print=Summarize status",
     ]
-    assert stdin_text == "Summarize status"
+    assert stdin_text is None
     assert validated_cwd == "/workspace/repo"
+
+    acp_argv, acp_stdin, acp_cwd = agy_adapter.build_agy_invocation(
+        prompt="Summarize status",
+        model="gemini-2.5-flash",
+        cwd="/workspace/repo",
+        acp=True,
+    )
+    assert acp_argv == ["agy", "acp", "--model", "gemini-2.5-flash"]
+    assert acp_stdin == "Summarize status"
+    assert acp_cwd == "/workspace/repo"
 
     with pytest.raises(ValueError, match="disallowed agy flag"):
         agy_adapter.build_agy_command(extra_flags={"--unsafe-exec": "true"})
@@ -178,6 +188,12 @@ def test_extract_stream_json_text_and_harness_worker_antigravity():
     assert agy_adapter.extract_stream_json_text(ndjson) == "Final answer"
     assert agy_adapter.extract_stream_json_text("plain stdout text") == "plain stdout text"
 
+    live_ndjson = '\n'.join([
+        json.dumps({"event": "step_update", "step_update": {"step_type": "agent_response", "text_delta": "W40_LIVE_OK"}}),
+        json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "W40_LIVE_OK\n"}}),
+    ])
+    assert agy_adapter.extract_stream_json_text(live_ndjson) == "W40_LIVE_OK"
+
     argv, stdin_text = harness_worker.build_harness_invocation(
         harness_worker.DEFAULT_TEMPLATE,
         "antigravity",
@@ -186,13 +202,13 @@ def test_extract_stream_json_text_and_harness_worker_antigravity():
     )
     assert argv == [
         "agy",
-        "-p",
         "--output-format",
         "stream-json",
         "--model",
         "gemini-2.5-flash",
+        "--print=Check status",
     ]
-    assert stdin_text == "Check status"
+    assert stdin_text is None
 
 
 def test_verifier_regressions_url_userinfo_redirect_and_bad_status():

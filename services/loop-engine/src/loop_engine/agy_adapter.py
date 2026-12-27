@@ -377,9 +377,7 @@ def build_agy_command(
     if acp:
         argv.append("acp")
     elif stream_json:
-        argv.extend(["-p", "--output-format", "stream-json"])
-    elif prompt is not None:
-        argv.append("-p")
+        argv.extend(["--output-format", "stream-json"])
 
     if model is not None:
         argv.extend(["--model", _validate_model(model)])
@@ -392,6 +390,11 @@ def build_agy_command(
             if flag in _BOOLEAN_CLI_FLAGS:
                 raise ValueError(f"boolean flag {flag} does not accept a value")
             argv.extend([flag, _validate_flag_value(flag, val)])
+
+    if not acp and prompt is not None:
+        argv.append(f"--print={_validate_prompt(prompt)}")
+    elif not acp and stream_json:
+        argv.extend(["--input-format", "stream-json"])
 
     return argv
 
@@ -408,14 +411,15 @@ def build_agy_invocation(
     """Return ``(argv, stdin_text, validated_cwd)`` for safe ``subprocess.Popen(..., cwd=..., shell=False)``."""
     validated_cwd = validate_cwd(cwd) if cwd is not None else None
     argv = build_agy_command(
-        prompt=prompt,
+        prompt=prompt if not acp else None,
         model=model,
         cwd=None,
         acp=acp,
         stream_json=stream_json,
         extra_flags=extra_flags,
     )
-    return argv, prompt, validated_cwd
+    stdin_text = prompt if acp else None
+    return argv, stdin_text, validated_cwd
 
 
 def extract_stream_json_text(stdout: str) -> str:
@@ -442,8 +446,17 @@ def extract_stream_json_text(stdout: str) -> str:
         if not isinstance(event, dict):
             continue
         saw_json = True
-        if isinstance(event.get("result"), str) and event["result"].strip():
-            result_text = event["result"].strip()
+        step_update = event.get("step_update")
+        if isinstance(step_update, dict):
+            delta = step_update.get("text_delta")
+            if isinstance(delta, str) and delta:
+                texts.append(delta)
+                continue
+        res_field = event.get("result")
+        if isinstance(res_field, dict) and isinstance(res_field.get("response"), str) and res_field["response"].strip():
+            result_text = res_field["response"].strip()
+        elif isinstance(res_field, str) and res_field.strip():
+            result_text = res_field.strip()
         elif isinstance(event.get("text"), str) and event["text"].strip():
             texts.append(event["text"])
         elif isinstance(event.get("content"), str) and event["content"].strip():

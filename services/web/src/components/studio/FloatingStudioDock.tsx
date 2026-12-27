@@ -44,6 +44,7 @@ import {
 import type { PackWidgetGroup } from '@/lib/studio-presets'
 import { usePackWidgetsCatalog } from './PackWidgetBlock'
 import { useHubWorkspace } from './HubWorkspaceProvider'
+import { dispatchAgyTurn } from '@/components/agent-profiles/agyClient'
 import { PREFERENCES_UPDATED_EVENT } from '@/components/control/TasteConstraintDeck'
 
 export type DockDrawTool = 'pen' | 'circle' | 'rect' | 'arrow'
@@ -792,6 +793,26 @@ export function FloatingStudioDock({
       }
       setBusy(false)
       return
+    }
+
+    // Live agy workstation bridge dispatch (SPEC-0104): when an antigravity worker is online,
+    // dispatch via agyClient.dispatchAgyTurn and render the live reply inline.
+    if (agyStatus.available) {
+      const turn = await dispatchAgyTurn(payload.prompt, (jobId) => {
+        setNotice(`Waiting for live agy reply (${jobId})…`)
+      })
+      if (turn.dispatched) {
+        if (turn.status === 'completed') {
+          setNotice(`agy reply: ${(turn.reply || 'Completed').slice(0, 240)}`)
+          setPrompt('')
+        } else if (turn.status === 'failed' || turn.status === 'cancelled') {
+          setNotice(`agy ${turn.status}: ${(turn.error || 'worker error').slice(0, 180)}`)
+        } else {
+          setNotice(`agy job ${turn.jobId} still running — check Harness status.`)
+        }
+        setBusy(false)
+        return
+      }
     }
 
     // Deeper code/visual edit beyond deterministic layout ops:

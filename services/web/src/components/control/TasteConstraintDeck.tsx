@@ -124,11 +124,34 @@ export function TasteConstraintDeck() {
         return
       }
       const raw = (await res.json()) as Record<string, unknown>
-      const rawList = Array.isArray(raw.items)
-        ? raw.items
-        : Array.isArray(raw.preferences)
-          ? raw.preferences
-          : []
+      const bucketed: unknown[] = []
+      if (Array.isArray(raw.likes)) {
+        for (const item of raw.likes) {
+          if (item && typeof item === 'object') bucketed.push({ ...(item as Record<string, unknown>), bucket: 'like', status: 'active' })
+        }
+      }
+      if (Array.isArray(raw.dislikes)) {
+        for (const item of raw.dislikes) {
+          if (item && typeof item === 'object') bucketed.push({ ...(item as Record<string, unknown>), bucket: 'dislike', status: 'active' })
+        }
+      }
+      if (Array.isArray(raw.active_constraints)) {
+        for (const item of raw.active_constraints) {
+          if (item && typeof item === 'object') bucketed.push({ ...(item as Record<string, unknown>), bucket: 'constraint', status: 'active' })
+        }
+      }
+      if (Array.isArray(raw.retired_constraints)) {
+        for (const item of raw.retired_constraints) {
+          if (item && typeof item === 'object') bucketed.push({ ...(item as Record<string, unknown>), bucket: 'constraint', status: 'retired' })
+        }
+      }
+      const rawList = bucketed.length > 0
+        ? bucketed
+        : Array.isArray(raw.items)
+          ? raw.items
+          : Array.isArray(raw.preferences)
+            ? raw.preferences
+            : []
       const normalized = rawList
         .map(normalizePreferenceItem)
         .filter((x): x is PreferenceItem => x !== null)
@@ -173,9 +196,15 @@ export function TasteConstraintDeck() {
           'X-Central-Hub-Action': '1',
         },
         body: JSON.stringify({
-          bucket: newBucket,
+          bucket:
+            newBucket === 'like'
+              ? 'likes'
+              : newBucket === 'dislike'
+                ? 'dislikes'
+                : 'active_constraints',
           text,
-          scope: newScope.trim() || undefined,
+          rule: text,
+          scope: newScope.trim() || 'global',
         }),
       })
       if (!res.ok) {
@@ -184,7 +213,6 @@ export function TasteConstraintDeck() {
         setNewText('')
         setNewScope('')
         await loadPreferences()
-        window.dispatchEvent(new CustomEvent(PREFERENCES_UPDATED_EVENT))
       }
     } catch {
       setOfflineNote('Preferences endpoint unreachable.')
@@ -206,7 +234,6 @@ export function TasteConstraintDeck() {
       })
       if (res.ok) {
         await loadPreferences()
-        window.dispatchEvent(new CustomEvent(PREFERENCES_UPDATED_EVENT))
       } else {
         setOfflineNote(`Could not retire item (HTTP ${res.status}).`)
       }
@@ -230,7 +257,6 @@ export function TasteConstraintDeck() {
       })
       if (res.ok) {
         await loadPreferences()
-        window.dispatchEvent(new CustomEvent(PREFERENCES_UPDATED_EVENT))
       } else {
         setOfflineNote(`Could not restore item (HTTP ${res.status}).`)
       }

@@ -455,7 +455,6 @@ export function AgentProfileView({ c, sections = [], raw, footnote }: AgentProfi
                     })
                 }}
                 aria-pressed={paused}
-                aria-pressed={paused}
               >
                 {paused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}
                 <span>{stopState === 'paused' ? 'Resume' : paused ? 'Access' : 'Pause'}</span>

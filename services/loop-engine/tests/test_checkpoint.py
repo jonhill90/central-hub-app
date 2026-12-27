@@ -222,7 +222,7 @@ def test_sqlite_tables_match_the_postgres_schema_file(store):
         "intake_events", "intake_items", "loop_decision_cards", "loop_preferences",
         "ops_brief_candidates", "ops_brief_edges", "ops_brief_nodes", "pr_roti_records",
         "run_receipts", "step_timing_spans", "studio_room_history", "studio_room_layouts",
-        "tool_mastery_cards", "trigger_events",
+        "tool_mastery_cards", "trigger_events", "x_radar_items",
     }
     assert set(pg) == {
         "runs", "steps", "events", "steer_inbox", "usage_ledger", "rag_documents", "rag_chunks", "rag_retrievals",

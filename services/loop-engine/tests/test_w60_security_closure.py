@@ -559,6 +559,8 @@ def test_entrypoint_rewritten_http_proxy_e2e_with_box_egress_proxy(tmp_path: Pat
         tokens,
         environ={ALLOWED_HOSTS_ENV: "127.0.0.1"},
         upstream_headers={"127.0.0.1": {"Authorization": "Bearer brokered-upstream-token"}},
+        allowed_connect_ports=frozenset({upstream_port}),
+        allowed_http_ports=frozenset({upstream_port}),
     )
     proxy = BoxEgressProxyServer(("127.0.0.1", 0), config)
     proxy_port = proxy.server_address[1]

@@ -15,7 +15,7 @@ import {
   POST as postTakeover,
   DELETE as deleteTakeover,
 } from '@/app/api/v1/screens/[tileId]/takeover/route'
-import { buildAgentProfileData } from '@/components/agent-profiles/AgentProfileData'
+import { buildAgentProfileData, inferRunVerdict } from '@/components/agent-profiles/AgentProfileData'
 import { VisualGraphAuthor } from '@/components/VisualGraphAuthor'
 import { AgentAccessTab } from '@/components/agent-profiles/AgentAccessTab'
 
@@ -153,6 +153,25 @@ describe('W61-S1b F-13, F-14, F-04 UI, PackWidgetBlock & emergency-stop honesty'
     expect(slice).toContain('/api/v1/runs?limit=10')
     expect(slice).not.toContain('/api/v1/radar/x')
     expect(slice).toContain('No live runs yet.')
+    expect(slice).toContain('run.graph_id || run.graph')
+    expect(slice).toContain("run.dry_run === true ? 'dry-run' : run.dry_run === false ? 'live-run' : 'unknown'")
+
+    const mapStart = src.indexOf('function mapRunStatus')
+    const mapSlice = src.slice(mapStart, start)
+    expect(mapSlice).toContain("'delivered'")
+    expect(mapSlice).toContain("'passed'")
+    expect(mapSlice).toContain("'ok'")
+  })
+
+  it('infers verdicts safely with exact match first and failure keywords before pass keywords', () => {
+    expect(inferRunVerdict('failed to pass')).toBe('FAIL')
+    expect(inferRunVerdict('aborted after pass')).toBe('FAIL')
+    expect(inferRunVerdict('DELIVERED')).toBe('PASS')
+    expect(inferRunVerdict('passed')).toBe('PASS')
+    expect(inferRunVerdict('ok')).toBe('PASS')
+    expect(inferRunVerdict('ran job xyz')).toBe('UNMEASURED')
+    expect(inferRunVerdict('summary note', 'DELIVERED')).toBe('PASS')
+    expect(inferRunVerdict('summary note', 'BLOCKED')).toBe('FAIL')
   })
 
   it('eliminates Live-mode mock leaks and derives UNMEASURED verdict in AgentProfileData', () => {

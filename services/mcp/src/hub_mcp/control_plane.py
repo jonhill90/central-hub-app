@@ -30,7 +30,7 @@ TOOLS = (
 )
 
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
-_TOPIC_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+_TOPIC_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _PREF_ACTIONS = frozenset({"create", "update", "upsert", "retire"})
 LIMIT_MAX = 200
@@ -61,7 +61,7 @@ def events_emit(
 
     def check() -> None:
         if not isinstance(topic, str) or not _TOPIC_RE.fullmatch(topic.strip()):
-            raise ValueError("topic must match [A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
+            raise ValueError("topic must match ^[a-z0-9][a-z0-9._-]{0,63}$")
         _check_nonempty(summary, "summary", 500)
         _check_nonempty(source, "source", 64)
         if payload is not None and not isinstance(payload, dict):
@@ -85,7 +85,7 @@ def events_recent(limit: int = 20, topic: str | None = None) -> dict:
     def check() -> None:
         _check_limit(limit)
         if topic is not None and (not isinstance(topic, str) or not _TOPIC_RE.fullmatch(topic.strip())):
-            raise ValueError("topic must match [A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
+            raise ValueError("topic must match ^[a-z0-9][a-z0-9._-]{0,63}$")
 
     def build() -> tuple[str, None]:
         query: dict[str, str] = {"limit": str(limit)}

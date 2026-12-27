@@ -793,6 +793,45 @@ const SAMPLE_TODAY = Date.UTC(2026, 11, 25)
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const DAY_MS = 86_400_000
 
+export function inferRunVerdict(text: string, exactStatus?: string): RunHistoryItem['verdict'] {
+  const exact = (exactStatus ?? text).trim().toLowerCase()
+  if (
+    exact === 'pass' ||
+    exact === 'passed' ||
+    exact === 'succeeded' ||
+    exact === 'completed' ||
+    exact === 'delivered' ||
+    exact === 'done' ||
+    exact === 'ok'
+  ) {
+    return 'PASS'
+  }
+  if (
+    exact === 'fail' ||
+    exact === 'failed' ||
+    exact === 'abort' ||
+    exact === 'aborted' ||
+    exact === 'error' ||
+    exact === 'block' ||
+    exact === 'blocked' ||
+    exact === 'cancel' ||
+    exact === 'cancelled' ||
+    exact === 'canceled' ||
+    exact === 'reject' ||
+    exact === 'rejected'
+  ) {
+    return 'FAIL'
+  }
+  const lowered = text.toLowerCase()
+  if (/\b(fail|failed|failing|abort|aborted|error|errored|block|blocked|cancel|cancelled|canceled|reject|rejected)\b/.test(lowered)) {
+    return 'FAIL'
+  }
+  if (/\b(pass|passed|deliver|delivered|succeeded|completed|done|ok)\b/.test(lowered)) {
+    return 'PASS'
+  }
+  return 'UNMEASURED'
+}
+
 function buildContributions(total: number, lastWeek: number, streakDays: number): ContributionData {
   const days = 52 * 7
   const todayDow = new Date(SAMPLE_TODAY).getUTCDay()
@@ -1264,12 +1303,7 @@ export function buildAgentProfileData(
     .filter((a) => a.kind === 'run')
     .slice(0, 6)
     .map((a, idx) => {
-      const lowered = `${a.title} ${a.detail ?? ''}`.toLowerCase()
-      const derivedVerdict: RunHistoryItem['verdict'] = /\b(pass|passed|succeeded|done)\b/.test(lowered)
-        ? 'PASS'
-        : /\b(fail|failed|error|aborted)\b/.test(lowered)
-          ? 'FAIL'
-          : 'UNMEASURED'
+      const derivedVerdict = inferRunVerdict(`${a.title} ${a.detail ?? ''}`)
       return {
         id: `live-run-${idx}`,
         runKey: `loop-run:live-${idx + 1}`,

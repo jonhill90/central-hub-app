@@ -431,10 +431,12 @@ class Dispatcher:
         def create(store: CheckpointStore) -> None:
             if store.get_run(run_id) is not None:
                 raise DispatchRefused(409, "the run already exists")
+            clean_owner = agent_id.strip() if isinstance(agent_id, str) and agent_id.strip() else None
             try:
                 store.create_run(run_id, data["graph"], graph_sha256(data), inputs, changed_files, dry_run=dry_run,
                                  **({"parent_run_id": parent_run_id} if parent_run_id else {}),
-                                 **({"actor": actor} if actor else {}))
+                                 **({"actor": actor} if actor else {}),
+                                 **({"owner_agent_id": clean_owner} if clean_owner else {}))
             except CheckpointError:
                 if store.get_run(run_id) is not None:
                     raise DispatchRefused(409, "the run already exists") from None
@@ -464,9 +466,19 @@ class Dispatcher:
         `dry_run` it resumes as it started (spec 0040); a run is never resumed in the other mode (409)."""
         if set(body) - {"dry_run"}:
             raise DispatchRefused(400, 'the body is {} or {"dry_run": true|false}')
+        owner_agent_id: str | None = None
         with contextlib.closing(self.store_factory()) as store:
             run = _resumable(store, run_id)
-        self._check_governance(run.inputs)
+            with contextlib.suppress(CheckpointError, AttributeError):
+                for ev in store.events(run_id):
+                    if ev.get("kind") == "created":
+                        body_ev = ev.get("body")
+                        if isinstance(body_ev, dict):
+                            raw_owner = body_ev.get("owner_agent_id")
+                            if isinstance(raw_owner, str) and raw_owner.strip():
+                                owner_agent_id = raw_owner.strip()
+                                break
+        self._check_governance(run.inputs, agent_id=owner_agent_id)
         dry_run = body.get("dry_run", run.dry_run)
         if dry_run is True and not run.dry_run:
             raise DispatchRefused(409, "cannot resume a live run as a dry run", {"reason": "live_run_dry_resume"})
@@ -477,7 +489,7 @@ class Dispatcher:
         data = self.graph_for(run.graph_sha256)
         if data is None:
             raise DispatchRefused(409, "no graph in --graphs-dir is the one the run started from")
-        self._check_governance(run.inputs, graph_data=data)
+        self._check_governance(run.inputs, agent_id=owner_agent_id, graph_data=data)
         executors, artifacts = self._bindings(data, dry_run, run_id=run_id)
         self._launch(run_id, data, executors, artifacts, lambda store: _resumable(store, run_id), adopt=False,
                      resume_actor=actor)

@@ -342,6 +342,38 @@ def test_scheduler_allows_full_32_inputs_without_overflow(tmp_path: Path) -> Non
     assert res["status"] == "RUNNING"
     dispatcher.join(5.0)
 
+    # Owner agent_id persisted in created event (not inside 32-key inputs)
+    with CheckpointStore(cp_path) as cp:
+        run_rec = cp.get_run(res["run_id"])
+        assert run_rec is not None
+        assert len(run_rec.inputs) == MAX_INPUTS
+        assert "agent_id" not in run_rec.inputs
+        created_events = [e for e in cp.events(res["run_id"]) if e["kind"] == "created"]
+        assert len(created_events) == 1
+        assert created_events[0]["body"].get("owner_agent_id") == "agent-32"
+        # Create a resumable FAILED run with 32 inputs and owner_agent_id to verify resume() governance
+        resume_id = "w61-resume-owner-check"
+        cp.create_run(
+            resume_id,
+            run_rec.graph_id,
+            run_rec.graph_sha256,
+            full_inputs,
+            dry_run=True,
+            owner_agent_id="agent-32",
+        )
+        cp.set_run_status(resume_id, "FAILED", None, None, None)
+
+    gov = AgentGovernanceStore(gov_path)
+    try:
+        gov.set_stop_state("agent-32", "quarantined", actor="tester")
+    finally:
+        gov.close()
+
+    with pytest.raises(DispatchRefused) as exc_info:
+        dispatcher.resume(resume_id, {})
+    assert exc_info.value.status == 409
+    assert exc_info.value.extra.get("agent_id") == "agent-32"
+
 
 # --- F-02: Writable authored graphs dir ---
 
@@ -521,6 +553,16 @@ def test_events_compat_and_screen_takeovers_api(monkeypatch: pytest.MonkeyPatch,
         event_types = {ev["event_type"] for ev in recent["events"]}
         assert "screen.takeover.acquired" in event_types
         assert "screen.takeover.released" in event_types
+
+        # Verify screen takeover audit events persisted in harness_events store (F-12)
+        st_he, he_body = _http_json(
+            base_url, "GET", "/api/v1/workbench/harness/events?harness=loop-engine&limit=20"
+        )
+        assert st_he == 200
+        takeover_events = [ev for ev in he_body["events"] if ev["event_type"] == "screen_takeover"]
+        actions = {ev["metadata"]["action"] for ev in takeover_events if isinstance(ev.get("metadata"), dict)}
+        assert "acquired" in actions
+        assert "released" in actions
     finally:
         server.shutdown()
         server.server_close()

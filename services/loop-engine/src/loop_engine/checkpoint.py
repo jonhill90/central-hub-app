@@ -480,6 +480,7 @@ class CheckpointStore:
         dry_run: bool = True,
         parent_run_id: str | None = None,
         actor: str | None = None,
+        owner_agent_id: str | None = None,
     ) -> RunRecord:
         _check_new_run(run_id, graph_sha256, inputs, changed_files, dry_run)
         _check_parent(run_id, parent_run_id)
@@ -495,6 +496,8 @@ class CheckpointStore:
                 created_body: dict[str, Any] = {"graph_id": graph_id, "graph_sha256": graph_sha256}
                 if actor:
                     created_body["actor"] = actor
+                if isinstance(owner_agent_id, str) and owner_agent_id.strip():
+                    created_body["owner_agent_id"] = owner_agent_id.strip()
                 self._event(run_id, "created", created_body)
         except sqlite3.IntegrityError as exc:
             raise CheckpointError(f"run {run_id!r} already exists") from exc

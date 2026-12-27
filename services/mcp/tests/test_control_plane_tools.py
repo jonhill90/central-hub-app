@@ -27,8 +27,8 @@ def test_control_plane_routes_and_auth_flags(monkeypatch):
 
     monkeypatch.setattr(loop_control, "_control", fake_control)
 
-    control_plane.events_emit("wave/update", "W44 started", {"wave": 44}, source="agy")
-    control_plane.events_recent(limit=10, topic="wave/update")
+    control_plane.events_emit("wave.update", "W44 started", {"wave": 44}, source="agy")
+    control_plane.events_recent(limit=10, topic="wave.update")
     control_plane.preferences_list()
     control_plane.preferences_update("update", preference_id="p-1", payload={"value": "concise"})
     control_plane.preferences_update("retire", preference_id="p-1")
@@ -39,8 +39,8 @@ def test_control_plane_routes_and_auth_flags(monkeypatch):
     control_plane.capability_gap_report("box_exec", "Need remote exec", source_harness="codex", suggested_solution="Add wrapper")
 
     assert calls == [
-        ("/api/v1/events/emit", {"event_type": "wave/update", "payload": {"wave": 44, "summary": "W44 started", "source": "agy"}}, True),
-        ("/api/v1/events/recent?limit=10&event_type=wave%2Fupdate", None, False),
+        ("/api/v1/events/emit", {"event_type": "wave.update", "payload": {"wave": 44, "summary": "W44 started", "source": "agy"}}, True),
+        ("/api/v1/events/recent?limit=10&event_type=wave.update", None, False),
         ("/api/v1/preferences", None, False),
         ("/api/v1/preferences", {"value": "concise", "id": "p-1"}, True),
         ("/api/v1/preferences/p-1/retire", {}, True),
@@ -72,6 +72,14 @@ def test_validation_errors(monkeypatch):
     monkeypatch.setattr(loop_control, "_control", lambda check, pb, admin=True: check())
     with pytest.raises(ValueError):
         control_plane.events_emit("bad topic with spaces", "ok")
+    with pytest.raises(ValueError):
+        control_plane.events_emit("Wave.Update", "uppercase rejected")
+    with pytest.raises(ValueError):
+        control_plane.events_emit("wave:update", "colon rejected")
+    with pytest.raises(ValueError):
+        control_plane.events_emit("wave/update", "slash rejected")
+    with pytest.raises(ValueError):
+        control_plane.events_recent(limit=10, topic="Wave:Update")
     with pytest.raises(ValueError):
         control_plane.preferences_update("retire", preference_id=None)
     with pytest.raises(ValueError):

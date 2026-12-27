@@ -3288,9 +3288,10 @@ def make_handler(
                 try:
                     _harness_events_store().record_event(
                         {
-                            "event_type": "screen.takeover.acquired",
-                            "harness": "screens",
-                            "payload": record,
+                            "event_type": "screen_takeover",
+                            "harness": "loop-engine",
+                            "summary": f"screen takeover acquired on {tile_id}",
+                            "metadata": {**record, "action": "acquired"},
                         },
                         actor=actor,
                     )
@@ -3308,9 +3309,10 @@ def make_handler(
                 try:
                     _harness_events_store().record_event(
                         {
-                            "event_type": "screen.takeover.released",
-                            "harness": "screens",
-                            "payload": payload,
+                            "event_type": "screen_takeover",
+                            "harness": "loop-engine",
+                            "summary": f"screen takeover released on {tile_id}",
+                            "metadata": {**payload, "action": "released"},
                         },
                         actor=actor,
                     )

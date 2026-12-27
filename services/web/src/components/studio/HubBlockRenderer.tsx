@@ -106,6 +106,7 @@ interface LiveRunSummary {
   id?: string
   run_id?: string
   graph?: string
+  graph_id?: string
   status?: string
   started_at?: string
   updated_at?: string
@@ -115,7 +116,17 @@ interface LiveRunSummary {
 
 function mapRunStatus(status?: string): AgentTraceNode['status'] {
   const s = (status || '').toLowerCase()
-  if (s === 'done' || s === 'succeeded' || s === 'completed' || s === 'pass') return 'completed'
+  if (
+    s === 'delivered' ||
+    s === 'done' ||
+    s === 'succeeded' ||
+    s === 'completed' ||
+    s === 'passed' ||
+    s === 'pass' ||
+    s === 'ok'
+  ) {
+    return 'completed'
+  }
   if (s === 'failed' || s === 'error' || s === 'aborted') return 'failed'
   return 'running'
 }
@@ -146,14 +157,17 @@ function LiveAgentTraceWidget({ title }: { title: string }) {
               : []
         const mapped: AgentTraceNode[] = items.map((run, idx) => {
           const runId = run.run_id || run.id || `run-${idx + 1}`
+          const graphLabel = run.graph_id || run.graph
+          const role =
+            run.dry_run === true ? 'dry-run' : run.dry_run === false ? 'live-run' : 'unknown'
           return {
             id: runId,
-            label: run.graph ? `${run.graph} (${runId})` : runId,
-            role: run.dry_run ? 'dry-run' : 'live-run',
+            label: graphLabel ? `${graphLabel} (${runId})` : runId,
+            role,
             status: mapRunStatus(run.status),
             timestamp: run.updated_at || run.started_at || run.created_at,
             toolName: 'loop_run',
-            toolArgs: JSON.stringify({ status: run.status || 'unknown', dry_run: Boolean(run.dry_run) }),
+            toolArgs: JSON.stringify({ status: run.status || 'unknown', dry_run: run.dry_run ?? null }),
           }
         })
         setNodes(mapped)

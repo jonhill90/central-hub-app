@@ -150,7 +150,8 @@ class BrokeredEgressConfig:
     box_tokens: BoxTokens
     allowed_hosts: frozenset[str] = field(default_factory=frozenset)
     upstream_headers: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
-    allowed_connect_ports: frozenset[int] = field(default_factory=lambda: frozenset({80, 443}))
+    allowed_connect_ports: frozenset[int] = field(default_factory=lambda: frozenset({443}))
+    allowed_http_ports: frozenset[int] = field(default_factory=lambda: frozenset({80, 443}))
     timeout: float = DEFAULT_TIMEOUT
     max_body_bytes: int = MAX_BODY_BYTES
 
@@ -179,6 +180,7 @@ class BrokeredEgressConfig:
         *,
         upstream_headers: Mapping[str, Mapping[str, str]] | None = None,
         allowed_connect_ports: frozenset[int] | None = None,
+        allowed_http_ports: frozenset[int] | None = None,
         timeout: float = DEFAULT_TIMEOUT,
         max_body_bytes: int = MAX_BODY_BYTES,
     ) -> BrokeredEgressConfig:
@@ -198,6 +200,8 @@ class BrokeredEgressConfig:
         }
         if allowed_connect_ports is not None:
             kwargs["allowed_connect_ports"] = allowed_connect_ports
+        if allowed_http_ports is not None:
+            kwargs["allowed_http_ports"] = allowed_http_ports
         return cls(**kwargs)
 
     def is_host_allowed(self, host: str) -> bool:
@@ -344,7 +348,7 @@ class BoxEgressHandler(BaseHTTPRequestHandler):
             return
         if not self._check_allowlist(host, claims):
             return
-        if port not in self._config.allowed_connect_ports and host not in ("127.0.0.1", "localhost", "::1"):
+        if port not in self._config.allowed_connect_ports:
             self._send_json(403, {"error": "connect_port_not_allowed", "port": port})
             return
         try:
@@ -395,7 +399,7 @@ class BoxEgressHandler(BaseHTTPRequestHandler):
             return
 
         port = split.port or (443 if scheme == "https" else 80)
-        if port not in self._config.allowed_connect_ports and host not in LOOPBACK_HOSTS:
+        if port not in self._config.allowed_http_ports:
             self._send_json(403, {"error": "connect_port_not_allowed", "port": port})
             return
         target_path = split.path or "/"

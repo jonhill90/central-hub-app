@@ -7,7 +7,9 @@ core set of 15 high-frequency tools (<= 18).
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
+import inspect
 import os
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -119,6 +121,20 @@ def unregister_tools_changed_listener(listener: ToolsChangedListener) -> None:
         _tools_changed_listeners.remove(listener)
 
 
+def _dispatch_session_notify(session: Any) -> None:
+    sender = getattr(session, "send_tool_list_changed", None)
+    if not callable(sender):
+        return
+    res = sender()
+    if inspect.isawaitable(res):
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            asyncio.run(res)
+        else:
+            loop.create_task(res)
+
+
 def notify_tools_list_changed(reason: str = "packs_updated") -> dict[str, Any]:
     """Build and dispatch an MCP ``notifications/tools/list_changed`` notification."""
     payload: dict[str, Any] = {
@@ -129,9 +145,27 @@ def notify_tools_list_changed(reason: str = "packs_updated") -> dict[str, Any]:
     for listener in list(_tools_changed_listeners):
         listener(payload)
     for session in list(_active_sessions):
+        _dispatch_session_notify(session)
+    return payload
+
+
+async def notify_tools_list_changed_async(reason: str = "packs_updated") -> dict[str, Any]:
+    """Async variant that awaits every active MCP session's ``send_tool_list_changed()``."""
+    payload: dict[str, Any] = {
+        "jsonrpc": "2.0",
+        "method": "notifications/tools/list_changed",
+        "params": {"reason": reason},
+    }
+    for listener in list(_tools_changed_listeners):
+        res = listener(payload)
+        if inspect.isawaitable(res):
+            await res
+    for session in list(_active_sessions):
         sender = getattr(session, "send_tool_list_changed", None)
         if callable(sender):
-            sender()
+            res = sender()
+            if inspect.isawaitable(res):
+                await res
     return payload
 
 

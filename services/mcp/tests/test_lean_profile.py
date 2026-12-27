@@ -67,3 +67,17 @@ def test_tools_list_changed_notification_emission() -> None:
         assert received == [note]
     finally:
         profile.unregister_tools_changed_listener(listener)
+
+
+def test_tools_list_changed_awaits_async_mcp_session() -> None:
+    from unittest.mock import AsyncMock
+
+    session = AsyncMock()
+    profile.register_mcp_session(session)
+    try:
+        profile.notify_tools_list_changed("pack_added")
+        assert session.send_tool_list_changed.await_count == 1
+        asyncio.run(profile.notify_tools_list_changed_async("pack_removed"))
+        assert session.send_tool_list_changed.await_count == 2
+    finally:
+        profile.unregister_mcp_session(session)

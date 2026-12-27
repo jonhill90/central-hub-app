@@ -830,8 +830,15 @@ def register_canary_subscriber(
                     match = next((b for b in buckets if b.get("config_hash") == config_hash), None)
                     if match is not None:
                         sample_size = int(match.get("sample_size") or 0)
-                        pass_rate = float(match.get("pass_rate") or 0.0)
-                        passed = sample_size >= 1 and pass_rate >= 0.5
+                        ci_ok = int(match.get("first_pass_ci_count") or 0)
+                        ver_ok = int(match.get("verifier_pass_count") or 0)
+                        passed = (
+                            sample_size >= 1
+                            and ci_ok >= 1
+                            and ver_ok >= 1
+                            and (ci_ok / sample_size) >= 0.5
+                            and (ver_ok / sample_size) >= 0.5
+                        )
                     else:
                         passed = False
 

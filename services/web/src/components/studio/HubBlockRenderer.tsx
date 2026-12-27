@@ -71,6 +71,17 @@ import {
 import { useHubWorkspace } from './HubWorkspaceProvider'
 import { AgentSheetForge } from './AgentSheetForge'
 import { PackWidgetBlock } from './PackWidgetBlock'
+import {
+  DecisionCardsWidget,
+  DictionaryWidget,
+  NowStripWidget,
+  OpsBriefWidget,
+  ScreensWallWidget,
+  SpeedrunWidget,
+  SubagentChatWidget,
+  TasteConstraintDeckWidget,
+  TechTreeWidget,
+} from './LiveFeatureWidgets'
 
 export const STUDIO_BLOCK_DRAG_MIME = 'application/x-central-hub-studio-item'
 
@@ -1995,6 +2006,33 @@ export function HubBlockRenderer({
         </div>,
       )
     }
+
+    case 'OpsBrief':
+      return wrap(<OpsBriefWidget title={String(p.title || 'Ops Brief')} />)
+
+    case 'Speedrun':
+      return wrap(<SpeedrunWidget title={String(p.title || 'Speedrun')} />)
+
+    case 'TechTree':
+      return wrap(<TechTreeWidget title={String(p.title || 'Tech Tree')} />)
+
+    case 'NowStrip':
+      return wrap(<NowStripWidget />)
+
+    case 'TasteConstraintDeck':
+      return wrap(<TasteConstraintDeckWidget />)
+
+    case 'DecisionCards':
+      return wrap(<DecisionCardsWidget />)
+
+    case 'SubagentChat':
+      return wrap(<SubagentChatWidget title={String(p.title || 'Subagent Chat')} />)
+
+    case 'ScreensWall':
+      return wrap(<ScreensWallWidget title={String(p.title || 'Screens Wall')} />)
+
+    case 'Dictionary':
+      return wrap(<DictionaryWidget title={String(p.title || 'Dictionary')} />)
 
     case 'pack-widget':
       return wrap(

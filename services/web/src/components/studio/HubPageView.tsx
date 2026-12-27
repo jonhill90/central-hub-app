@@ -4,6 +4,7 @@ import { LayoutDashboard, Pencil, Plus, Trash2 } from 'lucide-react'
 import { LOCAL_ONLY, SYNC_LABELS, initialSync, type StudioSync } from '@/lib/studio-dashboards'
 import type { TinkerLiveData } from '@/lib/tinker-data'
 import { HubBlockRenderer } from './HubBlockRenderer'
+import { HubInlineWidgetGrid } from './HubInlineWidgetGrid'
 import { useHubWorkspace } from './HubWorkspaceProvider'
 import { NowStrip } from '@/components/control/NowStrip'
 import { TasteConstraintDeck } from '@/components/control/TasteConstraintDeck'
@@ -23,7 +24,7 @@ export function HubPageView({
   /** Rendered at the start of the dashboard toolbar's right side (the /studio view switcher). */
   headerExtra?: ReactNode
 }) {
-  const { doc, setDoc, openStudio, setStudioPageId } = useHubWorkspace()
+  const { doc, setDoc, studioOpen, studioSuspended, openStudio, setStudioPageId } = useHubWorkspace()
   const syncState = initialSync(sync)
   const [activeDashId, setActiveDashId] = useState(pageId)
   const [creating, setCreating] = useState(false)
@@ -188,9 +189,13 @@ export function HubPageView({
               }}
             />
           )}
-          {page.blocks.map((block) => (
-            <HubBlockRenderer key={block.id} block={block} liveData={liveData} />
-          ))}
+          {studioOpen && !studioSuspended ? (
+            <HubInlineWidgetGrid page={page} liveData={liveData} editable />
+          ) : (
+            page.blocks.map((block) => (
+              <HubBlockRenderer key={block.id} block={block} liveData={liveData} />
+            ))
+          )}
           {!showDashboardTabs && (
             <section
               id="control-surface"

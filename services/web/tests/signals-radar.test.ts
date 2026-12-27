@@ -31,7 +31,7 @@ import {
   type SignalsView,
 } from '@/lib/signals-control'
 import { DEFAULT_NAV_ITEMS, HUB_ICON_NAMES, findMostSpecificNavItem } from '@/lib/hub-workspace-doc'
-import { HUB_ICONS } from '@/components/studio/HubSelfEditor'
+import { HUB_ICONS } from '@/components/studio/hub-icons'
 import { SIDEBAR_ICONS } from '@/components/CleanSidebarNav'
 import { SignalsRadar } from '@/components/SignalsRadar'
 import { GET as listSignalsRoute } from '@/app/api/v1/workbench/signals/route'

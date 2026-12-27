@@ -227,3 +227,31 @@
 .hub-pick-highlight { outline: 2px solid var(--accent) !important; outline-offset: 2px !important; cursor: crosshair !important; }
 .hub-screen-draw-overlay { position: fixed; inset: 0; z-index: 940; pointer-events: auto; cursor: crosshair; background: transparent; }
 .hub-screen-draw-svg { width: 100%; height: 100%; display: block; touch-action: none; }
+
+/* D-0028 / SPEC-0105: Owner-approved right-docked Studio Widget Catalog Drawer (closed by default) & inline widget grid. */
+.hub-right-widget-drawer { position: fixed; right: 0; top: 56px; bottom: 0; width: min(380px, 92vw); z-index: 60; display: flex; flex-direction: column; border-left: 1px solid var(--border-strong); background: var(--surface); box-shadow: -8px 0 28px color-mix(in srgb, var(--bg) 65%, transparent); }
+.hub-rwd-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+.hub-rwd-search { display: flex; align-items: center; gap: 8px; margin: 10px 14px 6px; padding: 6px 10px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface-subtle); }
+.hub-rwd-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font-size: 12px; outline: none; }
+.hub-rwd-cats { display: flex; flex-wrap: wrap; gap: 5px; padding: 6px 14px 10px; border-bottom: 1px solid var(--border-subtle); }
+.hub-rwd-notice { margin: 8px 14px 0; padding: 6px 10px; border-radius: var(--radius); border: 1px solid var(--accent); background: var(--accent-soft); color: var(--text); font-size: 11.5px; font-weight: 500; }
+.hub-rwd-body { flex: 1; overflow-y: auto; padding: 10px 14px 20px; display: flex; flex-direction: column; gap: 14px; }
+.hub-rwd-section { display: flex; flex-direction: column; gap: 6px; }
+.hub-rwd-section-title { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.hub-rwd-list { display: flex; flex-direction: column; gap: 6px; }
+.hub-rwd-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface-subtle); text-align: left; cursor: pointer; transition: border-color .12s ease, background .12s ease; }
+.hub-rwd-item:hover { border-color: var(--accent); background: var(--raised); }
+.hub-rwd-badge { font-size: 9.5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); background: var(--surface); white-space: nowrap; }
+
+.hub-inline-grid { display: flex; flex-direction: column; gap: 12px; width: 100%; }
+.hub-inline-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-radius: var(--radius); border: 1px solid var(--accent); background: var(--surface); }
+.hub-inline-pill { font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-subtle); color: var(--text); }
+.hub-inline-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 28px 18px; border-radius: var(--radius); border: 1px dashed var(--border-strong); background: var(--surface-subtle); text-align: center; }
+.hub-inline-grid-surface { width: 100%; min-height: 120px; }
+.hub-inline-card-wrap { display: flex; flex-direction: column; border-radius: var(--radius); border: 1px dashed var(--accent); background: var(--surface); overflow: hidden; }
+.hub-inline-card-chrome { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; border-bottom: 1px solid var(--border-subtle); background: var(--surface-subtle); }
+.hub-inline-drag-handle { display: inline-flex; align-items: center; gap: 5px; min-width: 0; flex: 1; cursor: grab; color: var(--muted); }
+.hub-inline-drag-handle:active { cursor: grabbing; }
+.hub-inline-config { display: flex; align-items: flex-end; gap: 8px; padding: 8px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-subtle); }
+.hub-inline-card-body { flex: 1; overflow: auto; padding: 8px; }
+

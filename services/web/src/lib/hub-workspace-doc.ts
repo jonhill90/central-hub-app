@@ -37,6 +37,15 @@ export type HubBlockType =
   | 'AgentProfileBuilder'
   | 'DrawingCanvas'
   | 'MarkdownNote'
+  | 'OpsBrief'
+  | 'Speedrun'
+  | 'TechTree'
+  | 'NowStrip'
+  | 'TasteConstraintDeck'
+  | 'DecisionCards'
+  | 'SubagentChat'
+  | 'ScreensWall'
+  | 'Dictionary'
   | 'pack-widget'
 
 export const PACK_WIDGET_KINDS = [
@@ -150,7 +159,7 @@ export const HUB_ICON_NAMES = [
 export interface BlockCatalogEntry {
   type: HubBlockType
   label: string
-  category: 'Layout' | 'Data & BI' | 'X-Motion & Agents' | 'Drawings & Notes'
+  category: 'Layout' | 'Live Features' | 'Data & BI' | 'X-Motion & Agents' | 'Drawings & Notes'
   desc: string
   defaultProps: Record<string, string | number>
   defaultSlots?: HubBlock[][]
@@ -326,6 +335,69 @@ export const BLOCK_CATALOG: BlockCatalogEntry[] = [
       body: 'Every block, column, and sidebar drawer on this page is owned by Central Hub JSON — zero vendor lock-in.',
       tone: 'neutral',
     },
+  },
+  {
+    type: 'OpsBrief',
+    label: 'Ops Brief',
+    category: 'Live Features',
+    desc: 'Live operational brief and alerts from /api/v1/ops/brief',
+    defaultProps: { title: 'Ops Brief', colSpan: 6 },
+  },
+  {
+    type: 'Speedrun',
+    label: 'Speedrun',
+    category: 'Live Features',
+    desc: 'Active splits and needs-you counts from /api/v1/speedrun',
+    defaultProps: { title: 'Speedrun', colSpan: 6 },
+  },
+  {
+    type: 'TechTree',
+    label: 'Tech Tree',
+    category: 'Live Features',
+    desc: 'Platform milestones and unlocks from /api/v1/tech-tree',
+    defaultProps: { title: 'Tech Tree', colSpan: 6 },
+  },
+  {
+    type: 'NowStrip',
+    label: 'Now Strip',
+    category: 'Live Features',
+    desc: 'Live wave status, prod parity, and pending owner unblocks',
+    defaultProps: { title: 'Now Strip', colSpan: 12 },
+  },
+  {
+    type: 'TasteConstraintDeck',
+    label: 'Taste & Constraints',
+    category: 'Live Features',
+    desc: 'Git-backed likes, dislikes, and active rules with 1-click prune',
+    defaultProps: { title: 'Taste & Constraints', colSpan: 6 },
+  },
+  {
+    type: 'DecisionCards',
+    label: 'Decision Cards',
+    category: 'Live Features',
+    desc: 'Visual A/B decision cards with Approve A / Approve B / Reject',
+    defaultProps: { title: 'Decision Cards', colSpan: 6 },
+  },
+  {
+    type: 'SubagentChat',
+    label: 'Subagent Chat',
+    category: 'Live Features',
+    desc: 'Live subagent chat feed from /api/v1/chat/subagents',
+    defaultProps: { title: 'Subagent Chat', colSpan: 6 },
+  },
+  {
+    type: 'ScreensWall',
+    label: 'Screens Wall',
+    category: 'Live Features',
+    desc: 'Attached remote screen probes from /api/v1/screens/wall',
+    defaultProps: { title: 'Screens Wall', colSpan: 6 },
+  },
+  {
+    type: 'Dictionary',
+    label: 'Dictionary',
+    category: 'Live Features',
+    desc: 'Searchable visual dictionary from /api/v1/dictionary',
+    defaultProps: { title: 'Dictionary', colSpan: 6 },
   },
   {
     type: 'pack-widget',
@@ -969,6 +1041,25 @@ export function resolveStudioPageIdForPath(
   }
 
   return pages.find((p) => p.id === 'home' || p.kind === 'home')?.id ?? fallbackId
+}
+
+/** True for fixed Meta-Platform foundation pages that stay locked outside Studio editing (D-0028). */
+export function isFixedMetaPlatformPath(path: string): boolean {
+  const clean = normalizePathname(path)
+  return (
+    clean === '/profile' ||
+    clean.startsWith('/profile/') ||
+    clean === '/developer' ||
+    clean.startsWith('/developer/') ||
+    clean === '/connect' ||
+    clean.startsWith('/connect/') ||
+    clean === '/setup' ||
+    clean.startsWith('/setup/') ||
+    clean === '/login' ||
+    clean.startsWith('/login/') ||
+    clean === '/auth' ||
+    clean.startsWith('/auth/')
+  )
 }
 
 /** True for the pathnames that already render a native HubPageDoc (`/`, `/studio`, `/p/[slug]`). */

@@ -30,7 +30,7 @@ import { messageFromThreadRow, readLocalThreads, type LocalChatThread } from '@/
 import { messageOut } from '@/lib/workbench-chat'
 import { ACTION_CODES } from '@/lib/workbench-control'
 import { approvalErrorText } from '@/components/ApprovalQueue'
-import { HUB_ICONS } from '@/components/studio/HubSelfEditor'
+import { HUB_ICONS } from '@/components/studio/hub-icons'
 import { TinkerChat } from '@/components/TinkerChat'
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el)
@@ -452,7 +452,9 @@ describe('Audit #9 UI hygiene: Connect nav completeness, neutral badges, Studio 
       'src/components/Shell.tsx',
       'src/components/TinkerChat.tsx',
       'src/components/studio/HubPageView.tsx',
-      'src/components/studio/HubSelfEditor.tsx',
+      'src/components/studio/hub-icons.ts',
+      'src/components/studio/HubInlineWidgetGrid.tsx',
+      'src/components/studio/RightWidgetDrawer.tsx',
       'src/styles/tinker-v2.css',
     ]
 

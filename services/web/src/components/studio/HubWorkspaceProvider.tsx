@@ -30,6 +30,10 @@ interface HubWorkspaceContextValue {
   studioPageId: string
   studioSuspended: boolean
   setStudioSuspended: (v: boolean) => void
+  widgetDrawerOpen: boolean
+  setWidgetDrawerOpen: (v: boolean) => void
+  openWidgetDrawer: () => void
+  closeWidgetDrawer: () => void
   studioEditorOpen: boolean
   setStudioEditorOpen: (v: boolean) => void
   openStudio: (pageId?: string) => void
@@ -53,7 +57,7 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
   const [studioOpen, setStudioOpen] = useState(false)
   const [studioPageId, setStudioPageId] = useState('home')
   const [studioSuspended, setStudioSuspended] = useState(false)
-  const [studioEditorOpen, setStudioEditorOpen] = useState(false)
+  const [widgetDrawerOpen, setWidgetDrawerOpen] = useState(false)
   const [filters, setFilters] = useState<HubFilters>({})
   const [savedTick, setSavedTick] = useState(0)
 
@@ -212,23 +216,33 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
     setDoc(() => DEFAULT_WORKSPACE_DOC)
   }, [setDoc])
 
+  const openWidgetDrawer = useCallback(() => {
+    setStudioSuspended(false)
+    setStudioOpen(true)
+    setWidgetDrawerOpen(true)
+  }, [])
+
+  const closeWidgetDrawer = useCallback(() => {
+    setWidgetDrawerOpen(false)
+  }, [])
+
   const openStudio = useCallback((pageId?: string) => {
     if (pageId) setStudioPageId(pageId)
     setStudioSuspended(false)
-    setStudioEditorOpen(true)
+    setWidgetDrawerOpen(false)
     setStudioOpen(true)
   }, [])
 
   const openStudioDock = useCallback((pageId?: string) => {
     if (pageId) setStudioPageId(pageId)
     setStudioSuspended(false)
-    setStudioEditorOpen(false)
+    setWidgetDrawerOpen(false)
     setStudioOpen(true)
   }, [])
 
   const closeStudio = useCallback(() => {
     setStudioSuspended(false)
-    setStudioEditorOpen(false)
+    setWidgetDrawerOpen(false)
     setStudioOpen(false)
   }, [])
 
@@ -281,8 +295,12 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
         studioPageId,
         studioSuspended,
         setStudioSuspended,
-        studioEditorOpen,
-        setStudioEditorOpen,
+        widgetDrawerOpen,
+        setWidgetDrawerOpen,
+        openWidgetDrawer,
+        closeWidgetDrawer,
+        studioEditorOpen: widgetDrawerOpen,
+        setStudioEditorOpen: setWidgetDrawerOpen,
         openStudio,
         openStudioDock,
         closeStudio,
@@ -312,6 +330,10 @@ const FALLBACK_CONTEXT: HubWorkspaceContextValue = {
   studioPageId: 'home',
   studioSuspended: false,
   setStudioSuspended: () => {},
+  widgetDrawerOpen: false,
+  setWidgetDrawerOpen: () => {},
+  openWidgetDrawer: () => {},
+  closeWidgetDrawer: () => {},
   studioEditorOpen: false,
   setStudioEditorOpen: () => {},
   openStudio: () => {},

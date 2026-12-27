@@ -1,5 +1,5 @@
 'use client'
-// /studio views behind one switcher: Widget Grid (default), Presets & Packs (unified HubSelfEditor launcher),
+// /studio views behind one switcher: Widget Grid (default), Presets & Packs (inline Studio launcher),
 // and Design Speedrun, `?view=grid|presets|speedrun`.
 import { Sparkles } from 'lucide-react'
 import type { StudioSync } from '@/lib/studio-dashboards'

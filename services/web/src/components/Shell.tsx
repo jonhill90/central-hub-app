@@ -16,6 +16,7 @@ import {
   ensureRoutePageDoc,
   findMostSpecificNavItem,
   findRoutePageDoc,
+  isFixedMetaPlatformPath,
   isNativeStudioPath,
   pruneEmptyRoutePages,
   resolveStudioPageIdForPath,
@@ -25,7 +26,8 @@ import { HillLogo } from './HillLogo'
 import { Avatar, Bell_, HUB_THEME_PRESETS } from './TopBarTools'
 import { CleanSidebarNav } from './CleanSidebarNav'
 import type { TinkerLiveData } from '@/lib/tinker-data'
-import { HubSelfEditor } from './studio/HubSelfEditor'
+import { HubInlineWidgetGrid } from './studio/HubInlineWidgetGrid'
+import { RightWidgetDrawer } from './studio/RightWidgetDrawer'
 import { HubBlockRenderer } from './studio/HubBlockRenderer'
 import { FloatingStudioDock } from './studio/FloatingStudioDock'
 import { useHubWorkspace } from './studio/HubWorkspaceProvider'
@@ -115,7 +117,7 @@ export function Shell({
 }) {
   const path = usePathname()
   const router = useRouter()
-  const { doc, setDoc, studioOpen, studioPageId, studioSuspended, studioEditorOpen, openStudioDock, closeStudio } = useHubWorkspace()
+  const { doc, setDoc, studioOpen, studioPageId, studioSuspended, widgetDrawerOpen, closeWidgetDrawer, openStudioDock, closeStudio } = useHubWorkspace()
 
   const [js, setJs] = useState(false)
   const [drawer, setDrawer] = useState(false)
@@ -197,7 +199,10 @@ export function Shell({
     setDoc((prev) => ({ ...prev, theme: next }))
   }
 
+  const fixedMetaPage = isFixedMetaPlatformPath(path)
+
   const launchStudioForCurrentRoute = () => {
+    if (fixedMetaPage) return
     if (studioOpen) {
       closeStudio()
       return
@@ -207,7 +212,7 @@ export function Shell({
       openStudioDock(resolveStudioPageIdForPath(path, doc, studioPageId))
       return
     }
-    // Every other built-in route stays visible with the FloatingStudioDock bound to its route page.
+    // Every other built-in route stays visible with the inline widget grid bound to its route page.
     const { doc: withRoute, page } = ensureRoutePageDoc(doc, path)
     if (withRoute !== doc) setDoc((prev) => ensureRoutePageDoc(prev, path).doc, { history: false })
     openStudioDock(page.id)
@@ -220,14 +225,19 @@ export function Shell({
     wasStudioOpen.current = studioOpen
   }, [studioOpen, setDoc])
 
-  const routePage = findRoutePageDoc(doc, path)
+  const nativeRoute = isNativeStudioPath(path)
+  const routePage = !fixedMetaPage && !nativeRoute ? (studioOpen ? doc.pages.find((p) => p.routePath === path) : findRoutePageDoc(doc, path)) : undefined
   const routeMode = routePage && liveData ? (routePage.routeSlotMode ?? 'above') : null
   const routeBlocks = routePage && liveData ? (
-    <div className="hub-puck-render flex flex-col gap-4" data-testid="route-studio-slot" data-route-path={routePage.routePath} data-slot-mode={routeMode ?? undefined}>
-      {routePage.blocks.map((block) => (
-        <HubBlockRenderer key={block.id} block={block} liveData={liveData} />
-      ))}
-    </div>
+    studioOpen && !studioSuspended ? (
+      <HubInlineWidgetGrid page={routePage} liveData={liveData} editable />
+    ) : (
+      <div className="hub-puck-render flex flex-col gap-4" data-testid="route-studio-slot" data-route-path={routePage.routePath} data-slot-mode={routeMode ?? undefined}>
+        {routePage.blocks.map((block) => (
+          <HubBlockRenderer key={block.id} block={block} liveData={liveData} />
+        ))}
+      </div>
+    )
   ) : null
 
   const isChatFlush = path === '/chat' || path.startsWith('/chat/')
@@ -333,8 +343,15 @@ export function Shell({
             type="button"
             className={`tkr-theme-pill tkr-studio-pill${studioOpen ? ' active' : ''}`}
             aria-pressed={studioOpen}
+            disabled={fixedMetaPage}
             onClick={launchStudioForCurrentRoute}
-            title={studioOpen ? 'Close Studio Mode' : 'Open Studio Mode on this route (Pick, Draw, AI Chat, Editor)'}
+            title={
+              fixedMetaPage
+                ? 'Fixed platform page — not editable in Studio'
+                : studioOpen
+                  ? 'Close Studio Mode'
+                  : 'Open inline Studio Widget Editor on this route'
+            }
           >
             <Sparkles size={13} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
             <span>Studio</span>
@@ -384,14 +401,14 @@ export function Shell({
       </nav>
 
       <main className={isChatFlush ? 'wide tkr-flush' : 'wide'}>
-        {routeMode === 'replace' ? (
+        {routeMode === 'replace' && !(studioOpen && routePage && routePage.blocks.length === 0) ? (
           routeBlocks
         ) : routeMode === 'below' ? (
           <>
             {children}
             {routeBlocks}
           </>
-        ) : routeMode === 'above' ? (
+        ) : routeMode === 'above' || (studioOpen && routePage && routePage.blocks.length === 0) ? (
           <>
             {routeBlocks}
             {children}
@@ -400,8 +417,10 @@ export function Shell({
           children
         )}
       </main>
-      {studioOpen && studioEditorOpen && liveData && !studioSuspended && <HubSelfEditor liveData={liveData} />}
-      {studioOpen && <FloatingStudioDock />}
+      {studioOpen && widgetDrawerOpen && !studioSuspended && !fixedMetaPage && (
+        <RightWidgetDrawer pageId={studioPageId} onClose={closeWidgetDrawer} />
+      )}
+      {studioOpen && !fixedMetaPage && <FloatingStudioDock />}
       {palette && <CommandPalette items={paletteItems} onClose={() => setPalette(false)} />}
     </div>
   )

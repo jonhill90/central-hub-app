@@ -305,9 +305,11 @@ describe('Global bottom-center FloatingStudioDock (SPEC-0102)', () => {
     expect(markup).not.toContain('hub-pw-badge is-live')
   })
 
-  it('verifies Shell suspends HubSelfEditor during Pick/Draw and dock uses exact compile/intake fields', () => {
+  it('verifies Shell suspends RightWidgetDrawer during Pick/Draw and dock uses exact compile/intake fields', () => {
     const shell = src('src/components/Shell.tsx')
-    expect(shell).toContain('{studioOpen && studioEditorOpen && liveData && !studioSuspended && <HubSelfEditor liveData={liveData} />}')
+    expect(shell).not.toContain('HubSelfEditor')
+    expect(shell).toContain('{studioOpen && widgetDrawerOpen && !studioSuspended && !fixedMetaPage && (')
+    expect(shell).toContain('<RightWidgetDrawer pageId={studioPageId} onClose={closeWidgetDrawer} />')
 
     const dock = src('src/components/studio/FloatingStudioDock.tsx')
     expect(dock).toContain('text: payload.prompt')
@@ -366,7 +368,7 @@ describe('Silo subtraction, Shell mount, zero hex literals, and locked deps', ()
 
     const shell = src('src/components/Shell.tsx')
     expect(shell).toContain("import { FloatingStudioDock } from './studio/FloatingStudioDock'")
-    expect(shell).toContain('{studioOpen && <FloatingStudioDock />}')
+    expect(shell).toContain('{studioOpen && !fixedMetaPage && <FloatingStudioDock />}')
   })
 
   it('has zero hex color literals in touched src files and zero new npm dependencies', () => {
@@ -376,7 +378,8 @@ describe('Silo subtraction, Shell mount, zero hex literals, and locked deps', ()
       'src/components/studio/PackWidgetBlock.tsx',
       'src/components/studio/FloatingStudioDock.tsx',
       'src/components/studio/HubBlockRenderer.tsx',
-      'src/components/studio/HubSelfEditor.tsx',
+      'src/components/studio/HubInlineWidgetGrid.tsx',
+      'src/components/studio/RightWidgetDrawer.tsx',
       'src/components/studio/StudioWorkspaceClient.tsx',
       'src/components/agent-profiles/AgentBentoTabs.tsx',
       'src/styles/studio.css',

@@ -144,7 +144,7 @@ describe('10A: the linear-mono theme', () => {
     expect(src('src/app/layout.tsx')).toContain('data-theme-preset="linear-mono"')
     expect(HUB_THEME_PRESETS[0]).toEqual({ id: 'linear-mono', label: 'Linear Mono', swatch: 'var(--swatch-linear-mono)' })
     expect(PROFILE_THEME_PRESETS[0]).toEqual(['linear-mono', 'Linear Mono'])
-    expect(src('src/components/studio/HubSelfEditor.tsx')).toContain("{ id: 'linear-mono', label: 'Linear Mono', swatch: 'var(--swatch-linear-mono)' }")
+    expect(HUB_THEME_PRESETS[0]).toEqual({ id: 'linear-mono', label: 'Linear Mono', swatch: 'var(--swatch-linear-mono)' })
     expect(src('src/components/Shell.tsx')).toContain('HUB_THEME_PRESETS.map((t) => t.id)')
   })
 
@@ -272,9 +272,9 @@ describe('9C: a full widget grid for any page', () => {
     expect(findRoutePageDoc(filled, '/systems')?.routeSlotMode).toBe('replace')
   })
   it('keeps the Above, Below and Replace toggles and Restore built-in view in Studio', () => {
-    const editor = src('src/components/studio/HubSelfEditor.tsx')
-    expect(editor).toContain('restoreBuiltInRoute(prev, activePage.id)')
-    for (const mode of ["'above'", "'below'", "'replace'"]) expect(editor).toContain(mode)
+    const grid = src('src/components/studio/HubInlineWidgetGrid.tsx')
+    expect(grid).toContain('restoreBuiltInRoute(prev, page.id)')
+    for (const mode of ["'above'", "'below'", "'replace'"]) expect(grid).toContain(mode)
   })
 })
 

@@ -692,7 +692,7 @@ export function FloatingStudioDock({
     }
   }, [initialAgyStatus, fetchStudioDiff])
 
-  // Escape exits pick/draw modes first, then closes Diff Drawer / RightWidgetDrawer, otherwise closes Studio cleanly
+  // Escape exits pick/draw modes first, then closes diff panel / widget picker, otherwise closes Studio cleanly
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return

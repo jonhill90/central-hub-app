@@ -376,13 +376,16 @@ def _probe_rex(timeout: float) -> dict[str, Any]:
     if rc == 0:
         lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
         win_count = max(0, len(lines) - 1) if lines and "ID" in lines[0].upper() else len(lines)
-        return _result(
+        res = _result(
             "rex",
             "live",
             latency_ms=ms,
             summary=f"rex active ({win_count} window(s))",
             metrics=[{"label": "Windows", "value": str(win_count), "tone": "ok"}],
         )
+        if win_count > 0:
+            res["session_active"] = True
+        return res
     return _probe_cli_version("rex", "rex", ["--version"], timeout, label="Rex")
 
 

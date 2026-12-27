@@ -1,5 +1,4 @@
 import { execFile, execFileSync } from 'node:child_process'
-import fs from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { loadConfig } from './auth/config'
@@ -115,34 +114,42 @@ export function resolveCodeEditWorktree(
   if (!rawWorktree) {
     return { enabled: false, reason: 'studio_code_edit_disabled' }
   }
+  const candidate = path.resolve(rawWorktree)
   let resolved: string
   try {
-    resolved = fs.realpathSync(path.resolve(rawWorktree))
-    const stat = fs.statSync(resolved)
-    if (!stat.isDirectory()) {
-      return { enabled: false, reason: 'studio_code_edit_worktree_missing' }
-    }
-  } catch {
-    return { enabled: false, reason: 'studio_code_edit_worktree_missing' }
-  }
-
-  // Must contain a .git directory or worktree gitdir file and pass git rev-parse
-  const gitMarker = path.join(resolved, '.git')
-  if (!fs.existsSync(gitMarker)) {
-    return { enabled: false, reason: 'studio_code_edit_not_git_worktree' }
-  }
-  try {
-    const out = execFileSync('git', ['rev-parse', '--is-inside-work-tree'], {
-      cwd: resolved,
+    const inside = execFileSync('git', ['rev-parse', '--is-inside-work-tree'], {
+      cwd: candidate,
       env: sanitizeChildEnv(env),
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 5000,
     }).trim()
-    if (out !== 'true') {
+    if (inside !== 'true') {
       return { enabled: false, reason: 'studio_code_edit_not_git_worktree' }
     }
-  } catch {
+    const topLevel = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+      cwd: candidate,
+      env: sanitizeChildEnv(env),
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 5000,
+    }).trim()
+    const prefix = execFileSync('git', ['rev-parse', '--show-prefix'], {
+      cwd: candidate,
+      env: sanitizeChildEnv(env),
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 5000,
+    }).trim()
+    if (!topLevel || prefix !== '') {
+      return { enabled: false, reason: 'studio_code_edit_not_git_worktree' }
+    }
+    resolved = topLevel
+  } catch (err) {
+    const code = err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : ''
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return { enabled: false, reason: 'studio_code_edit_worktree_missing' }
+    }
     return { enabled: false, reason: 'studio_code_edit_not_git_worktree' }
   }
 
@@ -190,24 +197,10 @@ export function validateRelativeRepoPath(
   if (normalized === '.git' || normalized.startsWith('.git/')) {
     return { ok: false, error: 'git_dir_rejected' }
   }
-  let rootReal: string
-  try {
-    rootReal = fs.realpathSync(worktree)
-  } catch {
-    return { ok: false, error: 'worktree_missing' }
-  }
-  const absCandidate = path.resolve(rootReal, normalized)
-  if (absCandidate !== rootReal && !absCandidate.startsWith(rootReal + path.sep)) {
+  const rootResolved = path.resolve(worktree)
+  const absCandidate = path.resolve(rootResolved, normalized)
+  if (absCandidate !== rootResolved && !absCandidate.startsWith(rootResolved + path.sep)) {
     return { ok: false, error: 'path_outside_worktree' }
-  }
-  // Guard existing symlink escape
-  try {
-    const candidateReal = fs.realpathSync(absCandidate)
-    if (candidateReal !== rootReal && !candidateReal.startsWith(rootReal + path.sep)) {
-      return { ok: false, error: 'symlink_escape_rejected' }
-    }
-  } catch {
-    // File may have been deleted in working tree; parent check suffices
   }
   return { ok: true, relPath: normalized }
 }

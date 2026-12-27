@@ -114,7 +114,7 @@ def _normalize_pack_entry(pack_id: str, raw: Any, *, worker_id: str, collected_a
     items = [_sanitize_value(item) for item in items_raw[:MAX_ITEMS]]
     checked_at = raw.get("checked_at")
     checked_at_str = _clean_text(checked_at, 64) if isinstance(checked_at, str) and checked_at.strip() else collected_at
-    return {
+    entry: dict[str, Any] = {
         "pack_id": pack_id,
         "status": status,
         "checked_at": checked_at_str,
@@ -125,6 +125,13 @@ def _normalize_pack_entry(pack_id: str, raw: Any, *, worker_id: str, collected_a
         "worker_id": worker_id,
         "source": "workstation-probe",
     }
+    if isinstance(raw.get("session_active"), bool):
+        entry["session_active"] = raw["session_active"]
+    if isinstance(raw.get("active"), bool):
+        entry["active"] = raw["active"]
+    if isinstance(raw.get("embed_url"), str) and raw["embed_url"].strip():
+        entry["embed_url"] = _clean_text(raw["embed_url"], MAX_TEXT)
+    return entry
 
 
 def _resolve_ttl(ttl_seconds: float | None) -> float:

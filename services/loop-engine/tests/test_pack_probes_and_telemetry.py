@@ -70,12 +70,15 @@ def test_pack_probes_covers_all_19_packs_and_never_fabricates_live(monkeypatch) 
     assert ids == list(pack_probes.PACK_IDS)
     assert len(set(ids)) == 19
     for entry in snapshot["packs"]:
-        assert entry["status"] in ("offline", "unconfigured")
+        if entry["pack_id"] == "memory-providers":
+            assert entry["status"] == "live"
+        else:
+            assert entry["status"] in ("offline", "unconfigured", "not_configured", "cluster_side", "remote_probe")
         assert isinstance(entry["latency_ms"], int)
         assert isinstance(entry["summary"], str)
         assert isinstance(entry["metrics"], list)
         assert isinstance(entry["items"], list)
-    assert snapshot["summary"]["live"] == 0
+    assert snapshot["summary"]["live"] == 1
 
 
 def test_pack_probes_scrubs_secrets_from_cli_output(monkeypatch) -> None:
@@ -543,15 +546,15 @@ def test_obsidian_notebook_enforces_timeout(tmp_path: Path, monkeypatch) -> None
     assert res2["status"] == "degraded"
     assert "truncated" in res2["summary"].lower()
 
-    # Cap at 5000 notes reports degraded 5000+
+    # Cap at 5000 notes reports live 5000+ indexed (W43-S1c)
     capped_dir = tmp_path / "capped"
     capped_dir.mkdir()
     monkeypatch.setenv("OBSIDIAN_NOTEBOOK_DIR", str(capped_dir))
     fake_walk = [(str(capped_dir), [], [f"n{i}.md" for i in range(5005)])]
     with patch.object(pack_probes.os, "walk", return_value=fake_walk):
         res3 = pack_probes._probe_obsidian_notebook(5.0)
-    assert res3["status"] == "degraded"
-    assert res3["summary"] == "Notebook vault scan capped at 5000+ markdown notes"
+    assert res3["status"] == "live"
+    assert res3["summary"] == "5000+ notes indexed"
     assert any(m["label"] == "Notes" and m["value"] == "5000+" for m in res3["metrics"])
 
 

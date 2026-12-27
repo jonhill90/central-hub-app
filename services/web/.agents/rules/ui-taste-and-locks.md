@@ -15,7 +15,7 @@ Read this and `DESIGN.md` before any UI edit. The owner judges the live app, not
    No generic filler cards, and no number with no field behind it. Unknown reads `unknown`.
 4. **Chat is real chat:** full height, thread rail, grouped messages, `72ch` prose, collapsible tool calls, a
    composer pinned at the bottom, `Enter` sends, `Shift+Enter` is a new line. Never a cramped form box.
-5. **No load animation on `OverviewWidgetGrid`:** nothing slides or resizes into place on mount.
+5. **No load animation on `HubInlineWidgetGrid`:** nothing slides or resizes into place on mount.
 6. **`DESIGN.md` §7 ban list:** no metaphor graphics, no gauges or rings, no stretching short cards, no decorative
    glows, no boxes inside boxes.
 7. **No hex colour literals** in `src/` or `agent-profiles-gallery.css`; use the variables in `tokens.css`

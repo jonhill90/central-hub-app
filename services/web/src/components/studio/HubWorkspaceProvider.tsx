@@ -2,10 +2,17 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import {
   DEFAULT_WORKSPACE_DOC,
-  isEmptyRoutePage,
+  applyBlueprintToPage,
+  clearPageBlocksDoc,
+  decodeWorkspaceFromC1,
+  deleteBlueprint,
+  duplicateBlockInPage,
+  encodeWorkspaceForC1,
   migrateWorkspaceDoc,
-  type HubPageDoc,
-  type HubRouteSlotMode,
+  moveBlockBetweenPages,
+  resetPageBlocksDoc,
+  savePageAsBlueprint,
+  type HubBlock,
   type HubWorkspaceDoc,
 } from '@/lib/hub-workspace-doc'
 import {
@@ -26,6 +33,13 @@ interface HubWorkspaceContextValue {
   canUndo: boolean
   canRedo: boolean
   resetWorkspace: () => void
+  duplicateBlock: (pageId: string, blockId: string) => void
+  moveBlockToPage: (fromPageId: string, toPageId: string, blockId: string) => void
+  savePageBlueprint: (pageId: string, name: string, description?: string) => void
+  applyPageBlueprint: (pageId: string, blueprintId: string) => void
+  deletePageBlueprint: (blueprintId: string) => void
+  clearPageBlocks: (pageId: string) => void
+  resetPageBlocks: (pageId: string, fallbackBlocks?: HubBlock[]) => void
   studioOpen: boolean
   studioPageId: string
   studioSuspended: boolean
@@ -81,28 +95,20 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
     fetch('/api/v1/studio/dashboards/hub-workspace', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((res) => {
-        if (!active || !res?.available || !res?.dashboard?.payload) return
-        const p = res.dashboard.payload as Omit<Partial<HubWorkspaceDoc>, 'pages'> & {
-          pages?: Array<{ id: string; slug?: string; name?: string; kind?: HubPageDoc['kind']; blocks?: unknown[]; cards?: unknown[]; routePath?: string; routeSlotMode?: HubRouteSlotMode }>
-        }
-        const pages = Array.isArray(p.pages)
-          ? p.pages.map((pg) => ({
-              id: pg.id,
-              slug: pg.slug || pg.id,
-              name: pg.name || pg.id,
-              kind: pg.kind || ('dashboard' as const),
-              blocks: (Array.isArray(pg.blocks) ? pg.blocks : Array.isArray(pg.cards) ? pg.cards : []) as HubWorkspaceDoc['pages'][number]['blocks'],
-              ...(typeof pg.routePath === 'string' && pg.routePath
-                ? {
-                    routePath: pg.routePath,
-                    routeSlotMode: (pg.routeSlotMode === 'below' || pg.routeSlotMode === 'replace' ? pg.routeSlotMode : 'above') as HubRouteSlotMode,
-                  }
-                : {}),
-            }))
-          : []
-        // schemaVersion 1 (pre IA v3) payloads are upgraded to 2; pages and custom nav survive.
+        const rawPayload = res?.result?.dashboard?.payload ?? res?.dashboard?.payload
+        if (!active || !res?.available || !rawPayload) return
+        const decoded = decodeWorkspaceFromC1(rawPayload)
+        const p = (decoded ?? rawPayload) as Record<string, unknown>
+        const pages = Array.isArray(p.pages) ? p.pages : []
         const migrated = migrateWorkspaceDoc({ ...p, pages })
-        if (migrated) setDocState({ ...DEFAULT_WORKSPACE_DOC, ...migrated })
+        if (migrated) {
+          setDocState(migrated)
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated))
+          } catch {
+            /* ignore */
+          }
+        }
       })
       .catch(() => {
         /* local fallback already loaded */
@@ -127,25 +133,7 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
       /* ignore */
     }
     // Primary persistence: c1 facts-db loop.studio_dashboards (Spec 0080 contract: pages[].cards <= 40, depth <= 8)
-    const c1Payload = {
-      schemaVersion: next.schemaVersion,
-      theme: next.theme,
-      density: next.density,
-      navGroups: next.navGroups,
-      navItems: next.navItems,
-      // Untouched route pages (no blocks, not replacing) are scaffolding and never leave the browser.
-      pages: next.pages
-        .filter((pg) => !isEmptyRoutePage(pg))
-        .slice(0, 40)
-        .map((pg) => ({
-          id: pg.id,
-          slug: pg.slug,
-          name: pg.name,
-          kind: pg.kind,
-          cards: pg.blocks.slice(0, 40),
-          ...(pg.routePath ? { routePath: pg.routePath, routeSlotMode: pg.routeSlotMode ?? 'above' } : {}),
-        })),
-    }
+    const c1Payload = encodeWorkspaceForC1(next)
     fetch('/api/v1/studio/dashboards/hub-workspace', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', 'X-Central-Hub-Action': '1' },
@@ -215,6 +203,55 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
   const resetWorkspace = useCallback(() => {
     setDoc(() => DEFAULT_WORKSPACE_DOC)
   }, [setDoc])
+
+  const duplicateBlock = useCallback(
+    (pageId: string, blockId: string) => {
+      setDoc((prev) => duplicateBlockInPage(prev, pageId, blockId))
+    },
+    [setDoc],
+  )
+
+  const moveBlockToPage = useCallback(
+    (fromPageId: string, toPageId: string, blockId: string) => {
+      setDoc((prev) => moveBlockBetweenPages(prev, fromPageId, toPageId, blockId))
+    },
+    [setDoc],
+  )
+
+  const savePageBlueprint = useCallback(
+    (pageId: string, name: string, description?: string) => {
+      setDoc((prev) => savePageAsBlueprint(prev, pageId, name, description))
+    },
+    [setDoc],
+  )
+
+  const applyPageBlueprint = useCallback(
+    (pageId: string, blueprintId: string) => {
+      setDoc((prev) => applyBlueprintToPage(prev, pageId, blueprintId))
+    },
+    [setDoc],
+  )
+
+  const deletePageBlueprint = useCallback(
+    (blueprintId: string) => {
+      setDoc((prev) => deleteBlueprint(prev, blueprintId))
+    },
+    [setDoc],
+  )
+
+  const clearPageBlocks = useCallback(
+    (pageId: string) => {
+      setDoc((prev) => clearPageBlocksDoc(prev, pageId))
+    },
+    [setDoc],
+  )
+
+  const resetPageBlocks = useCallback(
+    (pageId: string, fallbackBlocks?: HubBlock[]) => {
+      setDoc((prev) => resetPageBlocksDoc(prev, pageId, fallbackBlocks))
+    },
+    [setDoc],
+  )
 
   const openWidgetDrawer = useCallback(() => {
     setStudioSuspended(false)
@@ -291,6 +328,13 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
         canUndo: past.length > 0,
         canRedo: future.length > 0,
         resetWorkspace,
+        duplicateBlock,
+        moveBlockToPage,
+        savePageBlueprint,
+        applyPageBlueprint,
+        deletePageBlueprint,
+        clearPageBlocks,
+        resetPageBlocks,
         studioOpen,
         studioPageId,
         studioSuspended,
@@ -326,6 +370,13 @@ const FALLBACK_CONTEXT: HubWorkspaceContextValue = {
   canUndo: false,
   canRedo: false,
   resetWorkspace: () => {},
+  duplicateBlock: () => {},
+  moveBlockToPage: () => {},
+  savePageBlueprint: () => {},
+  applyPageBlueprint: () => {},
+  deletePageBlueprint: () => {},
+  clearPageBlocks: () => {},
+  resetPageBlocks: () => {},
   studioOpen: false,
   studioPageId: 'home',
   studioSuspended: false,

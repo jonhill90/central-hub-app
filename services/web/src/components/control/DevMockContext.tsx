@@ -1,0 +1,286 @@
+'use client'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { FlaskConical, Radio } from 'lucide-react'
+
+export const DEV_MOCK_STORAGE_KEY = 'hub.devMock.v1'
+
+export type SignalCategory = 'decision' | 'live' | 'agent' | 'pack' | 'route'
+
+export interface DevMockSignal {
+  id: string
+  title: string
+  summary: string
+  category: SignalCategory
+  status: 'needs_you' | 'active' | 'ready' | 'backlog'
+  priority: number
+  href: string
+  source: 'live' | 'mock'
+}
+
+export interface DevMockFixtures {
+  nowStrip: {
+    liveHealthy: boolean
+    liveLabel: string
+    waveLabel: string
+    parityLabel: string
+    pendingDecisions: number
+    ownerUnblockLabel: string
+    workerLabel: string
+  }
+  signals: DevMockSignal[]
+  opsBrief: {
+    result: string
+    decision_needed: string
+    brief: { health: string; quarantine_count: number }
+    items: Array<{ id: string; title: string }>
+  }
+  speedrun: {
+    active_splits: Array<{ id: string; title: string; wave: string }>
+    needs_you: Array<{ id: string; title: string }>
+  }
+  techTree: {
+    nodes: Array<{ id: string; title: string; status: string; unlocked: boolean }>
+  }
+  subagentChat: {
+    streams: Array<{ id: string; subagentName: string; status: string; messages: Array<{ text: string }> }>
+  }
+  screensWall: {
+    tiles: Array<{ id: string; laneLabel: string; status: string }>
+  }
+  dictionary: {
+    cards: Array<{ id: string; term: string; summary: string }>
+  }
+}
+
+export const DEV_MOCK_FIXTURES: DevMockFixtures = {
+  nowStrip: {
+    liveHealthy: true,
+    liveLabel: 'Mock Live',
+    waveLabel: 'Sample Wave',
+    parityLabel: 'Mock · 3/3 synced',
+    pendingDecisions: 2,
+    ownerUnblockLabel: '2 pending',
+    workerLabel: 'agy: mock ready',
+  },
+  signals: [
+    {
+      id: 'mock-sig-1',
+      title: 'Approve compact mobile card density',
+      summary: 'Sample decision card awaiting owner yes/no for phone overview spacing.',
+      category: 'decision',
+      status: 'needs_you',
+      priority: 1,
+      href: '#decision-cards',
+      source: 'mock',
+    },
+    {
+      id: 'mock-sig-2',
+      title: 'Confirm default Studio widget preset',
+      summary: 'Sample decision card comparing Signal-First vs Fleet Wall default layout.',
+      category: 'decision',
+      status: 'needs_you',
+      priority: 2,
+      href: '#decision-cards',
+      source: 'mock',
+    },
+    {
+      id: 'mock-sig-3',
+      title: 'Unified Studio editor active',
+      summary: 'Sample live signal showing single inline widget grid ready on /.',
+      category: 'live',
+      status: 'active',
+      priority: 3,
+      href: '/studio',
+      source: 'mock',
+    },
+    {
+      id: 'mock-sig-4',
+      title: 'Verifier lane standing by',
+      summary: 'Sample agent status reporting green read-only check queue.',
+      category: 'agent',
+      status: 'ready',
+      priority: 4,
+      href: '/agents',
+      source: 'mock',
+    },
+    {
+      id: 'mock-sig-5',
+      title: 'System packs catalog indexed',
+      summary: 'Sample pack manifest status showing core read-only widgets ready.',
+      category: 'pack',
+      status: 'ready',
+      priority: 5,
+      href: '/connect',
+      source: 'mock',
+    },
+    {
+      id: 'mock-noise-1',
+      title: 'Refresh dictionary tag tooltips',
+      summary: 'Low-priority backlog polish deferred to Noise drawer.',
+      category: 'route',
+      status: 'backlog',
+      priority: 10,
+      href: '/dictionary',
+      source: 'mock',
+    },
+    {
+      id: 'mock-noise-2',
+      title: 'Audit archived screen wall snapshots',
+      summary: 'Background maintenance item held in Noise drawer.',
+      category: 'route',
+      status: 'backlog',
+      priority: 11,
+      href: '/screens',
+      source: 'mock',
+    },
+  ],
+  opsBrief: {
+    result: 'Sample ops brief: core services responsive, zero critical alerts, 2 mock decision cards open.',
+    decision_needed: 'Sample prompt: choose default overview preset.',
+    brief: { health: 'healthy', quarantine_count: 1 },
+    items: [
+      { id: 'mock-op-1', title: 'Mock: gateway health check green' },
+      { id: 'mock-op-2', title: 'Mock: nightly snapshot verified' },
+      { id: 'mock-op-3', title: 'Mock: 1 draft card pending triage' },
+    ],
+  },
+  speedrun: {
+    active_splits: [
+      { id: 'mock-sp-1', title: 'Signal-First Home', wave: 'Sample Wave' },
+      { id: 'mock-sp-2', title: 'Command Palette Jump', wave: 'Sample Wave' },
+      { id: 'mock-sp-3', title: 'Dev Mock Preview', wave: 'Sample Wave' },
+    ],
+    needs_you: [
+      { id: 'mock-ny-1', title: 'Card density choice' },
+      { id: 'mock-ny-2', title: 'Preset confirmation' },
+    ],
+  },
+  techTree: {
+    nodes: [
+      { id: 'mock-tt-1', title: 'Inline Studio Grid', status: 'unlocked', unlocked: true },
+      { id: 'mock-tt-2', title: 'Signal-First Home', status: 'unlocked', unlocked: true },
+      { id: 'mock-tt-3', title: 'Pack Auto-Admission', status: 'locked', unlocked: false },
+      { id: 'mock-tt-4', title: 'Voice Brief Mode', status: 'locked', unlocked: false },
+    ],
+  },
+  subagentChat: {
+    streams: [
+      { id: 'mock-sc-1', subagentName: 'builder-ui', status: 'active', messages: [{ text: 'Updated cockpit card spacing (sample).' }] },
+      { id: 'mock-sc-2', subagentName: 'verifier', status: 'idle', messages: [{ text: 'Zero regressions in mock check.' }] },
+      { id: 'mock-sc-3', subagentName: 'catalog', status: 'idle', messages: [{ text: 'Indexed 6 command groups.' }] },
+    ],
+  },
+  screensWall: {
+    tiles: [
+      { id: 'mock-sw-1', laneLabel: 'Studio Preview', status: 'live' },
+      { id: 'mock-sw-2', laneLabel: 'Chat Focus', status: 'live' },
+      { id: 'mock-sw-3', laneLabel: 'Runs Monitor', status: 'idle' },
+      { id: 'mock-sw-4', laneLabel: 'Pack Probe', status: 'idle' },
+    ],
+  },
+  dictionary: {
+    cards: [
+      { id: 'mock-dc-1', term: 'Signal', summary: 'One of at most 5 active items shown above the fold.' },
+      { id: 'mock-dc-2', term: 'Noise Drawer', summary: 'Collapsible backlog holding items beyond the top 5.' },
+      { id: 'mock-dc-3', term: 'Dev Mock', summary: 'Explicit client-side preview mode using sample fixtures.' },
+    ],
+  },
+}
+
+export interface DevMockContextValue {
+  devMock: boolean
+  setDevMock: (next: boolean) => void
+  toggleDevMock: () => void
+  fixtures: DevMockFixtures
+}
+
+const DEFAULT_DEV_MOCK_VALUE: DevMockContextValue = {
+  devMock: false,
+  setDevMock: () => {},
+  toggleDevMock: () => {},
+  fixtures: DEV_MOCK_FIXTURES,
+}
+
+const DevMockContext = createContext<DevMockContextValue>(DEFAULT_DEV_MOCK_VALUE)
+
+export function readStoredDevMock(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.localStorage.getItem(DEV_MOCK_STORAGE_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+export function DevMockProvider({ children }: { children: ReactNode }) {
+  const [devMock, setDevMockState] = useState(false)
+
+  useEffect(() => {
+    setDevMockState(readStoredDevMock())
+  }, [])
+
+  const setDevMock = useCallback((next: boolean) => {
+    setDevMockState(next)
+    try {
+      window.localStorage.setItem(DEV_MOCK_STORAGE_KEY, String(next))
+    } catch {
+      /* ignore storage errors */
+    }
+  }, [])
+
+  const toggleDevMock = useCallback(() => {
+    setDevMockState((prev) => {
+      const next = !prev
+      try {
+        window.localStorage.setItem(DEV_MOCK_STORAGE_KEY, String(next))
+      } catch {
+        /* ignore storage errors */
+      }
+      return next
+    })
+  }, [])
+
+  const value = useMemo<DevMockContextValue>(
+    () => ({ devMock, setDevMock, toggleDevMock, fixtures: DEV_MOCK_FIXTURES }),
+    [devMock, setDevMock, toggleDevMock],
+  )
+
+  return <DevMockContext.Provider value={value}>{children}</DevMockContext.Provider>
+}
+
+export function useDevMock(): DevMockContextValue {
+  return useContext(DevMockContext)
+}
+
+export function DevMockBadge({ label = 'DEV MOCK' }: { label?: string }) {
+  return (
+    <span
+      className="dev-mock-badge"
+      data-testid="dev-mock-badge"
+      title="Showing sample client-side fixture data (not live backend state)"
+    >
+      <FlaskConical size={10} aria-hidden="true" />
+      <span>{label}</span>
+    </span>
+  )
+}
+
+export function DevMockToggle({ compact = false }: { compact?: boolean }) {
+  const { devMock, toggleDevMock } = useDevMock()
+  return (
+    <button
+      type="button"
+      onClick={toggleDevMock}
+      aria-pressed={devMock}
+      data-testid="dev-mock-toggle"
+      className={`dev-mock-toggle${devMock ? ' is-mock' : ''}${compact ? ' is-compact' : ''}`}
+      title={devMock ? 'Switch back to Live backend data' : 'Toggle Dev Mock sample data preview'}
+    >
+      {devMock ? (
+        <FlaskConical size={12} className="shrink-0" aria-hidden="true" />
+      ) : (
+        <Radio size={12} className="shrink-0" aria-hidden="true" />
+      )}
+      <span>{devMock ? 'Dev Mock' : 'Live'}</span>
+    </button>
+  )
+}

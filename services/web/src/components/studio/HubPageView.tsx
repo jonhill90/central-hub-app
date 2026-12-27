@@ -7,6 +7,8 @@ import { HubBlockRenderer } from './HubBlockRenderer'
 import { HubInlineWidgetGrid } from './HubInlineWidgetGrid'
 import { useHubWorkspace } from './HubWorkspaceProvider'
 import { NowStrip } from '@/components/control/NowStrip'
+import { SignalFirstHome } from '@/components/control/SignalFirstHome'
+import { DevMockBadge, useDevMock } from '@/components/control/DevMockContext'
 import { TasteConstraintDeck } from '@/components/control/TasteConstraintDeck'
 import { DecisionCards } from '@/components/control/DecisionCards'
 
@@ -25,6 +27,7 @@ export function HubPageView({
   headerExtra?: ReactNode
 }) {
   const { doc, setDoc, studioOpen, studioSuspended, openStudio, setStudioPageId } = useHubWorkspace()
+  const { devMock } = useDevMock()
   const syncState = initialSync(sync)
   const [activeDashId, setActiveDashId] = useState(pageId)
   const [creating, setCreating] = useState(false)
@@ -180,14 +183,23 @@ export function HubPageView({
           className={`hub-puck-render flex flex-col gap-4${showDashboardTabs ? ' hub-sf-scroll' : ''}`}
           data-testid={showDashboardTabs ? 'studio-canvas' : 'home-workspace'}
         >
+          {devMock && (
+            <div className="dev-mock-banner" role="status" data-testid="dev-mock-mode-banner">
+              <DevMockBadge label="DEV MOCK MODE" />
+              <span>Previewing client-side sample fixtures. Switch to Live in the top bar for backend state.</span>
+            </div>
+          )}
           {!showDashboardTabs && (
-            <NowStrip
-              onJump={(target) => {
-                setControlTab(target)
-                const el = document.getElementById('control-surface')
-                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
-              }}
-            />
+            <>
+              <NowStrip
+                onJump={(target) => {
+                  setControlTab(target)
+                  const el = document.getElementById('control-surface')
+                  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                }}
+              />
+              <SignalFirstHome />
+            </>
           )}
           {studioOpen && !studioSuspended ? (
             <HubInlineWidgetGrid page={page} liveData={liveData} editable />

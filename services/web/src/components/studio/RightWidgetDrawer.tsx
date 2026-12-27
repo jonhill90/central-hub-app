@@ -1,6 +1,6 @@
 'use client'
 import { useEffect, useMemo, useState } from 'react'
-import { LayoutGrid, Plus, Search, X } from 'lucide-react'
+import { BookmarkPlus, LayoutGrid, Plus, Search, Trash2, X } from 'lucide-react'
 import {
   BLOCK_CATALOG,
   makeBlock,
@@ -14,6 +14,7 @@ import { useHubWorkspace } from './HubWorkspaceProvider'
 
 const CATEGORIES = [
   'All',
+  'Agent Profile',
   'Live Features',
   'Data & BI',
   'X-Motion & Agents',
@@ -31,11 +32,13 @@ export function RightWidgetDrawer({
   pageId: string
   onClose: () => void
 }) {
-  const { setDoc } = useHubWorkspace()
+  const { doc, setDoc, savePageBlueprint, applyPageBlueprint, deletePageBlueprint } = useHubWorkspace()
   const { packs, source } = usePackWidgetsCatalog()
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<CategoryFilter>('All')
   const [addedNotice, setAddedNotice] = useState<string | null>(null)
+  const [bpName, setBpName] = useState('')
+  const blueprints = doc.blueprints ?? []
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -141,6 +144,72 @@ export function RightWidgetDrawer({
       )}
 
       <div className="hub-rwd-body">
+        <div className="hub-rwd-section" data-testid="drawer-blueprints-section">
+          <div className="hub-rwd-section-title">Page Blueprints ({blueprints.length})</div>
+          <form
+            className="flex items-center gap-1.5"
+            onSubmit={(e) => {
+              e.preventDefault()
+              const trimmed = bpName.trim()
+              if (!trimmed) return
+              savePageBlueprint(pageId, trimmed)
+              setBpName('')
+              setAddedNotice(`Saved blueprint "${trimmed}"`)
+              window.setTimeout(() => setAddedNotice(null), 1600)
+            }}
+          >
+            <input
+              type="text"
+              value={bpName}
+              onChange={(e) => setBpName(e.target.value)}
+              placeholder="Save current page as…"
+              aria-label="Blueprint name"
+              className="hub-studio-input flex-1 text-xs"
+              data-testid="drawer-blueprint-name-input"
+            />
+            <button
+              type="submit"
+              className="hub-chip-btn active"
+              disabled={!bpName.trim()}
+              data-testid="drawer-blueprint-save-btn"
+            >
+              <BookmarkPlus size={12} aria-hidden="true" />
+              <span>Save</span>
+            </button>
+          </form>
+          {blueprints.length > 0 && (
+            <div className="hub-rwd-list">
+              {blueprints.map((bp) => (
+                <div key={bp.id} className="hub-rwd-item" data-testid={`drawer-blueprint-${bp.id}`}>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-semibold text-[var(--text)]">{bp.name}</div>
+                    <div className="text-[11px] text-[var(--muted)]">{bp.blocks.length} widgets</div>
+                  </div>
+                  <button
+                    type="button"
+                    className="hub-chip-btn"
+                    onClick={() => {
+                      applyPageBlueprint(pageId, bp.id)
+                      setAddedNotice(`Applied "${bp.name}"`)
+                      window.setTimeout(() => setAddedNotice(null), 1600)
+                    }}
+                  >
+                    Apply
+                  </button>
+                  <button
+                    type="button"
+                    className="hub-icon-btn"
+                    aria-label={`Delete blueprint ${bp.name}`}
+                    onClick={() => deletePageBlueprint(bp.id)}
+                  >
+                    <Trash2 size={12} aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
         {filteredBlocks.length > 0 && (
           <div className="hub-rwd-section">
             <div className="hub-rwd-section-title">Widgets ({filteredBlocks.length})</div>

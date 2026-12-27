@@ -11,6 +11,7 @@ import {
   Timer,
 } from 'lucide-react'
 import { NowStrip } from '@/components/control/NowStrip'
+import { DevMockBadge, useDevMock } from '@/components/control/DevMockContext'
 import { TasteConstraintDeck } from '@/components/control/TasteConstraintDeck'
 import { DecisionCards } from '@/components/control/DecisionCards'
 
@@ -62,11 +63,13 @@ function WidgetHeader({
   title,
   icon,
   href,
+  mock = false,
   onReload,
 }: {
   title: string
   icon: React.ReactNode
   href?: string
+  mock?: boolean
   onReload?: () => void
 }) {
   return (
@@ -74,6 +77,7 @@ function WidgetHeader({
       <span className="hub-card-title">
         {icon}
         <span>{title}</span>
+        {mock && <DevMockBadge />}
       </span>
       <span className="flex items-center gap-2">
         {onReload && (
@@ -98,21 +102,23 @@ function WidgetHeader({
 }
 
 export function OpsBriefWidget({ title = 'Ops Brief' }: { title?: string }) {
+  const { devMock, fixtures } = useDevMock()
   const [tick, setTick] = useState(0)
   const state = useJsonWidget<Record<string, unknown>>('/api/v1/ops/brief', tick)
+  const data = devMock ? (fixtures.opsBrief as unknown as Record<string, unknown>) : state.data
   const brief =
-    state.data?.brief && typeof state.data.brief === 'object'
-      ? (state.data.brief as Record<string, unknown>)
+    data?.brief && typeof data.brief === 'object'
+      ? (data.brief as Record<string, unknown>)
       : null
-  const resultText = typeof state.data?.result === 'string' ? state.data.result : null
+  const resultText = typeof data?.result === 'string' ? data.result : null
   const decisionNeeded =
-    typeof state.data?.decision_needed === 'string' && state.data.decision_needed.trim()
-      ? state.data.decision_needed
+    typeof data?.decision_needed === 'string' && data.decision_needed.trim()
+      ? data.decision_needed
       : null
   const pendingCount = Number(brief?.quarantine_count ?? brief?.pending_asks ?? 0)
   const health = typeof brief?.health === 'string' ? brief.health : null
-  const items = Array.isArray(state.data?.items)
-    ? (state.data.items as Array<Record<string, unknown>>)
+  const items = Array.isArray(data?.items)
+    ? (data.items as Array<Record<string, unknown>>)
     : []
 
   return (
@@ -121,12 +127,13 @@ export function OpsBriefWidget({ title = 'Ops Brief' }: { title?: string }) {
         title={title}
         icon={<Activity size={14} className="text-[var(--accent)]" aria-hidden="true" />}
         href="/operations/approvals"
+        mock={devMock}
         onReload={() => setTick((t) => t + 1)}
       />
       <div className="p-3 text-xs">
-        {state.loading ? (
+        {!devMock && state.loading ? (
           <span className="text-[var(--muted)]">Loading live ops brief…</span>
-        ) : state.error ? (
+        ) : !devMock && state.error ? (
           <span className="text-[var(--muted)]" data-status={state.status ?? 'offline'}>
             Standby ({state.error})
           </span>
@@ -177,13 +184,15 @@ export function OpsBriefWidget({ title = 'Ops Brief' }: { title?: string }) {
 }
 
 export function SpeedrunWidget({ title = 'Speedrun' }: { title?: string }) {
+  const { devMock, fixtures } = useDevMock()
   const [tick, setTick] = useState(0)
   const state = useJsonWidget<Record<string, unknown>>('/api/v1/speedrun', tick)
-  const splits = Array.isArray(state.data?.active_splits)
-    ? (state.data.active_splits as Array<Record<string, unknown>>)
+  const data = devMock ? (fixtures.speedrun as unknown as Record<string, unknown>) : state.data
+  const splits = Array.isArray(data?.active_splits)
+    ? (data.active_splits as Array<Record<string, unknown>>)
     : []
-  const needsYou = Array.isArray(state.data?.needs_you)
-    ? (state.data.needs_you as Array<Record<string, unknown>>)
+  const needsYou = Array.isArray(data?.needs_you)
+    ? (data.needs_you as Array<Record<string, unknown>>)
     : []
 
   return (
@@ -192,12 +201,13 @@ export function SpeedrunWidget({ title = 'Speedrun' }: { title?: string }) {
         title={title}
         icon={<Timer size={14} className="text-[var(--accent)]" aria-hidden="true" />}
         href="/studio?view=speedrun"
+        mock={devMock}
         onReload={() => setTick((t) => t + 1)}
       />
       <div className="p-3 text-xs">
-        {state.loading ? (
+        {!devMock && state.loading ? (
           <span className="text-[var(--muted)]">Loading speedrun splits…</span>
-        ) : state.error ? (
+        ) : !devMock && state.error ? (
           <span className="text-[var(--muted)]" data-status={state.status ?? 'offline'}>
             Standby ({state.error})
           </span>
@@ -219,12 +229,14 @@ export function SpeedrunWidget({ title = 'Speedrun' }: { title?: string }) {
 }
 
 export function TechTreeWidget({ title = 'Tech Tree' }: { title?: string }) {
+  const { devMock, fixtures } = useDevMock()
   const [tick, setTick] = useState(0)
   const state = useJsonWidget<Record<string, unknown>>('/api/v1/tech-tree', tick)
-  const nodes = Array.isArray(state.data?.nodes)
-    ? (state.data.nodes as Array<Record<string, unknown>>)
-    : Array.isArray(state.data?.tracks)
-      ? (state.data.tracks as Array<Record<string, unknown>>)
+  const data = devMock ? (fixtures.techTree as unknown as Record<string, unknown>) : state.data
+  const nodes = Array.isArray(data?.nodes)
+    ? (data.nodes as Array<Record<string, unknown>>)
+    : Array.isArray(data?.tracks)
+      ? (data.tracks as Array<Record<string, unknown>>)
       : []
   const unlockedCount = nodes.filter((n) => n.unlocked === true || n.status === 'unlocked').length
 
@@ -234,12 +246,13 @@ export function TechTreeWidget({ title = 'Tech Tree' }: { title?: string }) {
         title={title}
         icon={<GitBranch size={14} className="text-[var(--accent)]" aria-hidden="true" />}
         href="/harness"
+        mock={devMock}
         onReload={() => setTick((t) => t + 1)}
       />
       <div className="p-3 text-xs">
-        {state.loading ? (
+        {!devMock && state.loading ? (
           <span className="text-[var(--muted)]">Loading tech tree…</span>
-        ) : state.error ? (
+        ) : !devMock && state.error ? (
           <span className="text-[var(--muted)]" data-status={state.status ?? 'offline'}>
             Standby ({state.error})
           </span>
@@ -303,12 +316,14 @@ export function DecisionCardsWidget() {
 }
 
 export function SubagentChatWidget({ title = 'Subagent Chat' }: { title?: string }) {
+  const { devMock, fixtures } = useDevMock()
   const [tick, setTick] = useState(0)
   const state = useJsonWidget<Record<string, unknown>>('/api/v1/chat/subagents', tick)
-  const streams = Array.isArray(state.data?.streams)
-    ? (state.data.streams as Array<Record<string, unknown>>)
-    : Array.isArray(state.data?.threads)
-      ? (state.data.threads as Array<Record<string, unknown>>)
+  const data = devMock ? (fixtures.subagentChat as unknown as Record<string, unknown>) : state.data
+  const streams = Array.isArray(data?.streams)
+    ? (data.streams as Array<Record<string, unknown>>)
+    : Array.isArray(data?.threads)
+      ? (data.threads as Array<Record<string, unknown>>)
       : []
 
   return (
@@ -317,12 +332,13 @@ export function SubagentChatWidget({ title = 'Subagent Chat' }: { title?: string
         title={title}
         icon={<MessageSquare size={14} className="text-[var(--accent)]" aria-hidden="true" />}
         href="/chat"
+        mock={devMock}
         onReload={() => setTick((t) => t + 1)}
       />
       <div className="p-3 text-xs">
-        {state.loading ? (
+        {!devMock && state.loading ? (
           <span className="text-[var(--muted)]">Loading subagent feed…</span>
-        ) : state.error ? (
+        ) : !devMock && state.error ? (
           <span className="text-[var(--muted)]" data-status={state.status ?? 'offline'}>
             Standby ({state.error})
           </span>
@@ -369,12 +385,14 @@ export function SubagentChatWidget({ title = 'Subagent Chat' }: { title?: string
 }
 
 export function ScreensWallWidget({ title = 'Screens Wall' }: { title?: string }) {
+  const { devMock, fixtures } = useDevMock()
   const [tick, setTick] = useState(0)
   const state = useJsonWidget<Record<string, unknown>>('/api/v1/screens/wall', tick)
-  const screens = Array.isArray(state.data?.tiles)
-    ? (state.data.tiles as Array<Record<string, unknown>>)
-    : Array.isArray(state.data?.screens)
-      ? (state.data.screens as Array<Record<string, unknown>>)
+  const data = devMock ? (fixtures.screensWall as unknown as Record<string, unknown>) : state.data
+  const screens = Array.isArray(data?.tiles)
+    ? (data.tiles as Array<Record<string, unknown>>)
+    : Array.isArray(data?.screens)
+      ? (data.screens as Array<Record<string, unknown>>)
       : []
 
   return (
@@ -383,12 +401,13 @@ export function ScreensWallWidget({ title = 'Screens Wall' }: { title?: string }
         title={title}
         icon={<Monitor size={14} className="text-[var(--accent)]" aria-hidden="true" />}
         href="/screens"
+        mock={devMock}
         onReload={() => setTick((t) => t + 1)}
       />
       <div className="p-3 text-xs">
-        {state.loading ? (
+        {!devMock && state.loading ? (
           <span className="text-[var(--muted)]">Probing screen wall…</span>
-        ) : state.error ? (
+        ) : !devMock && state.error ? (
           <span className="text-[var(--muted)]" data-status={state.status ?? 'offline'}>
             Standby ({state.error})
           </span>
@@ -425,15 +444,23 @@ export function ScreensWallWidget({ title = 'Screens Wall' }: { title?: string }
 }
 
 export function DictionaryWidget({ title = 'Dictionary' }: { title?: string }) {
+  const { devMock, fixtures } = useDevMock()
   const [query, setQuery] = useState('')
   const [tick, setTick] = useState(0)
   const url = `/api/v1/dictionary?page=1${query.trim() ? `&q=${encodeURIComponent(query.trim())}` : ''}`
   const state = useJsonWidget<{ cards?: Array<Record<string, unknown>>; items?: Array<Record<string, unknown>>; total?: number }>(url, tick)
-  const items = Array.isArray(state.data?.cards)
-    ? state.data.cards
-    : Array.isArray(state.data?.items)
-      ? state.data.items
-      : []
+  const rawItems = devMock
+    ? (fixtures.dictionary.cards as unknown as Array<Record<string, unknown>>)
+    : Array.isArray(state.data?.cards)
+      ? state.data.cards
+      : Array.isArray(state.data?.items)
+        ? state.data.items
+        : []
+  const items = query.trim() && devMock
+    ? rawItems.filter((it) =>
+        `${String(it.term ?? '')} ${String(it.summary ?? '')}`.toLowerCase().includes(query.trim().toLowerCase()),
+      )
+    : rawItems
 
   return (
     <div className="hub-card" data-testid="widget-dictionary">
@@ -441,6 +468,7 @@ export function DictionaryWidget({ title = 'Dictionary' }: { title?: string }) {
         title={title}
         icon={<BookOpen size={14} className="text-[var(--accent)]" aria-hidden="true" />}
         href="/dictionary"
+        mock={devMock}
         onReload={() => setTick((t) => t + 1)}
       />
       <div className="flex flex-col gap-2 p-3 text-xs">
@@ -452,9 +480,9 @@ export function DictionaryWidget({ title = 'Dictionary' }: { title?: string }) {
           className="hub-studio-input w-full"
           aria-label="Search visual dictionary"
         />
-        {state.loading ? (
+        {!devMock && state.loading ? (
           <span className="text-[var(--muted)]">Searching dictionary…</span>
-        ) : state.error ? (
+        ) : !devMock && state.error ? (
           <span className="text-[var(--muted)]">Standby ({state.error})</span>
         ) : items.length === 0 ? (
           <span className="text-[var(--muted)]">No matching entries.</span>

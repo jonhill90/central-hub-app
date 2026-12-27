@@ -50,25 +50,25 @@ export function RosterGrid({ cards, scenes, sessions, cursor, now = null }: { ca
   const isLive = mode === 'live'
   return (
     <>
-      <div className="ar-telemetry-bar" data-testid="roster-telemetry-bar" data-mode={mode}>
-        <div className="ar-telemetry-pills">
+      <div className="ar-telemetry-bar flex flex-wrap items-center justify-between gap-3" data-testid="roster-telemetry-bar" data-mode={mode}>
+        <div className="ar-telemetry-pills flex flex-wrap items-center gap-2.5">
           {isLive ? (
             <>
-              <span className={`ar-telemetry-pill${summary?.quotaHeadroomPct != null ? ' is-live' : ' is-unmeasured'}`}>
+              <span className={`ar-telemetry-pill px-2.5 py-1${summary?.quotaHeadroomPct != null ? ' is-live' : ' is-unmeasured'}`}>
                 Quota headroom: <strong>{summary?.quotaHeadroomPct != null ? `${summary.quotaHeadroomPct}%` : loading ? 'loading' : 'unmeasured'}</strong>
               </span>
-              <span className={`ar-telemetry-pill${summary?.activeRexWindows != null ? ' is-live' : ' is-unmeasured'}`}>
+              <span className={`ar-telemetry-pill px-2.5 py-1${summary?.activeRexWindows != null ? ' is-live' : ' is-unmeasured'}`}>
                 Rex lanes: <strong>{summary?.activeRexWindows != null ? summary.activeRexWindows : loading ? 'loading' : 'unmeasured'}</strong>
               </span>
-              <span className={`ar-telemetry-pill${summary?.loopEngineStatus === 'connected' ? ' is-live' : ' is-unmeasured'}`}>
+              <span className={`ar-telemetry-pill px-2.5 py-1${summary?.loopEngineStatus === 'connected' ? ' is-live' : ' is-unmeasured'}`}>
                 Loop engine: <strong>{summary?.loopEngineStatus ?? (loading ? 'loading' : 'not connected')}</strong>
               </span>
-              <span className="ar-telemetry-pill is-unmeasured">
+              <span className="ar-telemetry-pill is-unmeasured px-2.5 py-1">
                 Live sources: <strong>{summary ? `${summary.connectedSources}/3` : 'unmeasured'}</strong>
               </span>
             </>
           ) : (
-            <span className="ar-telemetry-pill">
+            <span className="ar-telemetry-pill px-2.5 py-1">
               <strong>Dev Mock</strong> · sample preview data
             </span>
           )}

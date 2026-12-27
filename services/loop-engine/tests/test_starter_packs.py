@@ -21,7 +21,7 @@ EXPECTED_IDS = [
     "keycloak",
     "kubernetes",
     "local-gpu",
-    "mem0-qdrant",
+    "memory-providers",
     "obsidian-notebook",
     "openbao",
     "openclaw",

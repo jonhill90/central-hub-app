@@ -25,6 +25,7 @@ import { filterLinks, flattenNav } from '@/lib/palette'
 import { HillLogo } from './HillLogo'
 import { Avatar, Bell_, HUB_THEME_PRESETS } from './TopBarTools'
 import { CleanSidebarNav } from './CleanSidebarNav'
+import { DevMockProvider, DevMockToggle } from './control/DevMockContext'
 import type { TinkerLiveData } from '@/lib/tinker-data'
 import { HubInlineWidgetGrid } from './studio/HubInlineWidgetGrid'
 import { RightWidgetDrawer } from './studio/RightWidgetDrawer'
@@ -36,17 +37,69 @@ const COLLAPSED_KEY = 'hub_sidebar_collapsed'
 const THEME_CYCLE = HUB_THEME_PRESETS.map((t) => t.id)
 const THEME_LABELS = Object.fromEntries(HUB_THEME_PRESETS.map((t) => [t.id, t.label])) as Record<(typeof THEME_CYCLE)[number], string>
 
+export type PaletteCategory = 'Signals' | 'Widgets' | 'Packs' | 'Agents' | 'Decision Cards' | 'Routes'
+
+export interface IndexedPaletteItem {
+  label: string
+  href: string
+  group?: string
+  keywords?: string
+  category?: PaletteCategory
+}
+
+const PALETTE_CATEGORY_ORDER: readonly PaletteCategory[] = [
+  'Signals',
+  'Decision Cards',
+  'Widgets',
+  'Packs',
+  'Agents',
+  'Routes',
+]
+
+export function groupPaletteItems(items: readonly IndexedPaletteItem[]): Array<{
+  category: PaletteCategory
+  items: IndexedPaletteItem[]
+}> {
+  const buckets = new Map<PaletteCategory, IndexedPaletteItem[]>()
+  for (const cat of PALETTE_CATEGORY_ORDER) buckets.set(cat, [])
+  for (const item of items) {
+    const cat: PaletteCategory = item.category ?? 'Routes'
+    buckets.get(cat)!.push(item)
+  }
+  return PALETTE_CATEGORY_ORDER.map((category) => ({
+    category,
+    items: buckets.get(category) ?? [],
+  })).filter((g) => g.items.length > 0)
+}
+
+const EXTRA_PALETTE_INDEX: readonly IndexedPaletteItem[] = [
+  { label: 'Where We Are (Top Signals)', href: '/#signal-first-home', category: 'Signals', group: 'Home', keywords: 'signal cockpit overview wave' },
+  { label: 'Noise / Backlog Drawer', href: '/#noise-backlog', category: 'Signals', group: 'Home', keywords: 'noise backlog overflow' },
+  { label: 'Decision Cards Queue', href: '/#decision-cards', category: 'Decision Cards', group: 'Home', keywords: 'owner unblock approve decide' },
+  { label: 'Approvals Inbox', href: '/operations/approvals', category: 'Decision Cards', group: 'Operate', keywords: 'approvals quarantine pending' },
+  { label: 'Now Strip Widget', href: '/studio', category: 'Widgets', group: 'Studio', keywords: 'widget pipeline live status' },
+  { label: 'Ops Brief Widget', href: '/studio', category: 'Widgets', group: 'Studio', keywords: 'widget brief health quarantine' },
+  { label: 'Speedrun Splits Widget', href: '/studio?view=speedrun', category: 'Widgets', group: 'Studio', keywords: 'widget splits speedrun' },
+  { label: 'Screens Wall Widget', href: '/screens', category: 'Widgets', group: 'Studio', keywords: 'widget screens monitor displays' },
+  { label: 'System Packs Catalog', href: '/connect', category: 'Packs', group: 'Connect', keywords: 'pack manifest catalog integrations' },
+  { label: 'Pack Connections & Runtime', href: '/connect/runtime', category: 'Packs', group: 'Connect', keywords: 'pack runtime mcp tools' },
+  { label: 'Agent Roster', href: '/agents', category: 'Agents', group: 'Core', keywords: 'agent profiles fleet workers' },
+  { label: 'Agent Chat Workspace', href: '/chat', category: 'Agents', group: 'Core', keywords: 'agent chat direct messages subagents' },
+]
+
 function CommandPalette({
   items,
   onClose,
 }: {
-  items: Array<{ label: string; href: string; group?: string }>
+  items: IndexedPaletteItem[]
   onClose: () => void
 }) {
   const router = useRouter()
   const [q, setQ] = useState('')
   const [i, setI] = useState(0)
-  const hits = filterLinks(items, q)
+  const hits = filterLinks(items, q) as IndexedPaletteItem[]
+  const grouped = useMemo(() => groupPaletteItems(hits), [hits])
+  const flatHits = useMemo(() => grouped.flatMap((g) => g.items), [grouped])
   const go = (href: string) => {
     onClose()
     router.push(href)
@@ -59,8 +112,8 @@ function CommandPalette({
           role="combobox"
           aria-expanded="true"
           aria-controls="palette-list"
-          aria-activedescendant={hits[i] ? `pal-${i}` : undefined}
-          placeholder="Jump to a workspace, agent, or page…"
+          aria-activedescendant={flatHits[i] ? `pal-${i}` : undefined}
+          placeholder="Jump to signals, widgets, packs, agents, decisions, or routes…"
           value={q}
           onChange={(e) => {
             setQ(e.target.value)
@@ -69,30 +122,40 @@ function CommandPalette({
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') {
               e.preventDefault()
-              setI(Math.min(i + 1, hits.length - 1))
+              setI(Math.min(i + 1, Math.max(0, flatHits.length - 1)))
             } else if (e.key === 'ArrowUp') {
               e.preventDefault()
               setI(Math.max(i - 1, 0))
-            } else if (e.key === 'Enter' && hits[i]) {
-              go(hits[i].href)
+            } else if (e.key === 'Enter' && flatHits[i]) {
+              go(flatHits[i].href)
             }
           }}
         />
         <ul id="palette-list" role="listbox">
-          {hits.map((l, n) => (
-            <li
-              key={`${l.href}-${l.label}`}
-              id={`pal-${n}`}
-              role="option"
-              aria-selected={n === i}
-              onMouseEnter={() => setI(n)}
-              onClick={() => go(l.href)}
-            >
-              {l.label}
-              {l.group ? <span className="muted"> · {l.group}</span> : null}
+          {grouped.map((g) => (
+            <li key={g.category} role="presentation" className="palette-group-wrap">
+              <div className="palette-group-head">{g.category}</div>
+              <ul role="group" aria-label={g.category} className="m-0 list-none p-0">
+                {g.items.map((l) => {
+                  const n = flatHits.indexOf(l)
+                  return (
+                    <li
+                      key={`${g.category}-${l.href}-${l.label}`}
+                      id={`pal-${n}`}
+                      role="option"
+                      aria-selected={n === i}
+                      onMouseEnter={() => setI(n)}
+                      onClick={() => go(l.href)}
+                    >
+                      {l.label}
+                      {l.group ? <span className="muted"> · {l.group}</span> : null}
+                    </li>
+                  )
+                })}
+              </ul>
             </li>
           ))}
-          {hits.length === 0 && <li className="muted">Nothing matches.</li>}
+          {flatHits.length === 0 && <li className="muted">Nothing matches.</li>}
         </ul>
       </div>
     </div>
@@ -177,14 +240,22 @@ export function Shell({
   }, [])
 
   const paletteItems = useMemo(() => {
-    const bp: Array<{ label: string; href: string; group?: string }> = doc.navItems
+    const routes: IndexedPaletteItem[] = doc.navItems
       .filter((x) => !x.hidden && x.kind !== 'divider')
-      .map((x) => ({ label: x.label, href: x.href, group: x.group === 'core' ? undefined : x.group }))
-    const seen = new Set(bp.map((x) => x.href))
+      .map((x) => ({
+        label: x.label,
+        href: x.href,
+        group: x.group === 'core' ? undefined : x.group,
+        category: 'Routes',
+      }))
+    const seenRoutes = new Set(routes.map((x) => x.href))
     for (const fallback of flattenNav(nav)) {
-      if (!seen.has(fallback.href)) bp.push(fallback)
+      if (!seenRoutes.has(fallback.href)) {
+        routes.push({ ...fallback, category: 'Routes' })
+        seenRoutes.add(fallback.href)
+      }
     }
-    return bp
+    return [...EXTRA_PALETTE_INDEX, ...routes]
   }, [doc.navItems, nav])
 
   const hits = filterLinks(paletteItems, sq)
@@ -260,6 +331,7 @@ export function Shell({
   const isChatFlush = path === '/chat' || path.startsWith('/chat/')
 
   return (
+    <DevMockProvider>
     <div className={`shell${js ? ' js' : ''}${drawer ? ' drawer' : ''}${collapsed ? ' collapsed' : ''}`}>
       <header className="topbar">
         <div className="bar-start">
@@ -356,6 +428,7 @@ export function Shell({
         </div>
 
         <div className="tools">
+          <DevMockToggle compact />
           <button
             type="button"
             className={`tkr-theme-pill tkr-studio-pill${studioOpen ? ' active' : ''}`}
@@ -440,5 +513,6 @@ export function Shell({
       {studioOpen && !fixedMetaPage && <FloatingStudioDock />}
       {palette && <CommandPalette items={paletteItems} onClose={() => setPalette(false)} />}
     </div>
+    </DevMockProvider>
   )
 }

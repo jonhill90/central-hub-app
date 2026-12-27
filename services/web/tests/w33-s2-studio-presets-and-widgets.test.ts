@@ -208,7 +208,7 @@ describe('GET /api/v1/packs/widgets and StudioPresetsAndWidgets rendering (SPEC-
       const ids = data.packs.map((p) => p.pack_id)
       expect(ids).toContain('docker')
       expect(ids).toContain('github')
-      expect(ids).toContain('mem0-qdrant')
+      expect(ids).toContain('memory-providers')
       expect(ids).toContain('antigravity')
       expect(ids).toContain('hermes')
       for (const pack of data.packs) {

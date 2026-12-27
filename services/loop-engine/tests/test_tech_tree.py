@@ -44,7 +44,7 @@ def test_evaluate_tech_tree_unlocks_next_tier_after_prereqs() -> None:
     assert result["counts"]["unlocked"] == 4
     assert result["counts"]["next_available"] == 2
     next_ids = [n["id"] for n in result["next_available"]]
-    assert all(nid in {"github", "keycloak", "mem0-qdrant", "proxmox"} for nid in next_ids)
+    assert all(nid in {"github", "keycloak", "memory-providers", "proxmox"} for nid in next_ids)
 
 
 def test_load_tech_tree_rejects_unknown_prerequisite(tmp_path: Path) -> None:

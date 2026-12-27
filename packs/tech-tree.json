@@ -158,6 +158,30 @@
       "requires": ["rex"]
     },
     {
+      "id": "ttyd-terminal",
+      "pack_id": "ttyd-terminal",
+      "tier": 2,
+      "title": "ttyd Terminal",
+      "summary": "Strict-FOSS web terminal screen provider for zone-1 agent-box shell sessions.",
+      "requires": ["docker"]
+    },
+    {
+      "id": "neko-browser",
+      "pack_id": "neko-browser",
+      "tier": 2,
+      "title": "Neko Browser",
+      "summary": "Strict-FOSS WebRTC virtual browser screen provider for zone-1 agent-box sessions.",
+      "requires": ["docker"]
+    },
+    {
+      "id": "novnc-desktop",
+      "pack_id": "novnc-desktop",
+      "tier": 2,
+      "title": "noVNC Desktop",
+      "summary": "Strict-FOSS HTML5 VNC desktop screen provider for zone-1 agent-box sessions.",
+      "requires": ["docker"]
+    },
+    {
       "id": "hermes",
       "pack_id": "hermes",
       "tier": 3,

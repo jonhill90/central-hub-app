@@ -22,7 +22,7 @@ def test_repo_tech_tree_matches_all_19_real_packs() -> None:
 
     real_pack_ids = {p["id"] for p in list_packs(packs_dir)}
     node_pack_ids = {n["pack_id"] for n in tree["nodes"]}
-    assert len(real_pack_ids) == 19
+    assert len(real_pack_ids) == 22
     assert node_pack_ids == real_pack_ids
 
 

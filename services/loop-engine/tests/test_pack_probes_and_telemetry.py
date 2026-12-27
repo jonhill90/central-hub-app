@@ -61,14 +61,14 @@ def _write_pack(root: Path, pack_id: str) -> None:
 
 def test_pack_probes_covers_all_19_packs_and_never_fabricates_live(monkeypatch) -> None:
     monkeypatch.setattr(pack_probes.shutil, "which", lambda _name: None)
-    for var in ("OPENCLAW_URL", "PAPERCLIP_URL", "QDRANT_URL", "PROXMOX_API_URL", "LOCAL_GPU_URL", "OPENBAO_ADDR", "KEYCLOAK_URL", "OBSIDIAN_NOTEBOOK_DIR"):
+    for var in ("OPENCLAW_URL", "PAPERCLIP_URL", "QDRANT_URL", "PROXMOX_API_URL", "LOCAL_GPU_URL", "OPENBAO_ADDR", "KEYCLOAK_URL", "OBSIDIAN_NOTEBOOK_DIR", "TTYD_URL", "NEKO_URL", "NOVNC_URL"):
         monkeypatch.delenv(var, raising=False)
 
     snapshot = pack_probes.run_all_probes(timeout=0.5)
-    assert snapshot["count"] == 19
+    assert snapshot["count"] == 22
     ids = [p["pack_id"] for p in snapshot["packs"]]
     assert ids == list(pack_probes.PACK_IDS)
-    assert len(set(ids)) == 19
+    assert len(set(ids)) == 22
     for entry in snapshot["packs"]:
         if entry["pack_id"] == "memory-providers":
             assert entry["status"] == "live"

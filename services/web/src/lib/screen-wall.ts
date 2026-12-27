@@ -2,8 +2,9 @@
 // Read-only peek layer with strict secret scrubbing, bounded timeouts, and honest provenance.
 
 import { readBearerToken } from './loop-control'
+import { inferProviderLabel, isSafeEmbedUrl, type ScreenSourceKind } from './screen-wall-helpers'
 
-export type ScreenSourceKind = 'terminal_pty' | 'browser' | 'desktop_vnc' | 'rex_pane' | 'acpx_stream'
+export { inferProviderLabel, isSafeEmbedUrl, type ScreenSourceKind }
 export type ScreenStatus = 'live' | 'idle' | 'offline' | 'unmeasured'
 export type ScreenProvenance = 'measured_live' | 'offline' | 'unmeasured'
 export type ScreenControlMode = 'view_only' | 'takeover_ready'
@@ -23,6 +24,9 @@ export interface ScreenTile {
   contextFillPct: number | null
   previewLines: string[]
   lastUpdated: string | null
+  providerPack?: string
+  trustZone?: string
+  embedUrl?: string | null
   reason?: string
 }
 
@@ -253,6 +257,196 @@ const defaultAgyStatusAdapter: ScreenSourceAdapter = {
   },
 }
 
+const SCREEN_PROVIDER_IDS = new Set(['ttyd-terminal', 'neko-browser', 'novnc-desktop', 'rex'])
+
+function sourceKindForProvider(packId: string, rawKind?: unknown): ScreenSourceKind {
+  if (
+    rawKind === 'terminal_pty' ||
+    rawKind === 'browser' ||
+    rawKind === 'desktop_vnc' ||
+    rawKind === 'rex_pane' ||
+    rawKind === 'acpx_stream'
+  ) {
+    return rawKind
+  }
+  const lower = packId.toLowerCase()
+  if (lower.includes('neko')) return 'browser'
+  if (lower.includes('novnc') || lower.includes('vnc')) return 'desktop_vnc'
+  if (lower.includes('rex')) return 'rex_pane'
+  return 'terminal_pty'
+}
+
+function defaultTrustZoneForProvider(packId: string): string {
+  const lower = packId.toLowerCase()
+  if (lower === 'rex' || lower.includes('rex-')) return 'zone-2-control-plane'
+  if (lower.includes('ttyd') || lower.includes('neko') || lower.includes('novnc')) return 'zone-1-agent-box'
+  return 'unassigned'
+}
+
+function isActiveSessionRecord(record: Record<string, unknown>): boolean {
+  if (record.active === true || record.session_active === true) return true
+  const s = typeof record.status === 'string' ? record.status.toLowerCase() : ''
+  return s === 'live' || s === 'active' || s === 'running'
+}
+
+export const defaultScreenPacksAdapter: ScreenSourceAdapter = {
+  id: 'screen-packs',
+  async probe(baseUrl, fetcher, env) {
+    if (!baseUrl) return []
+    const res = await fetcher(`${baseUrl}/api/v1/packs/widgets`, {
+      method: 'GET',
+      headers: loopEngineHeaders(env),
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    })
+    if (res.status === 404) return []
+    if (!res.ok) {
+      throw new Error(`upstream_${res.status}`)
+    }
+    const payload = (await res.json()) as unknown
+    const rawPacks = Array.isArray(payload)
+      ? payload
+      : payload && typeof payload === 'object'
+        ? Array.isArray((payload as Record<string, unknown>).packs)
+          ? ((payload as Record<string, unknown>).packs as unknown[])
+          : Array.isArray((payload as Record<string, unknown>).items)
+            ? ((payload as Record<string, unknown>).items as unknown[])
+            : null
+        : null
+    if (!rawPacks) return []
+
+    const configuredToken = readBearerToken(env)
+    const extraSecrets = configuredToken ? [configuredToken] : undefined
+    const now = new Date().toISOString()
+    const tiles: ScreenTile[] = []
+
+    for (const item of rawPacks) {
+      if (!item || typeof item !== 'object') continue
+      const pack = item as Record<string, unknown>
+      const packId =
+        typeof pack.id === 'string'
+          ? pack.id
+          : typeof pack.pack_id === 'string'
+            ? pack.pack_id
+            : ''
+      if (!packId) continue
+      const coreSlot =
+        typeof pack.core_slot === 'string'
+          ? pack.core_slot
+          : typeof pack.slot === 'string'
+            ? pack.slot
+            : ''
+      if (coreSlot !== 'screen-provider' && !SCREEN_PROVIDER_IDS.has(packId)) continue
+
+      const telemetry =
+        pack.telemetry && typeof pack.telemetry === 'object'
+          ? (pack.telemetry as Record<string, unknown>)
+          : null
+      const telemetryHasSession =
+        telemetry !== null &&
+        (telemetry.active === true ||
+          telemetry.session_active === true ||
+          (typeof telemetry.embed_url === 'string' && telemetry.embed_url.trim().length > 0))
+
+      const sessionsRaw = Array.isArray(pack.sessions) ? pack.sessions : null
+      const activeSessions: Array<Record<string, unknown>> = sessionsRaw
+        ? sessionsRaw.filter(
+            (s): s is Record<string, unknown> =>
+              Boolean(s && typeof s === 'object' && isActiveSessionRecord(s as Record<string, unknown>)),
+          )
+        : telemetryHasSession && telemetry
+          ? [
+              {
+                ...telemetry,
+                title: typeof pack.name === 'string' ? pack.name : packId,
+                preview_lines:
+                  typeof telemetry.summary === 'string'
+                    ? [telemetry.summary]
+                    : [`provider: ${packId}`, `status: ${String(telemetry.status ?? 'live')}`],
+              },
+            ]
+          : isActiveSessionRecord(pack)
+            ? [pack]
+            : []
+
+      if (activeSessions.length === 0) continue
+
+      const trustZone = scrubSecrets(
+        typeof pack.trust_zone === 'string'
+          ? pack.trust_zone
+          : typeof pack.trustZone === 'string'
+            ? pack.trustZone
+            : defaultTrustZoneForProvider(packId),
+        extraSecrets,
+      )
+      const providerPack = scrubSecrets(packId, extraSecrets)
+
+      for (let idx = 0; idx < activeSessions.length; idx++) {
+        const s = activeSessions[idx]
+        const sessionId =
+          typeof s.session_id === 'string'
+            ? scrubSecrets(s.session_id, extraSecrets)
+            : typeof s.id === 'string'
+              ? scrubSecrets(s.id, extraSecrets)
+              : `${providerPack}-${idx + 1}`
+        const isMeasured =
+          s.measured === true ||
+          (typeof s.checked_at === 'string' && s.checked_at.length > 0) ||
+          (typeof s.measured_at === 'string' && s.measured_at.length > 0) ||
+          (s.measured === undefined && (pack.measured === true || telemetryHasSession))
+        const embedCandidate =
+          typeof s.embed_url === 'string'
+            ? s.embed_url
+            : typeof s.embedUrl === 'string'
+              ? s.embedUrl
+              : typeof pack.embed_url === 'string'
+                ? pack.embed_url
+                : null
+        const previewSource = Array.isArray(s.preview_lines)
+          ? s.preview_lines
+          : Array.isArray(pack.preview_lines)
+            ? pack.preview_lines
+            : [`provider: ${providerPack}`, `zone: ${trustZone}`]
+
+        tiles.push({
+          id: `tile-${providerPack}-${sessionId}`,
+          agentId: typeof s.agent_id === 'string' ? scrubSecrets(s.agent_id, extraSecrets) : providerPack,
+          agentName:
+            typeof s.agent_name === 'string'
+              ? scrubSecrets(s.agent_name, extraSecrets)
+              : typeof s.title === 'string'
+                ? scrubSecrets(s.title, extraSecrets)
+                : typeof pack.title === 'string'
+                  ? scrubSecrets(pack.title, extraSecrets)
+                  : providerPack,
+          role: typeof s.role === 'string' ? scrubSecrets(s.role, extraSecrets) : 'Screen Provider',
+          laneLabel:
+            typeof s.lane_label === 'string'
+              ? scrubSecrets(s.lane_label, extraSecrets)
+              : typeof s.label === 'string'
+                ? scrubSecrets(s.label, extraSecrets)
+                : sessionId,
+          sourceKind: sourceKindForProvider(providerPack, s.source_kind ?? pack.source_kind),
+          status: isMeasured ? 'live' : 'unmeasured',
+          provenance: isMeasured ? 'measured_live' : 'unmeasured',
+          controlMode: normalizeControlMode(s.control_mode ?? pack.control_mode),
+          host: typeof s.host === 'string' ? scrubSecrets(s.host, extraSecrets) : 'loop-engine',
+          target: typeof s.target === 'string' ? scrubSecrets(s.target, extraSecrets) : `${providerPack}/${sessionId}`,
+          contextFillPct: null,
+          previewLines: sanitizePreviewLines(previewSource, extraSecrets),
+          lastUpdated: typeof s.updated_at === 'string' ? scrubSecrets(s.updated_at, extraSecrets) : now,
+          providerPack,
+          trustZone,
+          embedUrl: isSafeEmbedUrl(embedCandidate),
+        })
+      }
+    }
+
+    return tiles
+  },
+}
+
 export async function probeScreenWall(options?: {
   env?: Record<string, string | undefined>
   fetcher?: typeof fetch
@@ -263,7 +457,7 @@ export async function probeScreenWall(options?: {
   const env = options?.env ?? process.env
   const baseUrl = resolveLoopEngineUrl(env)
   const fetcher = options?.fetcher ?? fetch
-  const adapters = options?.adapters ?? [defaultAgyStatusAdapter]
+  const adapters = options?.adapters ?? [defaultAgyStatusAdapter, defaultScreenPacksAdapter]
   const measured_at = new Date().toISOString()
 
   if (!baseUrl && !options?.adapters) {

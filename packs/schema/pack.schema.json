@@ -142,6 +142,22 @@
         "minLength": 1,
         "maxLength": 48
       }
+    },
+    "core_slot": {
+      "type": "string",
+      "enum": [
+        "compute-provider",
+        "screen-provider",
+        "browser-zone",
+        "identity-zone"
+      ],
+      "description": "Optional SPEC-0087 core agent-box slot binding."
+    },
+    "trust_zone": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Optional trust zone classification (e.g. zone-1-agent-box, zone-2-control-plane, zone-0-personal)."
     }
   }
 }

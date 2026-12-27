@@ -1,0 +1,60 @@
+{
+  "schema_version": "1",
+  "id": "novnc-desktop",
+  "name": "noVNC Desktop",
+  "version": "1.0.0",
+  "license": "MPL-2.0",
+  "description": "Strict-FOSS HTML5 VNC client screen provider (noVNC, MPL-2.0) for zone-1 agent-box desktop sessions.",
+  "core_slot": "screen-provider",
+  "trust_zone": "zone-1-agent-box",
+  "connector": {
+    "mode": "deploy-optional",
+    "read_only": true,
+    "probe": {
+      "type": "http",
+      "env_url": "NOVNC_URL",
+      "path": "/",
+      "expected_status": 200
+    },
+    "auth": {
+      "type": "token",
+      "token": "${NOVNC_AUTH_TOKEN}"
+    },
+    "actions": [
+      {
+        "id": "novnc_status",
+        "summary": "Check noVNC desktop endpoint reachability (read-only).",
+        "read_only": true
+      }
+    ]
+  },
+  "widgets": [
+    {
+      "id": "novnc-status",
+      "primitive": "status-list",
+      "title": "noVNC Desktop Screen"
+    },
+    {
+      "id": "novnc-stats",
+      "primitive": "stat-strip",
+      "title": "Desktop Session Metrics"
+    }
+  ],
+  "room": {
+    "slug": "screens"
+  },
+  "deploy": {
+    "supported": true,
+    "method": "docker-compose",
+    "optional": true,
+    "notes": "Set NOVNC_URL to probe a running noVNC/websockify instance."
+  },
+  "tags": [
+    "novnc",
+    "vnc",
+    "desktop",
+    "screen-provider",
+    "zone-1-agent-box",
+    "foss"
+  ]
+}

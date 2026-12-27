@@ -61,6 +61,10 @@ PACK_IDS: tuple[str, ...] = (
     "openbao",
     "keycloak",
     "obsidian-notebook",
+    # Screen Providers (3)
+    "ttyd-terminal",
+    "neko-browser",
+    "novnc-desktop",
 )
 
 
@@ -764,6 +768,30 @@ def _probe_obsidian_notebook(timeout: float) -> dict[str, Any]:
     )
 
 
+def _probe_ttyd_terminal(timeout: float) -> dict[str, Any]:
+    base = (os.environ.get("TTYD_URL") or "").strip().rstrip("/")
+    if base:
+        return _probe_env_http("ttyd-terminal", "TTYD_URL", "/", timeout, display_name="ttyd Terminal")
+    binary = shutil.which("ttyd")
+    if binary:
+        return _probe_cli_version("ttyd-terminal", "ttyd", ["--version"], timeout, label="ttyd Terminal")
+    return _result(
+        "ttyd-terminal",
+        "unconfigured",
+        latency_ms=0,
+        summary="Set TTYD_URL or install ttyd CLI to probe ttyd Terminal",
+        metrics=[{"label": "Config", "value": "unset", "tone": "muted"}],
+    )
+
+
+def _probe_neko_browser(timeout: float) -> dict[str, Any]:
+    return _probe_env_http("neko-browser", "NEKO_URL", "/health", timeout, display_name="Neko Browser")
+
+
+def _probe_novnc_desktop(timeout: float) -> dict[str, Any]:
+    return _probe_env_http("novnc-desktop", "NOVNC_URL", "/", timeout, display_name="noVNC Desktop")
+
+
 PROBES: dict[str, Callable[[float], dict[str, Any]]] = {
     "antigravity": _probe_antigravity,
     "claude-code": _probe_claude_code,
@@ -784,6 +812,9 @@ PROBES: dict[str, Callable[[float], dict[str, Any]]] = {
     "openbao": _probe_openbao,
     "keycloak": _probe_keycloak,
     "obsidian-notebook": _probe_obsidian_notebook,
+    "ttyd-terminal": _probe_ttyd_terminal,
+    "neko-browser": _probe_neko_browser,
+    "novnc-desktop": _probe_novnc_desktop,
 }
 
 

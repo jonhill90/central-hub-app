@@ -24,8 +24,14 @@ REQUIRED_FIELDS = (
     "connector",
     "widgets",
 )
-OPTIONAL_FIELDS = ("room", "skill_path", "deploy", "tags")
+OPTIONAL_FIELDS = ("room", "skill_path", "deploy", "tags", "core_slot", "trust_zone")
 ALLOWED_TOP_LEVEL_FIELDS = frozenset(REQUIRED_FIELDS + OPTIONAL_FIELDS)
+CORE_SLOTS = frozenset({
+    "compute-provider",
+    "screen-provider",
+    "browser-zone",
+    "identity-zone",
+})
 CONNECTOR_MODES = frozenset({"connect-existing", "deploy-optional"})
 WIDGET_PRIMITIVES = frozenset({
     "stat-strip",
@@ -212,6 +218,14 @@ def validate_pack(
     if "tags" in data:
         if not isinstance(data["tags"], list) or not all(isinstance(t, str) and t.strip() for t in data["tags"]):
             raise PackValidationError("tags must be an array of non-empty strings")
+    if "core_slot" in data:
+        core_slot = data["core_slot"]
+        if not isinstance(core_slot, str) or core_slot not in CORE_SLOTS:
+            raise PackValidationError(f"core_slot must be one of {sorted(CORE_SLOTS)}")
+    if "trust_zone" in data:
+        trust_zone = data["trust_zone"]
+        if not isinstance(trust_zone, str) or not trust_zone.strip():
+            raise PackValidationError("trust_zone must be a non-empty string")
 
     _check_no_secrets(data)
 
@@ -268,6 +282,13 @@ def get_pack(pack_id: str, packs_dir: Path | str | None = None) -> dict[str, Any
     if not manifest.is_file():
         raise PackNotFoundError(f"pack not found: {pack_id}")
     return _load_manifest(manifest, expected_id=pack_id)
+
+
+def list_packs_by_slot(slot: str, packs_dir: Path | str | None = None) -> list[dict[str, Any]]:
+    """Return all validated packs bound to a specific SPEC-0087 ``core_slot``."""
+    if not isinstance(slot, str) or slot not in CORE_SLOTS:
+        raise PackValidationError(f"core_slot must be one of {sorted(CORE_SLOTS)}")
+    return [pack for pack in list_packs(packs_dir=packs_dir) if pack.get("core_slot") == slot]
 
 
 def list_pack_widgets(packs_dir: Path | str | None = None) -> list[dict[str, Any]]:

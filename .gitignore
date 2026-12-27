@@ -6,4 +6,5 @@ shots/
 __pycache__/
 .venv/
 .pytest_cache/
+.loop-preferences.sqlite*
 .env.starter

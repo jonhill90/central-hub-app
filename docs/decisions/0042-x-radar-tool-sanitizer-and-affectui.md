@@ -1,7 +1,7 @@
 ---
 id: D-0042
 kind: adr
-title: Adopt X knowledge distiller tool-output sanitizer affectui traces and ztk compactor
+title: X Radar, Tool Sanitizer, and AffectUI Trace Components with ZTK Compactor
 status: proposed
 date: 2026-12-27
 created: 2026-12-27

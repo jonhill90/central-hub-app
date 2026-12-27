@@ -12,6 +12,8 @@ import {
   Send,
   Sparkles,
   Square,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   Undo2,
   X,
@@ -42,6 +44,8 @@ import {
 import type { PackWidgetGroup } from '@/lib/studio-presets'
 import { usePackWidgetsCatalog } from './PackWidgetBlock'
 import { useHubWorkspace } from './HubWorkspaceProvider'
+import { dispatchAgyTurn } from '@/components/agent-profiles/agyClient'
+import { PREFERENCES_UPDATED_EVENT } from '@/components/control/TasteConstraintDeck'
 
 export type DockDrawTool = 'pen' | 'circle' | 'rect' | 'arrow'
 
@@ -550,6 +554,7 @@ export function FloatingStudioDock({
   const [pickedElement, setPickedElement] = useState<PickedElementInfo | null>(null)
   const [prompt, setPrompt] = useState('')
   const [busy, setBusy] = useState(false)
+  const [voteBusy, setVoteBusy] = useState<'keep' | 'never_again' | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [agyStatus, setAgyStatus] = useState<AgyStatusSnapshot>(
     initialAgyStatus ?? { available: false, label: 'agy: checking' },
@@ -592,21 +597,24 @@ export function FloatingStudioDock({
     }
   }, [initialAgyStatus])
 
-  // Escape exits pick/draw modes cleanly
+  // Escape exits pick/draw modes first; otherwise closes Studio Dock cleanly
   useEffect(() => {
-    if (!pickMode && !drawMode) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key !== 'Escape') return
+      if (pickMode || drawMode) {
         e.preventDefault()
         setPickMode(false)
         setDrawMode(false)
         setDraftStroke(null)
         clearHighlight()
+        return
       }
+      e.preventDefault()
+      closeStudio()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [pickMode, drawMode, clearHighlight])
+  }, [pickMode, drawMode, clearHighlight, closeStudio])
 
   // Click-to-pick hover outline + click capture
   useEffect(() => {
@@ -685,6 +693,40 @@ export function FloatingStudioDock({
     setDraftStroke(null)
   }
 
+  const handlePreferenceVote = async (vote: 'keep' | 'never_again') => {
+    setVoteBusy(vote)
+    const label = pickedElement?.label || pickedElement?.selector || prompt.trim() || pathname
+    const text =
+      prompt.trim() ||
+      (vote === 'keep' ? `Keep ${label}` : `Never again: ${label}`)
+    try {
+      const res = await fetch('/api/v1/preferences', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Central-Hub-Action': '1',
+        },
+        body: JSON.stringify({
+          vote,
+          text,
+          scope: pickedElement?.packId || 'ui',
+          element: pickedElement?.selector || undefined,
+          route: pathname,
+        }),
+      })
+      if (res.ok) {
+        setNotice(vote === 'keep' ? 'Saved Keep preference.' : 'Saved Never Again rule.')
+        window.dispatchEvent(new CustomEvent(PREFERENCES_UPDATED_EVENT))
+      } else {
+        setNotice(`Vote not saved (HTTP ${res.status}).`)
+      }
+    } catch {
+      setNotice('Preferences endpoint unreachable.')
+    } finally {
+      setVoteBusy(null)
+    }
+  }
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
     const trimmed = prompt.trim()
@@ -751,6 +793,26 @@ export function FloatingStudioDock({
       }
       setBusy(false)
       return
+    }
+
+    // Live agy workstation bridge dispatch (SPEC-0104): when an antigravity worker is online,
+    // dispatch via agyClient.dispatchAgyTurn and render the live reply inline.
+    if (agyStatus.available) {
+      const turn = await dispatchAgyTurn(payload.prompt, (jobId) => {
+        setNotice(`Waiting for live agy reply (${jobId})…`)
+      })
+      if (turn.dispatched) {
+        if (turn.status === 'completed') {
+          setNotice(`agy reply: ${(turn.reply || 'Completed').slice(0, 240)}`)
+          setPrompt('')
+        } else if (turn.status === 'failed' || turn.status === 'cancelled') {
+          setNotice(`agy ${turn.status}: ${(turn.error || 'worker error').slice(0, 180)}`)
+        } else {
+          setNotice(`agy job ${turn.jobId} still running — check Harness status.`)
+        }
+        setBusy(false)
+        return
+      }
     }
 
     // Deeper code/visual edit beyond deterministic layout ops:
@@ -1125,6 +1187,28 @@ export function FloatingStudioDock({
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
               />
+              <button
+                type="button"
+                className="hub-chip-btn"
+                data-testid="dock-vote-keep"
+                disabled={voteBusy !== null}
+                aria-label="Vote Keep for selected element or note"
+                onClick={() => void handlePreferenceVote('keep')}
+              >
+                <ThumbsUp size={12} aria-hidden="true" />
+                <span>{voteBusy === 'keep' ? 'Saving…' : 'Keep'}</span>
+              </button>
+              <button
+                type="button"
+                className="hub-chip-btn"
+                data-testid="dock-vote-never"
+                disabled={voteBusy !== null}
+                aria-label="Vote Never Again for selected element or note"
+                onClick={() => void handlePreferenceVote('never_again')}
+              >
+                <ThumbsDown size={12} aria-hidden="true" />
+                <span>{voteBusy === 'never_again' ? 'Saving…' : 'Never Again'}</span>
+              </button>
               <button
                 type="submit"
                 className="hub-btn-primary"

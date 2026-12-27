@@ -117,34 +117,98 @@ def test_build_agy_command_allowlist_and_injection_rejection():
     cmd = agy_adapter.build_agy_command(
         acp=True,
         model="gemini-2.5-flash",
-        cwd="/workspace/repo",
-        prompt="Summarize status",
     )
     assert cmd == [
         "agy",
-        "--acp",
+        "acp",
         "--model",
         "gemini-2.5-flash",
-        "--cwd",
-        "/workspace/repo",
-        "--prompt",
-        "Summarize status",
     ]
+    assert "--acp" not in cmd
+    assert "--cwd" not in cmd
+
+    argv, stdin_text, validated_cwd = agy_adapter.build_agy_invocation(
+        prompt="Summarize status",
+        model="gemini-2.5-flash",
+        cwd="/workspace/repo",
+        stream_json=True,
+    )
+    assert argv == [
+        "agy",
+        "--output-format",
+        "stream-json",
+        "--model",
+        "gemini-2.5-flash",
+        "--print=Summarize status",
+    ]
+    assert stdin_text is None
+    assert validated_cwd == "/workspace/repo"
+
+    acp_argv, acp_stdin, acp_cwd = agy_adapter.build_agy_invocation(
+        prompt="Summarize status",
+        model="gemini-2.5-flash",
+        cwd="/workspace/repo",
+        acp=True,
+    )
+    assert acp_argv == ["agy", "acp", "--model", "gemini-2.5-flash"]
+    assert acp_stdin == "Summarize status"
+    assert acp_cwd == "/workspace/repo"
 
     with pytest.raises(ValueError, match="disallowed agy flag"):
         agy_adapter.build_agy_command(extra_flags={"--unsafe-exec": "true"})
 
+    with pytest.raises(ValueError, match="--acp"):
+        agy_adapter.build_agy_command(extra_flags={"--acp": "true"})
+
+    with pytest.raises(ValueError, match="--cwd"):
+        agy_adapter.build_agy_command(cwd="/workspace/repo")
+
     with pytest.raises(ValueError, match="invalid --model"):
         agy_adapter.build_agy_command(model="--inject")
 
-    with pytest.raises(ValueError, match="invalid --cwd"):
-        agy_adapter.build_agy_command(cwd="/tmp/a;rm -rf /")
+    with pytest.raises(ValueError, match="invalid cwd"):
+        agy_adapter.validate_cwd("/tmp/a;rm -rf /")
 
-    with pytest.raises(ValueError, match="invalid --cwd"):
-        agy_adapter.build_agy_command(cwd="/tmp/../etc")
+    with pytest.raises(ValueError, match="invalid cwd"):
+        agy_adapter.validate_cwd("/tmp/../etc")
 
     with pytest.raises(ValueError, match="invalid --prompt"):
         agy_adapter.build_agy_command(prompt="-h")
+
+
+def test_extract_stream_json_text_and_harness_worker_antigravity():
+    from loop_engine import harness_worker
+
+    ndjson = '\n'.join([
+        json.dumps({"type": "status", "message": "thinking"}),
+        json.dumps({"type": "delta", "text": "Hello "}),
+        json.dumps({"type": "delta", "text": "world"}),
+        json.dumps({"type": "done", "result": "Final answer"}),
+    ])
+    assert agy_adapter.extract_stream_json_text(ndjson) == "Final answer"
+    assert agy_adapter.extract_stream_json_text("plain stdout text") == "plain stdout text"
+
+    live_ndjson = '\n'.join([
+        json.dumps({"event": "step_update", "step_update": {"step_type": "agent_response", "text_delta": "W40_LIVE_OK"}}),
+        json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "W40_LIVE_OK\n"}}),
+    ])
+    assert agy_adapter.extract_stream_json_text(live_ndjson) == "W40_LIVE_OK"
+
+    argv, stdin_text = harness_worker.build_harness_invocation(
+        harness_worker.DEFAULT_TEMPLATE,
+        "antigravity",
+        "Check status",
+        model_hint="gemini-2.5-flash",
+    )
+    assert argv == [
+        "agy",
+        "--output-format",
+        "stream-json",
+        "--model",
+        "gemini-2.5-flash",
+        "--print=Check status",
+    ]
+    assert stdin_text is None
 
 
 def test_verifier_regressions_url_userinfo_redirect_and_bad_status():
@@ -211,10 +275,10 @@ def test_verifier_regressions_extra_flags_validation():
     with pytest.raises(ValueError, match="duplicate agy flag"):
         agy_adapter.build_agy_command(model="gemini-2.5-flash", extra_flags={"--model": "other"})
 
-    with pytest.raises(ValueError, match="boolean flag --acp does not accept a value"):
-        agy_adapter.build_agy_command(extra_flags={"--acp": "true"})
+    with pytest.raises(ValueError, match="boolean flag --no-server does not accept a value"):
+        agy_adapter.build_agy_command(extra_flags={"--no-server": "true"})
 
-    with pytest.raises(ValueError, match="invalid --cwd"):
+    with pytest.raises(ValueError, match="--cwd"):
         agy_adapter.build_agy_command(extra_flags={"--cwd": "/tmp/../etc"})
 
 

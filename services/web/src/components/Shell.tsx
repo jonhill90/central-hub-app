@@ -75,6 +75,7 @@ export function groupPaletteItems(items: readonly IndexedPaletteItem[]): Array<{
 
 const EXTRA_PALETTE_INDEX: readonly IndexedPaletteItem[] = [
   { label: 'Where We Are (Top Signals)', href: '/#signal-first-home', category: 'Signals', group: 'Home', keywords: 'signal cockpit overview wave' },
+  { label: 'X Signal Radar', href: '/#x-signal-radar', category: 'Signals', group: 'Home', keywords: 'x twitter bookmark radar distill url' },
   { label: 'Noise / Backlog Drawer', href: '/#noise-backlog', category: 'Signals', group: 'Home', keywords: 'noise backlog overflow' },
   { label: 'Decision Cards Queue', href: '/#decision-cards', category: 'Decision Cards', group: 'Home', keywords: 'owner unblock approve decide' },
   { label: 'Approvals Inbox', href: '/operations/approvals', category: 'Decision Cards', group: 'Operate', keywords: 'approvals quarantine pending' },
@@ -99,7 +100,38 @@ function CommandPalette({
   const [q, setQ] = useState('')
   const [i, setI] = useState(0)
   const [brainHits, setBrainHits] = useState<BrainSearchHit[]>([])
+  const [radarUrl, setRadarUrl] = useState('')
+  const [radarBusy, setRadarBusy] = useState(false)
+  const [radarMsg, setRadarMsg] = useState<string | null>(null)
   const hits = filterLinks(items, q) as IndexedPaletteItem[]
+
+  const distillFromPalette = async () => {
+    const trimmed = radarUrl.trim()
+    if (!trimmed) return
+    setRadarBusy(true)
+    setRadarMsg(null)
+    try {
+      const res = await fetch('/api/v1/radar/x/ingest', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Central-Hub-Action': '1',
+        },
+        body: JSON.stringify(/^https?:\/\//i.test(trimmed) ? { url: trimmed, fetch_remote: true } : { text: trimmed }),
+      })
+      const body = (await res.json().catch(() => ({}))) as Record<string, unknown>
+      if (!res.ok) {
+        setRadarMsg(typeof body.error === 'string' ? body.error : `Ingest failed (HTTP ${res.status})`)
+      } else {
+        setRadarMsg('Distilled to X Signal Radar')
+        setRadarUrl('')
+      }
+    } catch {
+      setRadarMsg('X Radar endpoint unreachable')
+    } finally {
+      setRadarBusy(false)
+    }
+  }
   const grouped = useMemo(() => groupPaletteItems(hits), [hits])
   const flatHits = useMemo(() => grouped.flatMap((g) => g.items), [grouped])
 
@@ -172,6 +204,33 @@ function CommandPalette({
             }
           }}
         />
+        <div className="flex flex-col gap-1 border-b border-[var(--border)] px-3 py-2" data-testid="palette-x-radar-bar">
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              value={radarUrl}
+              onChange={(e) => setRadarUrl(e.target.value)}
+              placeholder="Paste x.com URL to distill into X Signal Radar…"
+              aria-label="Paste X URL to distill"
+              data-testid="palette-x-radar-input"
+              className="min-w-0 flex-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11px] text-[var(--text)] placeholder:text-[var(--muted)]"
+            />
+            <button
+              type="button"
+              disabled={radarBusy || !radarUrl.trim()}
+              onClick={() => void distillFromPalette()}
+              data-testid="palette-x-radar-submit"
+              className="shrink-0 cursor-pointer rounded border border-[var(--accent)] bg-[var(--accent-fill)] px-2.5 py-1 text-[11px] font-medium text-[var(--bg)] disabled:opacity-50"
+            >
+              {radarBusy ? 'Distilling…' : 'Distill X'}
+            </button>
+          </div>
+          {radarMsg && (
+            <div className="text-[10.5px] text-[var(--muted)]" role="status" data-testid="palette-x-radar-msg">
+              {radarMsg}
+            </div>
+          )}
+        </div>
         <ul id="palette-list" role="listbox">
           {grouped.map((g) => (
             <li key={g.category} role="presentation" className="palette-group-wrap">

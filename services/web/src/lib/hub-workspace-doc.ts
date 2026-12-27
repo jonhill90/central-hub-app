@@ -50,6 +50,8 @@ export type HubBlockType =
   | 'Dictionary'
   | 'TrustLedger'
   | 'hub-brain'
+  | 'x-signal-radar'
+  | 'agent-trace-timeline'
   | 'AgentProfileHeader'
   | 'AgentGraphReplay'
   | 'AgentAbout'
@@ -207,6 +209,26 @@ export const BLOCK_CATALOG: BlockCatalogEntry[] = [
     desc: 'Hybrid semantic recall across hub repos and staleness/contradiction radar',
     defaultProps: {
       title: 'Hub-Brain Recall & Radar',
+      colSpan: 6,
+    },
+  },
+  {
+    type: 'x-signal-radar',
+    label: 'X Signal Radar',
+    category: 'Live Features',
+    desc: 'Paste x.com URLs or bookmark JSON to distill sanitized Signal, Already Built, and Noise cards',
+    defaultProps: {
+      title: 'X Signal Radar',
+      colSpan: 6,
+    },
+  },
+  {
+    type: 'agent-trace-timeline',
+    label: 'Agent Trace Timeline',
+    category: 'Live Features',
+    desc: 'Collapsible agent span tree with tool call args, status pills, handoff, and approval badges',
+    defaultProps: {
+      title: 'Agent Trace Timeline',
       colSpan: 6,
     },
   },

@@ -25,6 +25,8 @@ from dataclasses import dataclass
 from typing import Callable, Iterable, Mapping
 from urllib.parse import urlsplit
 
+from .tool_sanitizer import sanitize_text
+
 DEFAULT_TIMEOUT = 10.0
 MAX_TIMEOUT = 300.0
 DEFAULT_MAX_BYTES = 1_048_576
@@ -113,6 +115,39 @@ class FetchedPage:
     content_sha256: str
     truncated: bool = False
     etag: str | None = None
+    sanitized_text: str | None = None
+    sanitization: dict[str, object] | None = None
+
+
+_TEXT_CONTENT_PREFIXES = ("text/", "application/json", "application/xml", "application/xhtml+xml", "application/javascript")
+
+
+def _sanitize_fetched_body(data: bytes, content_type: str | None, url: str) -> tuple[str | None, dict[str, object]]:
+    ct = (content_type or "").split(";", 1)[0].strip().lower()
+    is_text = (not ct) or ct.startswith(_TEXT_CONTENT_PREFIXES) or ct.endswith("+json") or ct.endswith("+xml")
+    if not is_text:
+        return None, {
+            "sanitized": True,
+            "stripped_directives": 0,
+            "stripped_tags": 0,
+            "stripped_zero_width": 0,
+            "risk_score": 0.0,
+            "findings": [],
+            "skipped_binary": True,
+            "source": "safe_fetch",
+        }
+    decoded = data.decode("utf-8", errors="replace")
+    res = sanitize_text(decoded, source=f"safe_fetch:{url[:120]}")
+    return res.text, {
+        "sanitized": res.sanitized,
+        "stripped_directives": res.stripped_directives,
+        "stripped_tags": res.stripped_tags,
+        "stripped_zero_width": res.stripped_zero_width,
+        "risk_score": res.risk_score,
+        "findings": res.findings,
+        "truncated": res.truncated,
+        "source": "safe_fetch",
+    }
 
 
 Resolver = Callable[[str, int], Iterable[str]]
@@ -370,14 +405,18 @@ def _read(
     if truncated and not allow_truncated:
         raise ResponseTooLargeError(f"the body is over max_bytes ({max_bytes})")
     data = bytes(body[:max_bytes])
+    content_type = resp.getheader("Content-Type")
+    sanitized_text, sanitization = _sanitize_fetched_body(data, content_type, url)
     return FetchedPage(
         url=url,
         pinned_ip=pinned,
         status=resp.status,
-        content_type=resp.getheader("Content-Type"),
+        content_type=content_type,
         body=data,
         content_sha256=hashlib.sha256(data).hexdigest(),
         truncated=truncated,
         etag=resp.getheader("ETag"),
+        sanitized_text=sanitized_text,
+        sanitization=sanitization,
     )
 

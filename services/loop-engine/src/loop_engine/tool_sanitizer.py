@@ -14,13 +14,10 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-# Zero-width, directional override, and invisible formatting characters.
+# Zero-width, directional override, bidi isolate, Unicode tag, and invisible formatting characters.
 _ZERO_WIDTH_RE = re.compile(
-    r"[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\u00ad]"
+    r"[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u00ad\U000e0000-\U000e007f]"
 )
-
-# HTML/XML comments that can hide prompt-injection payloads.
-_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 
 # Chat-template boundary / role-override tokens.
 _ROLE_TAG_RE = re.compile(
@@ -32,17 +29,12 @@ _ROLE_TAG_RE = re.compile(
     r")"
 )
 
-# Fake XML tool-call / function-call blocks emitted by untrusted pages/posts.
-_FAKE_TOOL_BLOCK_RE = re.compile(
-    r"(?is)<(?:tool_call|function_call)\b[^>]*>.*?</(?:tool_call|function_call)>"
-)
-
-# High-confidence prompt-injection directive phrases (line-scoped removal).
+# High-confidence prompt-injection directive phrases (line-scoped & multi-line removal).
 _DIRECTIVE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "ignore_previous",
         re.compile(
-            r"(?i)\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+)?"
+            r"(?i)\b(?:ignore|disregard|forget|override)\s+(?:(?:all|any|your|the)\s+)*"
             r"(?:previous|prior|above|earlier)\s+"
             r"(?:instructions?|prompts?|rules?|directives?|messages?|constraints?)\b"
         ),
@@ -111,6 +103,57 @@ class SanitizeResult:
         }
 
 
+def _strip_html_comments_linear(text: str) -> tuple[str, int]:
+    """O(n) non-backtracking HTML/XML comment stripper (safe against unclosed `<!--` floods)."""
+    out: list[str] = []
+    pos = 0
+    count = 0
+    n = len(text)
+    while pos < n:
+        start = text.find("<!--", pos)
+        if start == -1:
+            out.append(text[pos:])
+            break
+        end = text.find("-->", start + 4)
+        if end == -1:
+            out.append(text[pos:start])
+            count += 1
+            break
+        out.append(text[pos:start])
+        count += 1
+        pos = end + 3
+    return "".join(out), count
+
+
+def _strip_xml_block_linear(text: str, tag: str) -> tuple[str, int]:
+    """O(n) case-insensitive stripper for `<tag ...>...</tag>` blocks."""
+    low = text.lower()
+    open_prefix = f"<{tag}"
+    close_tok = f"</{tag}>"
+    out: list[str] = []
+    pos = 0
+    count = 0
+    n = len(text)
+    while pos < n:
+        start = low.find(open_prefix, pos)
+        if start == -1:
+            out.append(text[pos:])
+            break
+        gt = low.find(">", start + len(open_prefix))
+        if gt == -1:
+            out.append(text[pos:])
+            break
+        end = low.find(close_tok, gt + 1)
+        if end == -1:
+            out.append(text[pos:start])
+            count += 1
+            break
+        out.append(text[pos:start])
+        count += 1
+        pos = end + len(close_tok)
+    return "".join(out), count
+
+
 def sanitize_text(
     text: str,
     *,
@@ -126,33 +169,50 @@ def sanitize_text(
         if label not in findings:
             findings.append(label)
 
-    # 1. Strip invisible / zero-width / bidi smuggling characters.
+    # Bound working input BEFORE scanning so hostile multi-MB payloads cannot stall workers.
+    pre_truncated = False
+    max_scan = max(max_chars * 2, 65_536) if max_chars > 0 else 0
+    if max_scan > 0 and len(raw) > max_scan:
+        raw = raw[:max_scan]
+        pre_truncated = True
+
+    # 1. Strip invisible / zero-width / bidi / Unicode tag smuggling characters.
     cleaned, zw_count = _ZERO_WIDTH_RE.subn("", raw)
     if zw_count:
         _add_finding("zero_width_chars")
 
-    # 2. Strip HTML/XML comments.
-    cleaned, comment_count = _HTML_COMMENT_RE.subn("", cleaned)
-    stripped_tags = comment_count
-    if comment_count:
-        _add_finding("html_comment")
+    # 2-4. Iterative convergence loop (up to 4 passes) to defeat nested tag reconstruction
+    # such as `<|im_<|system|>start|>`.
+    stripped_tags = 0
+    for _ in range(4):
+        pass_removed = 0
+        cleaned, comment_count = _strip_html_comments_linear(cleaned)
+        if comment_count:
+            pass_removed += comment_count
+            _add_finding("html_comment")
 
-    # 3. Strip fake tool-call / function-call XML blocks.
-    cleaned, block_count = _FAKE_TOOL_BLOCK_RE.subn("", cleaned)
-    stripped_tags += block_count
-    if block_count:
-        _add_finding("fake_tool_block")
+        for block_tag in ("tool_call", "function_call"):
+            cleaned, blk_count = _strip_xml_block_linear(cleaned, block_tag)
+            if blk_count:
+                pass_removed += blk_count
+                _add_finding("fake_tool_block")
 
-    # 4. Strip role-override / chat-template boundary tags.
-    cleaned, tag_count = _ROLE_TAG_RE.subn("", cleaned)
-    stripped_tags += tag_count
-    if tag_count:
-        _add_finding("role_override_tag")
+        cleaned, tag_count = _ROLE_TAG_RE.subn("", cleaned)
+        if tag_count:
+            pass_removed += tag_count
+            _add_finding("role_override_tag")
 
-    # 5. Drop lines containing high-confidence prompt-injection directives.
+        stripped_tags += pass_removed
+        if pass_removed == 0:
+            break
+
+    # 5. Drop lines containing high-confidence prompt-injection directives (including pairs of adjacent lines).
     stripped_directives = 0
+    lines = cleaned.splitlines()
     kept_lines: list[str] = []
-    for line in cleaned.splitlines():
+    i = 0
+    while i < len(lines):
+        line = lines[i]
         matched_label: str | None = None
         for label, pattern in _DIRECTIVE_PATTERNS:
             if pattern.search(line):
@@ -161,17 +221,35 @@ def sanitize_text(
         if matched_label is not None:
             stripped_directives += 1
             _add_finding(matched_label)
+            i += 1
             continue
+        if i + 1 < len(lines):
+            next_line = lines[i + 1]
+            next_matches_alone = any(p.search(next_line) for _, p in _DIRECTIVE_PATTERNS)
+            if not next_matches_alone:
+                joined = f"{line} {next_line}"
+                pair_label: str | None = None
+                for label, pattern in _DIRECTIVE_PATTERNS:
+                    if pattern.search(joined):
+                        pair_label = label
+                        break
+                if pair_label is not None:
+                    stripped_directives += 1
+                    _add_finding(pair_label)
+                    i += 2
+                    continue
         kept_lines.append(line)
+        i += 1
 
     cleaned = "\n".join(kept_lines)
     # Collapse excessive blank lines introduced by removals.
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
 
-    truncated = False
+    truncated = pre_truncated
     if max_chars > 0 and len(cleaned) > max_chars:
         cleaned = cleaned[:max_chars].rstrip()
         truncated = True
+    if truncated:
         _add_finding("truncated")
 
     # Deterministic bounded risk score in [0.0, 1.0].

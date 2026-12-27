@@ -22,7 +22,7 @@ from starlette.responses import JSONResponse
 from hub_mcp import (auth, box_score, brain, c1, capability_manifest, capability_registry, chat, code_graph,
                      connector_bridge, gateway_policy, gateway_proxy, graph, intake, knowledge, loop_control, loops,
                      memory_bridge, notebook, orient, paperclip, profile, remote, signals, studio, synergy, toolbelt,
-                     trust_ledger, work)
+                     trust_ledger, work, x_radar)
 
 mcp = MCPServer("hub-mcp")
 
@@ -762,6 +762,26 @@ def brain_radar() -> dict:
 if brain.enabled():
     mcp.tool()(brain_search)
     mcp.tool()(brain_radar)
+
+
+# Opt-in X Knowledge Distiller & Noise Filter tool (W56-S1a), registered only with
+# HUB_MCP_X_RADAR_ENABLED=1 (x_radar.py), preserving the default 39-tool contract.
+def x_distill(
+    url: str | None = None,
+    urls: list[str] | None = None,
+    bookmarks: list[dict] | None = None,
+    offline: bool = True,
+) -> dict:
+    """Distill X posts or bookmarks into sanitized signal/overlap/noise cards (POST /api/v1/radar/x/ingest).
+
+    Read-only list when called with no inputs (GET /api/v1/radar/x); admin-gated when ingesting.
+    Off unless HUB_MCP_LOOP_API_URL is set.
+    """
+    return x_radar.x_distill(url=url, urls=urls, bookmarks=bookmarks, offline=offline)
+
+
+if x_radar.enabled():
+    mcp.tool()(x_distill)
 
 
 # Opt-in Step Timing Summary tool (W28-S2), registered only with HUB_MCP_STEP_TIMING_ENABLED=1 (step_timing.py),

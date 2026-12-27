@@ -336,6 +336,8 @@ from .ontology import GRADE_NAMES, ONTOLOGY, looks_like_a_credential, projection
 from . import secret_vault
 from .trust_ledger import evaluate_ledger, load_ledger
 from .hub_brain import HubBrain, resolve_brain_db_path, resolve_brain_roots
+from .tool_sanitizer import sanitize_payload
+from .x_radar import XRadarStore, distill_x_item
 from .secret_vault import Vault, VaultError
 from .rag_chunker import ChunkError, chunk_document
 from .rag_store import RagError, RagStore
@@ -654,6 +656,12 @@ def _mcp_route_allowed(method: str, parts: list[str]) -> tuple[bool, bool]:
         return True, False
     if parts == ["api", "v1", "brain", "index"] and method == "POST":
         return True, True
+    if parts == ["api", "v1", "radar", "x"] and method == "GET":
+        return True, False
+    if parts == ["api", "v1", "radar", "x", "ingest"] and method == "POST":
+        return True, True
+    if len(parts) == 6 and parts[:4] == ["api", "v1", "radar", "x"] and parts[4] and parts[5] == "action" and method == "POST":
+        return True, True
     if parts == ["api", "v1", "harnesses", "agy", "status"] and method == "GET":
         return True, False
     if parts == ["api", "v1", "harnesses", "agy", "conversations"] and method == "GET":
@@ -722,6 +730,23 @@ def _mcp_route_allowed(method: str, parts: list[str]) -> tuple[bool, bool]:
     if len(parts) == 5 and parts[:3] == ["api", "v1", "runs"] and parts[3] and parts[4] == "replay" and method == "GET":
         return True, False
     return False, False
+
+
+def _resolve_x_radar_db_path() -> Path:
+    raw = os.environ.get("HUB_X_RADAR_DB_PATH", "").strip()
+    if raw:
+        return Path(raw).expanduser()
+    return Path.home() / ".cache" / "central-hub" / "x-radar.sqlite"
+
+
+def _x_radar_counts(store: XRadarStore) -> dict[str, int]:
+    all_items = store.list_items(bucket="all", limit=200)
+    counts = {"signal": 0, "overlap": 0, "noise": 0, "total": len(all_items)}
+    for entry in all_items:
+        b = entry.get("bucket")
+        if b in ("signal", "overlap", "noise"):
+            counts[b] += 1
+    return counts
 
 
 _SENSITIVE_KEY_RE = re.compile(
@@ -1357,6 +1382,8 @@ def make_handler(
                             live_heads = None
                     with HubBrain(resolve_brain_db_path()) as brain:
                         return self._send(200, brain.scan_radar(live_heads=live_heads).to_dict())
+            if len(parts) >= 4 and parts[:4] == ["api", "v1", "radar", "x"]:
+                return self._x_radar(method, parts[4:], url.query)
             if parts[:3] == ["api", "v1", "preferences"]:
                 if len(parts) == 4 and parts[3] == "ontology":
                     if method != "GET":
@@ -2575,6 +2602,203 @@ def make_handler(
 
         # --- event-driven feature intake (W26-S1) ----------------------------------------------------------------------
 
+        def _x_radar(self, method: str, rest: list[str], query: str) -> None:
+            db_path = _resolve_x_radar_db_path()
+            if rest == []:
+                if method != "GET":
+                    raise _Refused(405, "method not allowed")
+                qs = urllib.parse.parse_qs(query, keep_blank_values=True)
+                unknown = set(qs) - {"bucket", "limit"}
+                if unknown or any(len(v) != 1 for v in qs.values()):
+                    raise _Refused(400, "GET /api/v1/radar/x accepts optional bucket and limit")
+                bucket = (qs.get("bucket", ["all"])[0] or "all").strip().lower()
+                if bucket not in ("signal", "overlap", "noise", "all"):
+                    raise _Refused(400, "bucket must be signal, overlap, noise, or all")
+                limit = _int(qs["limit"][0], "limit", 1, 200) if "limit" in qs else 50
+                db_path.parent.mkdir(parents=True, exist_ok=True)
+                with contextlib.closing(XRadarStore(db_path)) as store:
+                    items = store.list_items(bucket=bucket, limit=limit)
+                    counts = _x_radar_counts(store)
+                return self._send(200, {"items": items, "counts": counts})
+
+            if rest == ["ingest"]:
+                if method != "POST":
+                    raise _Refused(405, "method not allowed")
+                if query:
+                    raise _Refused(400, "POST /api/v1/radar/x/ingest takes no query")
+                self._verified_actor()
+                body = self._body(limit=SIGNALS_MAX_BODY)
+                if not isinstance(body, dict):
+                    raise _Refused(400, "body must be a JSON object")
+                entries: list[str | dict[str, Any]] = []
+                if isinstance(body.get("url"), str) and body["url"].strip():
+                    entries.append(body["url"].strip())
+                if "urls" in body:
+                    if not isinstance(body["urls"], list) or not all(isinstance(u, str) for u in body["urls"]):
+                        raise _Refused(400, "urls must be a list of strings")
+                    entries.extend(u.strip() for u in body["urls"] if u.strip())
+                for key in ("bookmarks", "items"):
+                    if key in body:
+                        raw_list = body[key]
+                        if not isinstance(raw_list, list) or not all(
+                            isinstance(x, (dict, str)) for x in raw_list
+                        ):
+                            raise _Refused(400, f"{key} must be a list of objects or strings")
+                        entries.extend(raw_list)
+                raw_text = body.get("text") if isinstance(body.get("text"), str) else body.get("raw")
+                if isinstance(raw_text, str) and raw_text.strip() and not entries:
+                    entry_obj: dict[str, Any] = {"text": raw_text.strip()}
+                    if isinstance(body.get("author"), str) and body["author"].strip():
+                        entry_obj["author"] = body["author"].strip()
+                    if isinstance(body.get("handle"), str) and body["handle"].strip():
+                        entry_obj["handle"] = body["handle"].strip()
+                    entries.append(entry_obj)
+                if not entries:
+                    raise _Refused(400, "provide url, urls, text, raw, bookmarks, or items")
+                if len(entries) > 100:
+                    raise _Refused(400, "at most 100 entries per ingest request")
+
+                offline_flag = body.get("offline")
+                fetch_live_flag = body.get("fetch_live")
+                fetch_remote_flag = body.get("fetch_remote")
+                if offline_flag is not None and not isinstance(offline_flag, bool):
+                    raise _Refused(400, "offline must be a boolean")
+                if fetch_live_flag is not None and not isinstance(fetch_live_flag, bool):
+                    raise _Refused(400, "fetch_live must be a boolean")
+                if fetch_remote_flag is not None and not isinstance(fetch_remote_flag, bool):
+                    raise _Refused(400, "fetch_remote must be a boolean")
+                if offline_flag is True or fetch_live_flag is False or fetch_remote_flag is False:
+                    fetch_remote = False
+                else:
+                    fetch_remote = True
+
+                existing_titles: list[str] = []
+                raw_titles = body.get("existing_titles")
+                if isinstance(raw_titles, list):
+                    existing_titles = [str(t) for t in raw_titles if t]
+                else:
+                    brain_db = resolve_brain_db_path()
+                    if brain_db.exists():
+                        try:
+                            seed_q = " ".join(
+                                str(e if isinstance(e, str) else e.get("text") or e.get("full_text") or "")
+                                for e in entries[:5]
+                            )[:240]
+                            if seed_q.strip():
+                                with HubBrain(brain_db) as brain:
+                                    bresp = brain.search(seed_q, limit=15, hybrid=False)
+                                    existing_titles = [
+                                        str(r.get("title") or "") for r in bresp.to_dict().get("results", []) if r.get("title")
+                                    ]
+                        except (OSError, ValueError, sqlite3.Error):
+                            existing_titles = []
+
+                prefs_arg: dict[str, Any] = {}
+                if isinstance(body.get("preferences"), dict):
+                    prefs_arg = body["preferences"]
+                else:
+                    try:
+                        payload = _prefs().get_payload()
+                        suppress = [
+                            str(it.get("text") or "").strip()
+                            for it in (payload.get("dislikes") or [])
+                            if isinstance(it, dict) and it.get("text")
+                        ]
+                        boost = [
+                            str(it.get("text") or "").strip()
+                            for it in (payload.get("likes") or [])
+                            if isinstance(it, dict) and it.get("text")
+                        ]
+                        prefs_arg = {"boost_terms": boost, "suppress_terms": suppress}
+                    except Exception:
+                        prefs_arg = {}
+
+                db_path.parent.mkdir(parents=True, exist_ok=True)
+                cards: list[dict[str, Any]] = []
+                with contextlib.closing(XRadarStore(db_path)) as store:
+                    for entry in entries:
+                        cards.append(
+                            distill_x_item(
+                                entry,
+                                store=store,
+                                existing_titles=existing_titles,
+                                preferences=prefs_arg,
+                                fetch_remote=fetch_remote,
+                            )
+                        )
+                    counts = _x_radar_counts(store)
+                return self._send(
+                    200,
+                    {
+                        "items": cards,
+                        "ingested": len(cards),
+                        "counts": counts,
+                        "offline": not fetch_remote,
+                    },
+                )
+
+            if len(rest) == 2 and rest[0] and rest[1] == "action":
+                if method != "POST":
+                    raise _Refused(405, "method not allowed")
+                if query:
+                    raise _Refused(400, "POST /api/v1/radar/x/{item_id}/action takes no query")
+                actor = self._verified_actor()
+                item_id = urllib.parse.unquote(rest[0]).strip()
+                body = self._body(limit=WORKBENCH_MAX_BODY)
+                if not isinstance(body, dict):
+                    raise _Refused(400, "body must be a JSON object")
+                action = str(body.get("action") or "").strip()
+                if action not in ("promote_signal", "dismiss_noise", "export_markdown"):
+                    raise _Refused(400, "action must be promote_signal, dismiss_noise, or export_markdown")
+                db_path.parent.mkdir(parents=True, exist_ok=True)
+                with contextlib.closing(XRadarStore(db_path)) as store:
+                    try:
+                        updated = store.record_action(item_id, action)
+                    except ValueError as exc:
+                        raise _Refused(400, str(exc)) from None
+                    if updated is None:
+                        raise _Refused(404, "x radar item not found")
+                    counts = _x_radar_counts(store)
+
+                resp: dict[str, Any] = {"item": updated, "action": action, "counts": counts}
+                if action == "export_markdown":
+                    resp["markdown"] = updated.get("markdown", "")
+                elif action == "promote_signal":
+                    intake_result = None
+                    if intake_factory is not None:
+                        try:
+                            with contextlib.closing(intake_factory()) as istore:
+                                intake_result = istore.submit(
+                                    {
+                                        "title": str(updated.get("title") or "X Signal")[:200],
+                                        "prompt": f"{updated.get('summary') or ''}\n\nSource: {updated.get('url') or ''}".strip()[:8000],
+                                        "source_harness": "x-radar",
+                                        "priority": "p2",
+                                        "tags": ["x-radar", "signal"],
+                                    },
+                                    actor=actor,
+                                )
+                        except IntakeInvalid:
+                            intake_result = None
+                    resp["intake"] = intake_result
+                elif action == "dismiss_noise":
+                    pref_result = None
+                    try:
+                        pref_result = _prefs().upsert_item(
+                            {
+                                "bucket": "dislikes",
+                                "text": f"x-radar dismissed: {str(updated.get('title') or item_id)[:180]}",
+                                "scope": "x-radar",
+                                "route": "/radar",
+                            }
+                        )
+                    except Exception:
+                        pref_result = None
+                    resp["preference_feedback"] = pref_result
+                return self._send(200, resp)
+
+            raise _Refused(404, "not found")
+
         def _intake(self, method: str, query: str) -> None:
             if method != "POST" and self.headers.get("Content-Length", "0") not in ("", "0"):
                 self.close_connection = True
@@ -3362,13 +3586,14 @@ def make_handler(
                             else None
                         )
                         default_cat = body.get("category")
+                        sanitized_items, sanitizer_audit = sanitize_payload(raw_items, source="signals_ingest")
                         built = [
                             store.build_explicit_item(
                                 item,
                                 default_source_id=default_src,
                                 default_category=default_cat,
                             )
-                            for item in raw_items
+                            for item in sanitized_items
                         ]
                         result = store.store_items(built, system1=signal_system1)
                         summary_fields: dict[str, Any] = {
@@ -3376,6 +3601,7 @@ def make_handler(
                             "ingested": result["ingested"],
                             "duplicates": result["duplicates"],
                             "total_processed": result["total_processed"],
+                            "sanitizer_audit": sanitizer_audit,
                         }
                     else:
                         src_id = check_signal_source_id(body["source_id"])

@@ -81,3 +81,10 @@ Measured (`max_iterations = 2`, external deterministic grading):
 - `trigger_bus` subscribes `pr.merged`, `signal.created`, `pack.degraded`, `trust.expired`, and `brain.contradiction` with idempotent event-ID dedup (`GET /api/v1/triggers/subscriptions`, `POST /api/v1/triggers/test-fire`).
 - `/graphs` provides visual node/edge authoring, live cycle/reachability validation, `POST /api/v1/graphs` save, 1-click launch, and a Trigger Subscriptions panel.
 - Pack actions expose `POST /api/v1/packs/{pack_id}/actions/{action}` + `hub-mcp` `pack_action` (HTTP-only); PG/Valkey probes split `cli_ready` from `service_live`; CI publishes `ghcr.io/jonhill90/central-hub-box-watch` by digest for `LOOP_ENGINE_BOX_WATCH_IMAGE`.
+
+## X Radar, Stage 10 Sanitizer, Trace UI & Output Compactor (`W56`, `SPEC-0119`, `D-0042`)
+
+- Deterministic X/social distiller deduplicates items and routes noise vs radar signals without paid scraping APIs.
+- Stage 10 tool-output sanitizer flags and quarantines prompt-injection markers while preserving benign payloads.
+- `affectui`-inspired trace/handoff view surfaces actor, step timing, status, and verification links cleanly.
+- `scripts/compact-output.sh` delegates to MIT `ztk` when on `PATH` and falls back to bounded deduplication/truncation preserving exit codes.

@@ -99,6 +99,78 @@ import { LiveGraphReplayWidget } from './LiveGraphReplayWidget'
 import { AckInboxWidget } from './AckInboxWidget'
 import { TrustLedgerCard } from '../TrustLedgerCard'
 import { HubBrainWidget } from './HubBrainWidget'
+import { XSignalRadarWidget, type XRadarItem } from '../XSignalRadarWidget'
+import { AgentTraceTimeline, type AgentTraceNode } from '../AgentTraceTimeline'
+
+function LiveAgentTraceWidget({ title }: { title: string }) {
+  const [nodes, setNodes] = useState<AgentTraceNode[]>([])
+  const [loaded, setLoaded] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    fetch('/api/v1/radar/x?bucket=all&limit=10', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { items?: XRadarItem[] } | null) => {
+        if (!active) return
+        const items = Array.isArray(data?.items) ? data.items : []
+        const mapped: AgentTraceNode[] = items.map((item) => {
+          const stripped =
+            (item.sanitizer_audit?.stripped_directives ?? 0) +
+            (item.sanitizer_audit?.stripped_tags ?? 0) +
+            (item.sanitizer_audit?.stripped_zero_width ?? 0)
+          return {
+            id: item.item_id,
+            label: item.title || item.item_id,
+            role: item.bucket,
+            status: stripped > 0 ? 'sanitized' : 'completed',
+            timestamp: item.created_at,
+            toolName: 'x_distill',
+            toolArgs: JSON.stringify({ bucket: item.bucket, score: item.score }),
+            handoffTo: item.action === 'promote_signal' ? 'signal-intake' : undefined,
+            approval:
+              item.license_status === 'allowed'
+                ? { state: 'approved', label: 'STD-0006 OK' }
+                : item.license_status === 'blocked'
+                  ? { state: 'rejected', label: 'STD-0006 Blocked' }
+                  : undefined,
+            sanitizedCount: stripped,
+            children: (item.github_repos || []).map((repo, idx) => ({
+              id: `${item.item_id}-repo-${idx}`,
+              label: repo.repo,
+              role: 'license-gate',
+              status: repo.license_status === 'blocked' ? 'failed' : 'completed',
+              toolName: 'check_license_std0006',
+              toolArgs: JSON.stringify({ spdx: repo.spdx || 'unknown' }),
+              approval: {
+                state:
+                  repo.license_status === 'allowed'
+                    ? 'approved'
+                    : repo.license_status === 'blocked'
+                      ? 'rejected'
+                      : 'required',
+                label: repo.spdx || repo.license_status,
+              },
+            })),
+          }
+        })
+        setNodes(mapped)
+        setLoaded(true)
+      })
+      .catch(() => {
+        if (active) setLoaded(true)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  return (
+    <AgentTraceTimeline
+      title={title}
+      nodes={nodes}
+    />
+  )
+}
 
 export const STUDIO_BLOCK_DRAG_MIME = 'application/x-central-hub-studio-item'
 
@@ -2063,6 +2135,12 @@ export function HubBlockRenderer({
 
     case 'hub-brain':
       return wrap(<HubBrainWidget title={String(p.title || 'Hub-Brain Recall & Radar')} />)
+
+    case 'x-signal-radar':
+      return wrap(<XSignalRadarWidget title={String(p.title || 'X Signal Radar')} />)
+
+    case 'agent-trace-timeline':
+      return wrap(<LiveAgentTraceWidget title={String(p.title || 'Agent Trace Timeline')} />)
 
     case 'AgentProfileHeader':
       return wrap(<AgentProfileHeaderWidget agentId={String(p.agentId || '')} title={String(p.title || '')} />)

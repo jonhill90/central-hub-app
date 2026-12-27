@@ -1,8 +1,9 @@
 'use client'
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { AlertTriangle, ChevronDown, ChevronRight, Inbox, RefreshCw, Sparkles } from 'lucide-react'
+import { AlertTriangle, ChevronDown, ChevronRight, Inbox, Radar, RefreshCw, Sparkles } from 'lucide-react'
 import { DevMockBadge, useDevMock, type DevMockSignal, type SignalCategory } from './DevMockContext'
+import { XSignalRadarWidget } from '../XSignalRadarWidget'
 
 export const MAX_TOP_SIGNALS = 5
 
@@ -192,6 +193,7 @@ export function SignalFirstHome({
   const [loading, setLoading] = useState(!initialSignals)
   const [refreshing, setRefreshing] = useState(false)
   const [noiseOpen, setNoiseOpen] = useState(false)
+  const [radarOpen, setRadarOpen] = useState(false)
 
   const loadSignals = useCallback(async (isManual = false) => {
     if (isManual) setRefreshing(true)
@@ -294,6 +296,16 @@ export function SignalFirstHome({
           <Link href="/agents" className="sfh-quick-link">Agents</Link>
           <Link href="/connect" className="sfh-quick-link">Packs</Link>
           <Link href="/chat" className="sfh-quick-link">Chat</Link>
+          <button
+            type="button"
+            className="sfh-quick-link inline-flex cursor-pointer items-center gap-1 border border-[var(--border)] bg-transparent"
+            aria-expanded={radarOpen}
+            data-testid="sfh-x-radar-toggle"
+            onClick={() => setRadarOpen((prev) => !prev)}
+          >
+            <Radar size={11} aria-hidden="true" />
+            <span>X Radar</span>
+          </button>
         </div>
       </div>
 
@@ -338,6 +350,12 @@ export function SignalFirstHome({
               <div className="sfh-card-summary">{sig.summary}</div>
             </Link>
           ))}
+        </div>
+      )}
+
+      {radarOpen && (
+        <div id="x-signal-radar" className="mt-2">
+          <XSignalRadarWidget title="X Signal Radar" compact />
         </div>
       )}
 

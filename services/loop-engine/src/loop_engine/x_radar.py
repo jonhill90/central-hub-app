@@ -352,7 +352,19 @@ def score_and_classify(
     summary = clean_text[:280]
 
     parsed = parse_x_url(url)
-    item_key = parsed["url"] if parsed else f"{url}|{clean_text[:80]}"
+    safe_author = sanitize_tool_output(author or handle or "unknown", source="x_radar_author", max_chars=120)["text"] or "unknown"
+    safe_handle = sanitize_tool_output(handle, source="x_radar_handle", max_chars=80)["text"]
+    raw_url = parsed["url"] if parsed else url
+    safe_url = raw_url if isinstance(raw_url, str) and raw_url.strip().lower().startswith(("http://", "https://")) else ""
+    safe_repos: list[dict[str, Any]] = []
+    for rm in repo_meta:
+        clean_rm = dict(rm)
+        if isinstance(clean_rm.get("description"), str) and clean_rm["description"]:
+            clean_rm["description"] = sanitize_tool_output(
+                clean_rm["description"], source="x_radar_repo", max_chars=400
+            )["text"]
+        safe_repos.append(clean_rm)
+    item_key = parsed["url"] if parsed else f"{safe_url}|{clean_text[:80]}"
 
     return {
         "item_id": _stable_item_id(item_key),
@@ -361,10 +373,10 @@ def score_and_classify(
         "title": title,
         "summary": summary,
         "text": clean_text,
-        "author": author or handle or "unknown",
-        "handle": handle,
-        "url": parsed["url"] if parsed else url,
-        "github_repos": repo_meta,
+        "author": safe_author,
+        "handle": safe_handle,
+        "url": safe_url,
+        "github_repos": safe_repos,
         "license_status": license_status,
         "overlap_matches": overlaps,
         "reasons": reasons,
@@ -446,7 +458,10 @@ class XRadarStore:
             INSERT INTO x_radar_items (item_id, bucket, score, url, action, payload_json, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(item_id) DO UPDATE SET
-                bucket = excluded.bucket,
+                bucket = CASE
+                    WHEN x_radar_items.action = 'dismiss_noise' THEN 'noise'
+                    ELSE excluded.bucket
+                END,
                 score = excluded.score,
                 url = excluded.url,
                 action = COALESCE(excluded.action, x_radar_items.action),

@@ -16,6 +16,7 @@ import { ageSeconds, heartbeatAge, originOf } from '@/lib/acpx'
 import type { GraphTopology } from '@/lib/loop-control'
 import { nodeMarks } from '@/lib/graph-layout'
 import { GraphTopologySvg, ReceiptStamp } from './GraphTopologySvg'
+import { AgentTraceTimeline, buildTraceNodesFromRun } from './AgentTraceTimeline'
 import { short, when } from './RunParts'
 
 type Item = { at: string; order: number; step?: RunStep; event?: RunEvent }
@@ -198,6 +199,12 @@ export function RunDetailCockpit({ run, steps, events, topology, topologyNote, t
           <RunInspector run={run} steps={steps} lease={diagnostics?.lease ?? run.lease ?? null} frontier={diagnostics?.fault.recovery_frontier_node ?? null} now={now} />
         </div>
         <h2>Timeline</h2>
+        <div className="mb-3">
+          <AgentTraceTimeline
+            title="Agent Trace Tree"
+            nodes={buildTraceNodesFromRun(steps, events, diagnostics?.origins ?? [])}
+          />
+        </div>
         <EventTimeline steps={steps} events={events} origins={diagnostics?.origins ?? []} />
       </section>
       <section id="panel-tables" role="tabpanel" aria-labelledby="tab-tables" hidden={tab !== 'tables'}>

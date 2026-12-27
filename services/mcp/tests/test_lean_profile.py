@@ -83,23 +83,25 @@ def test_tools_list_changed_awaits_async_mcp_session() -> None:
         profile.unregister_mcp_session(session)
 
 
-def test_list_tools_auto_registers_active_mcp_session_and_notifies() -> None:
+def test_lowlevel_middleware_auto_registers_real_mcp_session_and_notifies() -> None:
     from unittest.mock import AsyncMock
+
+    low_level = getattr(server.mcp, "_lowlevel_server", None)
+    assert low_level is not None, "MCP 2.3.x MCPServer must expose _lowlevel_server"
+    trackers = [m for m in low_level.middleware if isinstance(m, profile.SessionTrackingMiddleware)]
+    assert len(trackers) == 1
 
     session = AsyncMock()
 
-    class _FakeCtx:
+    class _Ctx:
         def __init__(self, sess):
             self.session = sess
 
-    class _FakeLowLevel:
-        request_context = _FakeCtx(session)
+    async def _call_next(_ctx):
+        return "ok"
 
-    class _FakeServer:
-        _mcp_server = _FakeLowLevel()
-
-    registered = profile.register_active_session_from_mcp(_FakeServer())
-    assert registered is True
+    res = asyncio.run(trackers[0](_Ctx(session), _call_next))
+    assert res == "ok"
     try:
         server.notify_tools_list_changed("catalog_updated")
         assert session.send_tool_list_changed.await_count == 1

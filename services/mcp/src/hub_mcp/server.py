@@ -25,6 +25,7 @@ from hub_mcp import (auth, box_score, brain, c1, capability_manifest, capability
                      trust_ledger, work, x_radar)
 
 mcp = MCPServer("hub-mcp")
+profile.install_session_tracking(mcp)
 
 _orig_list_tools = mcp.list_tools
 

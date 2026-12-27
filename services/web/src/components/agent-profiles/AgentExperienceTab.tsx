@@ -42,11 +42,12 @@ interface BoxScoreRow {
   honestyGateCatches: number
 }
 
-function normalizeBoxScoreRows(data: unknown): BoxScoreRow[] {
+export function normalizeBoxScoreRows(data: unknown): BoxScoreRow[] {
   const raw = Array.isArray(data)
     ? data
     : data && typeof data === 'object'
-      ? (data as Record<string, unknown>).rows ??
+      ? (data as Record<string, unknown>).buckets ??
+        (data as Record<string, unknown>).rows ??
         (data as Record<string, unknown>).boxScore ??
         (data as Record<string, unknown>).box_score
       : null
@@ -55,8 +56,8 @@ function normalizeBoxScoreRows(data: unknown): BoxScoreRow[] {
     .filter((row): row is Record<string, unknown> => !!row && typeof row === 'object')
     .map((row) => ({
       taskClass: String(row.taskClass ?? row.task_class ?? 'General'),
-      claimedDone: Number(row.claimedDone ?? row.claimed_done ?? 0) || 0,
-      verifiedDone: Number(row.verifiedDone ?? row.verified_done ?? 0) || 0,
+      claimedDone: Number(row.claimedDone ?? row.claimed_done_count ?? row.claimed_done ?? 0) || 0,
+      verifiedDone: Number(row.verifiedDone ?? row.verified_done_count ?? row.verified_done ?? 0) || 0,
       firstPassCiPct:
         row.firstPassCiPct === null || row.first_pass_ci_pct === null
           ? null
@@ -94,7 +95,8 @@ export function AgentExperienceTab({ profile, onSelectTab }: AgentExperienceTabP
         if (!active) return
         setRotiState('error')
       })
-    fetch('/api/v1/agents/box-score', { cache: 'no-store' })
+    const agentParam = profile.id ? `?agent_id=${encodeURIComponent(profile.id)}` : ''
+    fetch(`/api/v1/agents/box-score${agentParam}`, { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
       .then((data) => {
         if (!active) return
@@ -108,7 +110,7 @@ export function AgentExperienceTab({ profile, onSelectTab }: AgentExperienceTabP
     return () => {
       active = false
     }
-  }, [])
+  }, [profile.id])
 
   const displayedBoxScore =
     liveBoxScore && liveBoxScore.length > 0 ? liveBoxScore : boxScore

@@ -62,20 +62,46 @@ def unregister_mcp_session(session: Any) -> None:
         _active_sessions.remove(session)
 
 
+class SessionTrackingMiddleware:
+    """MCP 2.3.x low-level server middleware that records live sessions from request contexts.
+
+    Note: streamable-http runs with ``stateless_http=True``, so live ``notifications/tools/list_changed``
+    delivery applies to stateful sessions (e.g. stdio or stateful HTTP transports).
+    """
+
+    async def __call__(self, ctx: Any, call_next: Any) -> Any:
+        session = getattr(ctx, "session", None)
+        if session is not None:
+            register_mcp_session(session)
+        return await call_next(ctx)
+
+
+def install_session_tracking(mcp_server: Any) -> bool:
+    """Attach ``SessionTrackingMiddleware`` to an MCP 2.3.x ``MCPServer._lowlevel_server``."""
+    low_level = getattr(mcp_server, "_lowlevel_server", None)
+    middleware = getattr(low_level, "middleware", None) if low_level is not None else None
+    if not isinstance(middleware, list):
+        return False
+    if not any(isinstance(m, SessionTrackingMiddleware) for m in middleware):
+        middleware.append(SessionTrackingMiddleware())
+    return True
+
+
 def register_active_session_from_mcp(mcp_server: Any) -> bool:
     """Best-effort registration of the active request context's MCP session.
 
+    Supports both MCP 2.3.x (``_lowlevel_server``) and MCP 1.x (``_mcp_server``).
     Safe to call outside a live MCP request (e.g. unit tests invoking ``list_tools()`` directly).
     Returns True when a live session was found and tracked.
     """
-    low_level = getattr(mcp_server, "_mcp_server", None)
+    low_level = getattr(mcp_server, "_lowlevel_server", None) or getattr(mcp_server, "_mcp_server", None)
     if low_level is None:
         return False
     try:
-        ctx = low_level.request_context
+        ctx = getattr(low_level, "request_context", None)
     except LookupError:
         return False
-    session = getattr(ctx, "session", None)
+    session = getattr(ctx, "session", None) if ctx is not None else None
     if session is None:
         return False
     register_mcp_session(session)

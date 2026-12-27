@@ -9,7 +9,7 @@ import {
   toLoopEngineGraphV1,
 } from '@/lib/graph-author'
 import { buildAgentProfileData } from '@/components/agent-profiles/AgentProfileData'
-import { AgentExperienceTab } from '@/components/agent-profiles/AgentExperienceTab'
+import { AgentExperienceTab, normalizeBoxScoreRows } from '@/components/agent-profiles/AgentExperienceTab'
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el)
 
@@ -104,10 +104,37 @@ describe('W57-S1b: AgentProfileData & AgentExperienceTab honest live mode', () =
     expect(sample.governance.preflightChecks.some((c) => c.status === 'pass')).toBe(true)
   })
 
-  it('wires AgentExperienceTab to both /api/v1/telemetry/roti and /api/v1/agents/box-score', () => {
+  it('wires AgentExperienceTab to both /api/v1/telemetry/roti and /api/v1/agents/box-score and parses loop-engine buckets', () => {
     const src = readFileSync('src/components/agent-profiles/AgentExperienceTab.tsx', 'utf8')
     expect(src).toContain("fetch('/api/v1/telemetry/roti'")
-    expect(src).toContain("fetch('/api/v1/agents/box-score'")
+    expect(src).toContain('/api/v1/agents/box-score')
+    expect(src).toContain('agent_id=')
+
+    const parsed = normalizeBoxScoreRows({
+      buckets: [
+        {
+          agent_id: 'builder',
+          task_class: 'bugfix',
+          sample_size: 52,
+          claimed_done_count: 10,
+          verified_done_count: 9,
+          first_pass_ci_pct: 90,
+          verifier_pass_pct: 95,
+        },
+      ],
+      count: 1,
+    })
+    expect(parsed).toEqual([
+      {
+        taskClass: 'bugfix',
+        claimedDone: 10,
+        verifiedDone: 9,
+        firstPassCiPct: 90,
+        sampleSize: 52,
+        verifierPassPct: 95,
+        honestyGateCatches: 0,
+      },
+    ])
   })
 })
 

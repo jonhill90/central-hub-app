@@ -17,10 +17,37 @@ type DedupeStats = {
   dropped: number
 }
 
+type StageTimingEntry = {
+  category?: string
+  duration_ms: number | null
+  share_pct: number | null
+  span_count: number
+  open_span_count?: number
+  started_at?: string | null
+  ended_at?: string | null
+  bottleneck?: boolean
+}
+
+type StageTimingSummary = {
+  total_measured_ms: number | null
+  measured?: boolean
+  measured_spans?: number
+  open_spans?: number
+  unmeasured_spans?: number
+  bottlenecks?: string[]
+  by_stage?: Record<string, StageTimingEntry>
+  by_category?: Record<string, StageTimingEntry>
+}
+
 type SpeedrunPayload = {
   active_splits: SplitItem[]
   needs_you: SplitItem[]
   dedupe_stats: DedupeStats
+  timing_summary?: StageTimingSummary
+}
+
+type RotiPayload = {
+  stage_timing?: StageTimingSummary
 }
 
 type IntakeResponse = {
@@ -29,6 +56,16 @@ type IntakeResponse = {
   similarity_score?: number
   hit_count?: number
   error?: string
+}
+
+function formatDurationMs(durationMs: number | null | undefined): string {
+  if (durationMs === null || durationMs === undefined || !Number.isFinite(durationMs)) {
+    return 'Unmeasured'
+  }
+  if (durationMs < 1000) return `${Math.round(durationMs)}ms`
+  const sec = durationMs / 1000
+  if (sec < 60) return `${sec.toFixed(1)}s`
+  return formatElapsed(sec)
 }
 
 function formatElapsed(totalSeconds: number): string {
@@ -43,23 +80,51 @@ function formatElapsed(totalSeconds: number): string {
 
 export function SpeedrunClient() {
   const [data, setData] = useState<SpeedrunPayload | null>(null)
+  const [stageTiming, setStageTiming] = useState<StageTimingSummary | null>(null)
   const [draft, setDraft] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
 
   const load = useCallback(async () => {
-    try {
-      const res = await fetch('/api/v1/speedrun', { cache: 'no-store' })
-      if (!res.ok) return
-      const json = (await res.json()) as SpeedrunPayload
-      setData({
-        active_splits: Array.isArray(json.active_splits) ? json.active_splits.slice(0, 5) : [],
-        needs_you: Array.isArray(json.needs_you) ? json.needs_you : [],
-        dedupe_stats: json.dedupe_stats ?? { queued: 0, merged: 0, dropped: 0 },
-      })
-    } catch {
-      // Keep previous view on transient network failure.
+    const [speedrunRes, spansRes, rotiRes] = await Promise.allSettled([
+      fetch('/api/v1/speedrun', { cache: 'no-store' }),
+      fetch('/api/v1/telemetry/spans', { cache: 'no-store' }),
+      fetch('/api/v1/telemetry/roti', { cache: 'no-store' }),
+    ])
+
+    let speedrunTiming: StageTimingSummary | null = null
+    if (speedrunRes.status === 'fulfilled' && speedrunRes.value.ok) {
+      try {
+        const json = (await speedrunRes.value.json()) as SpeedrunPayload
+        setData({
+          active_splits: Array.isArray(json.active_splits) ? json.active_splits.slice(0, 5) : [],
+          needs_you: Array.isArray(json.needs_you) ? json.needs_you : [],
+          dedupe_stats: json.dedupe_stats ?? { queued: 0, merged: 0, dropped: 0 },
+          timing_summary: json.timing_summary,
+        })
+        speedrunTiming = json.timing_summary ?? null
+      } catch {
+        // Keep previous view on malformed JSON.
+      }
     }
+
+    let nextTiming: StageTimingSummary | null = null
+    if (spansRes.status === 'fulfilled' && spansRes.value.ok) {
+      try {
+        nextTiming = (await spansRes.value.json()) as StageTimingSummary
+      } catch {
+        // Fallback to ROTI or speedrun summary.
+      }
+    }
+    if (!nextTiming && rotiRes.status === 'fulfilled' && rotiRes.value.ok) {
+      try {
+        const roti = (await rotiRes.value.json()) as RotiPayload
+        nextTiming = roti.stage_timing ?? null
+      } catch {
+        // Fallback to speedrun summary.
+      }
+    }
+    setStageTiming(nextTiming ?? speedrunTiming)
   }, [])
 
   useEffect(() => {
@@ -102,6 +167,16 @@ export function SpeedrunClient() {
   const activeSplits = data?.active_splits ?? []
   const needsYou = data?.needs_you ?? []
   const stats = data?.dedupe_stats ?? { queued: 0, merged: 0, dropped: 0 }
+  const stageEntries = Object.entries(stageTiming?.by_stage ?? stageTiming?.by_category ?? {})
+  const totalMeasuredMs =
+    stageTiming?.total_measured_ms !== null &&
+    stageTiming?.total_measured_ms !== undefined &&
+    stageTiming.total_measured_ms > 0
+      ? stageTiming.total_measured_ms
+      : null
+  const hasMeasuredStages = stageEntries.some(
+    ([, info]) => info.duration_ms !== null && info.duration_ms !== undefined,
+  )
 
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-6">
@@ -186,6 +261,57 @@ export function SpeedrunClient() {
           </ul>
         </section>
       ) : null}
+
+      <section aria-label="Stage Timing" className="flex flex-col gap-2">
+        <div className="flex items-baseline justify-between">
+          <h2 className="text-xs font-medium uppercase tracking-wider opacity-70">
+            Measured Stage Timing &amp; Bottlenecks
+          </h2>
+          <span className="font-mono text-xs tabular-nums opacity-70">
+            Total: {formatDurationMs(totalMeasuredMs)}
+          </span>
+        </div>
+        {!hasMeasuredStages ? (
+          <p className="rounded-md border border-current/15 px-3 py-4 text-sm opacity-60">
+            Unmeasured — no completed stage timing spans recorded yet.
+          </p>
+        ) : (
+          <ul className="flex flex-col divide-y divide-current/10 rounded-md border border-current/15">
+            {stageEntries.map(([stage, info]) => {
+              const pct = info.share_pct ?? 0
+              return (
+                <li key={stage} className="flex flex-col gap-1 px-3 py-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-medium">
+                      {stage}
+                      {info.category && info.category !== stage ? (
+                        <span className="ml-1.5 opacity-60">({info.category})</span>
+                      ) : null}
+                      {info.bottleneck ? (
+                        <span className="ml-2 rounded border border-[var(--accent)] px-1.5 py-0.5 text-[10px] uppercase">
+                          Bottleneck
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="font-mono tabular-nums opacity-80">
+                      {formatDurationMs(info.duration_ms)}
+                      {info.share_pct !== null && info.share_pct !== undefined
+                        ? ` · ${info.share_pct.toFixed(1)}%`
+                        : ''}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded bg-[var(--surface-2)]">
+                    <div
+                      className="h-full bg-[var(--accent)]"
+                      style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
+                    />
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </section>
     </main>
   )
 }

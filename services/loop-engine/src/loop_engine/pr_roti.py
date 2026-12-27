@@ -411,3 +411,44 @@ class PrRotiStore:
             )
 
         return {"records": records, "summary": summary}
+
+
+def attach_wave_timing(
+    roti_summary: dict[str, Any],
+    wave_spans_summary: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Attach real measured stage timing spans and bottleneck % onto a ROTI response."""
+    if not wave_spans_summary:
+        return {
+            **roti_summary,
+            "stage_timing": {
+                "total_measured_ms": None,
+                "measured": False,
+                "measured_spans": 0,
+                "open_spans": 0,
+                "unmeasured_spans": 0,
+                "bottlenecks": [],
+                "by_stage": {},
+                "by_category": {},
+                "bottleneck_details": [],
+            },
+        }
+
+    measured_spans = int(wave_spans_summary.get("measured_spans") or 0)
+    raw_total = wave_spans_summary.get("total_measured_ms")
+    total_ms = int(raw_total) if raw_total is not None else 0
+    is_measured = bool(wave_spans_summary.get("measured", measured_spans > 0 and total_ms > 0))
+    return {
+        **roti_summary,
+        "stage_timing": {
+            "total_measured_ms": total_ms if is_measured else None,
+            "measured": is_measured,
+            "measured_spans": measured_spans,
+            "open_spans": int(wave_spans_summary.get("open_spans") or 0),
+            "unmeasured_spans": int(wave_spans_summary.get("unmeasured_spans") or 0),
+            "bottlenecks": list(wave_spans_summary.get("bottlenecks") or []),
+            "by_stage": dict(wave_spans_summary.get("by_stage") or {}),
+            "by_category": dict(wave_spans_summary.get("by_category") or {}),
+            "bottleneck_details": list(wave_spans_summary.get("bottleneck_details") or []),
+        },
+    }

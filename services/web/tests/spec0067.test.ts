@@ -39,10 +39,10 @@ describe('the side menu synced with IA v4 (spec 0067 + IA v4)', () => {
   it('has Core and the four IA v6 drawers with 24 sidebar links + Preferences in account, and /harness named System Architecture', () => {
     expect(nav.sections.map((s) => s.label)).toEqual(['Core', 'Build', 'Knowledge', 'Operate', 'System'])
     const links = nav.sections.flatMap((s) => s.links)
-    expect(links).toHaveLength(24)
+    expect(links).toHaveLength(25)
     expect(links.map((l) => l.href)).toEqual([
       '/', '/chat', '/runs', '/agents',
-      '/work', '/loops', '/studio', '/developer/api', '/notebook', '/knowledge/library', '/knowledge/memories', '/dictionary', '/facts', '/signals',
+      '/work', '/loops', '/studio', '/developer/api', '/notebook', '/knowledge/library', '/knowledge/memories', '/dictionary', '/facts', '/graphs', '/signals',
       '/operations/approvals', '/connect', '/connect/harnesses', '/connect/extensions', '/connect/guardrails',
       '/systems', '/systems/sandboxes', '/connect/systems', '/connect/identity', '/harness',
     ])

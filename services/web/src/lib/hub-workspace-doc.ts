@@ -45,8 +45,11 @@ export type HubBlockType =
   | 'DecisionCards'
   | 'SubagentChat'
   | 'ScreensWall'
+  | 'LiveGraphReplay'
+  | 'AckInbox'
   | 'Dictionary'
   | 'AgentProfileHeader'
+  | 'AgentGraphReplay'
   | 'AgentAbout'
   | 'AgentRoleKpis'
   | 'AgentNow'
@@ -413,6 +416,20 @@ export const BLOCK_CATALOG: BlockCatalogEntry[] = [
     defaultProps: { title: 'Screens Wall', colSpan: 6 },
   },
   {
+    type: 'LiveGraphReplay',
+    label: 'Live Graph Execution & Replay',
+    category: 'Live Features',
+    desc: 'Stateless-node wave execution graph with step-by-step checkpoint scrubber & measured duration_ms',
+    defaultProps: { title: 'Live Graph Execution & Replay', colSpan: 6 },
+  },
+  {
+    type: 'AckInbox',
+    label: 'Needs Your Ack',
+    category: 'Live Features',
+    desc: 'Ack-when-ready inbox & Conversation Replay viewer for standalone agy/claude/codex threads',
+    defaultProps: { title: 'Needs Your Ack', colSpan: 6 },
+  },
+  {
     type: 'Dictionary',
     label: 'Dictionary',
     category: 'Live Features',
@@ -425,6 +442,13 @@ export const BLOCK_CATALOG: BlockCatalogEntry[] = [
     category: 'Agent Profile',
     desc: 'Signal SVG avatar, status pill, role, and quick link (zero human faces)',
     defaultProps: { title: '', agentId: '', colSpan: 12, gridH: 2 },
+  },
+  {
+    type: 'AgentGraphReplay',
+    label: 'Live Graph Execution & Replay',
+    category: 'Agent Profile',
+    desc: 'Drop-in stateless-node graph execution & step-by-step replay scrubber for this agent',
+    defaultProps: { title: 'Live Graph Execution & Replay', agentId: '', colSpan: 6, gridH: 4 },
   },
   {
     type: 'AgentAbout',
@@ -784,6 +808,7 @@ export const DEFAULT_NAV_ITEMS: HubNavItem[] = [
   { id: 'memories', label: 'Memories', href: '/knowledge/memories', icon: 'sparkles', group: 'knowledge' },
   { id: 'dictionary', label: 'Dictionary', href: '/dictionary', icon: 'booka', group: 'knowledge' },
   { id: 'facts', label: 'Fact Graph', href: '/facts', icon: 'waypoints', group: 'knowledge' },
+  { id: 'graphs', label: 'Graphs', href: '/graphs', icon: 'workflow', group: 'knowledge' },
   { id: 'signals', label: 'Signals', href: '/signals', icon: 'radar', group: 'knowledge' },
 
   { id: 'approvals', label: 'Approvals', href: '/operations/approvals', icon: 'bell', group: 'operate' },

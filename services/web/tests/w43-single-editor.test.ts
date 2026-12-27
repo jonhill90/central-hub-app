@@ -36,9 +36,10 @@ describe('W43-S1a Single Unified Editor & Building Gadgets', () => {
 
   it('registers all 11 Agent Profile widgets in BLOCK_CATALOG and leads defaultAgentOverviewBlocks with AgentAbout', () => {
     const agentWidgets = BLOCK_CATALOG.filter((b) => b.category === 'Agent Profile')
-    expect(agentWidgets).toHaveLength(11)
+    expect(agentWidgets).toHaveLength(12)
     expect(agentWidgets.map((w) => w.type)).toEqual([
       'AgentProfileHeader',
+      'AgentGraphReplay',
       'AgentAbout',
       'AgentRoleKpis',
       'AgentNow',

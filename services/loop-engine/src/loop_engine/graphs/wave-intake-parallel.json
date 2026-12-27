@@ -1,0 +1,104 @@
+{
+  "format": "loop-engine-graph/v1",
+  "graph": "wave-intake-parallel/v1",
+  "description": "Stateless-node wave execution graph: intake -> brief -> parallel_build -> static_gate -> browser_gate -> cross_family_review -> release_sync. Each node runs a fresh zero-rot agent session reading only durable checkpoint state.",
+  "entry": "intake",
+  "connections": {
+    "omniroute": {
+      "adapter": "openai-compatible",
+      "description": "The model routing layer. Its endpoint and credential are bound by the runner at run time, never written here."
+    }
+  },
+  "nodes": [
+    {
+      "id": "intake",
+      "kind": "script",
+      "description": "Stateless checkpoint node: triage incoming signals, enforce WIP limits, and write the initial durable intake checkpoint.",
+      "check": "wave_intake"
+    },
+    {
+      "id": "brief",
+      "kind": "script",
+      "description": "Stateless checkpoint node: compile the scoped wave brief, acceptance criteria, and file boundaries into a durable checkpoint.",
+      "check": "wave_brief"
+    },
+    {
+      "id": "parallel_build",
+      "kind": "worker",
+      "description": "Stateless checkpoint node: execute isolated parallel builder slices in fresh zero-rot sessions reading only the brief checkpoint.",
+      "runner": {"connection": "omniroute", "model": "builder"},
+      "agent": "builder"
+    },
+    {
+      "id": "static_gate",
+      "kind": "script",
+      "description": "Stateless checkpoint node: run deterministic unit tests, typechecks, lint, and schema validators outside the builder session.",
+      "check": "wave_static_gate"
+    },
+    {
+      "id": "browser_gate",
+      "kind": "script",
+      "description": "Stateless checkpoint node: run live browser UX verification, console/network assertions, and screenshot capture.",
+      "check": "wave_browser_gate"
+    },
+    {
+      "id": "cross_family_review",
+      "kind": "judge",
+      "description": "Stateless checkpoint node: independent cross-family verifier inspects the diff, tests, and evidence receipts.",
+      "runner": {"connection": "omniroute", "model": "judge-code-review"},
+      "criteria": "wave_diff_and_evidence",
+      "agent": "reviewer"
+    },
+    {
+      "id": "release_sync",
+      "kind": "script",
+      "description": "Stateless checkpoint node: merge green PRs, sync live runtime, and emit final durable wave checkpoint receipts.",
+      "check": "wave_release_sync"
+    },
+    {
+      "id": "escalate_wave",
+      "kind": "ask",
+      "description": "A person decides when a wave gate or cross-family review cannot pass within bounded rounds.",
+      "question": "A wave gate or review exhausted its rounds or was blocked. Deliver with caveats or abort?",
+      "deadline_days": 7
+    },
+    {
+      "id": "wave_delivered",
+      "kind": "deliver",
+      "description": "Wave passed static gate, browser gate, cross-family review, and release sync.",
+      "action": "wave_delivered"
+    },
+    {
+      "id": "intake_blocked",
+      "kind": "abort",
+      "description": "Wave intake or brief failed validation before execution began.",
+      "reason": "wave_intake_blocked"
+    },
+    {
+      "id": "wave_aborted",
+      "kind": "abort",
+      "description": "A person aborted the wave after escalation.",
+      "reason": "wave_aborted"
+    }
+  ],
+  "edges": [
+    {"from": "intake", "on": "PASS", "to": "brief"},
+    {"from": "intake", "on": "OTHERWISE", "to": "intake_blocked"},
+    {"from": "brief", "on": "PASS", "to": "parallel_build"},
+    {"from": "brief", "on": "OTHERWISE", "to": "intake_blocked"},
+    {"from": "parallel_build", "to": "static_gate"},
+    {"from": "static_gate", "on": "PASS", "to": "browser_gate"},
+    {"from": "static_gate", "on": "FAIL", "to": "parallel_build", "max_rounds": 3, "on_exhausted": "escalate_wave"},
+    {"from": "static_gate", "on": "OTHERWISE", "to": "escalate_wave"},
+    {"from": "browser_gate", "on": "PASS", "to": "cross_family_review"},
+    {"from": "browser_gate", "on": "FAIL", "to": "parallel_build", "max_rounds": 2, "on_exhausted": "escalate_wave"},
+    {"from": "browser_gate", "on": "OTHERWISE", "to": "escalate_wave"},
+    {"from": "cross_family_review", "on": "PASS", "to": "release_sync"},
+    {"from": "cross_family_review", "on": "FAIL", "to": "parallel_build", "max_rounds": 2, "on_exhausted": "escalate_wave"},
+    {"from": "cross_family_review", "on": "OTHERWISE", "to": "escalate_wave"},
+    {"from": "release_sync", "on": "PASS", "to": "wave_delivered"},
+    {"from": "release_sync", "on": "OTHERWISE", "to": "escalate_wave"},
+    {"from": "escalate_wave", "on": "YES", "to": "wave_delivered"},
+    {"from": "escalate_wave", "on": "NO", "to": "wave_aborted"}
+  ]
+}

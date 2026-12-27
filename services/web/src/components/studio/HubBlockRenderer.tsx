@@ -95,6 +95,8 @@ import {
   TasteConstraintDeckWidget,
   TechTreeWidget,
 } from './LiveFeatureWidgets'
+import { LiveGraphReplayWidget } from './LiveGraphReplayWidget'
+import { AckInboxWidget } from './AckInboxWidget'
 
 export const STUDIO_BLOCK_DRAG_MIME = 'application/x-central-hub-studio-item'
 
@@ -2043,6 +2045,13 @@ export function HubBlockRenderer({
 
     case 'ScreensWall':
       return wrap(<ScreensWallWidget title={String(p.title || 'Screens Wall')} />)
+
+    case 'LiveGraphReplay':
+    case 'AgentGraphReplay':
+      return wrap(<LiveGraphReplayWidget title={String(p.title || 'Live Graph Execution & Replay')} />)
+
+    case 'AckInbox':
+      return wrap(<AckInboxWidget title={String(p.title || 'Needs Your Ack')} />)
 
     case 'Dictionary':
       return wrap(<DictionaryWidget title={String(p.title || 'Dictionary')} />)

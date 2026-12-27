@@ -184,7 +184,7 @@ describe('1A: four pins and the Build, Knowledge, Operate and System drawers (sc
       ['Work', '/work'], ['Workflows', '/loops'], ['Studio', '/studio'], ['API & Developer', '/developer/api'],
     ])
     expect(group('knowledge')).toEqual([
-      ['Notebook', '/notebook'], ['Library & Context', '/knowledge/library'], ['Memories', '/knowledge/memories'], ['Dictionary', '/dictionary'], ['Fact Graph', '/facts'], ['Signals', '/signals'],
+      ['Notebook', '/notebook'], ['Library & Context', '/knowledge/library'], ['Memories', '/knowledge/memories'], ['Dictionary', '/dictionary'], ['Fact Graph', '/facts'], ['Graphs', '/graphs'], ['Signals', '/signals'],
     ])
     expect(group('operate')).toEqual([
       ['Approvals', '/operations/approvals'], ['AI Models', '/connect'], ['Agent Harnesses', '/connect/harnesses'], ['Skills & MCP', '/connect/extensions'], ['Guardrails & Vault', '/connect/guardrails'],
@@ -195,8 +195,8 @@ describe('1A: four pins and the Build, Knowledge, Operate and System drawers (sc
     // W25 added Knowledge to the design spec's three drawers.
     expect(DEFAULT_NAV_GROUPS.map((g) => g.label).filter((l) => l !== 'Knowledge')).toEqual(designShell().drawers)
     expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => i.label)).toEqual(designShell().pinned)
-    // every v5 item survives with its id and pathname
-    expect(DEFAULT_NAV_ITEMS.map((i) => `${i.id} ${i.href}`).sort()).toEqual(LEGACY_V5_NAV_ITEMS.map((i) => `${i.id} ${i.href}`).sort())
+    // every v5 item survives with its id and pathname (W46 added Graphs -> /loops in Knowledge)
+    expect(DEFAULT_NAV_ITEMS.filter((i) => i.id !== 'graphs').map((i) => `${i.id} ${i.href}`).sort()).toEqual(LEGACY_V5_NAV_ITEMS.map((i) => `${i.id} ${i.href}`).sort())
   })
 
   it('renders only the four pins open on SSR, and CI counts four', () => {

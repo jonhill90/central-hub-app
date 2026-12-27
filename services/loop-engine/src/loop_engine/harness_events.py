@@ -43,6 +43,8 @@ ALLOWED_EVENT_TYPES: tuple[str, ...] = (
     "note",
 )
 
+ALLOWED_ACK_ACTIONS: tuple[str, ...] = ("ack", "reply", "spawn_fresh")
+
 MAX_SUMMARY_LEN = 500
 MAX_MESSAGE_LEN = 2000
 MAX_TOOL_LEN = 128
@@ -75,6 +77,15 @@ CREATE TABLE IF NOT EXISTS harness_events (
 CREATE INDEX IF NOT EXISTS idx_harness_events_harness ON harness_events(harness);
 CREATE INDEX IF NOT EXISTS idx_harness_events_session ON harness_events(session_id);
 CREATE INDEX IF NOT EXISTS idx_harness_events_recorded ON harness_events(recorded_at DESC);
+
+CREATE TABLE IF NOT EXISTS harness_thread_acks (
+    thread_id TEXT PRIMARY KEY,
+    action TEXT NOT NULL CHECK(action IN ('ack', 'reply', 'spawn_fresh')),
+    note TEXT,
+    actor TEXT,
+    acked_at TEXT NOT NULL,
+    last_event_id TEXT
+);
 """
 
 
@@ -300,4 +311,203 @@ class HarnessEventsStore:
                 "session_id": session_id.strip() if session_id and session_id.strip() else None,
                 "limit": bounded_limit,
             },
+        }
+
+    def _ack_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "thread_id": row["thread_id"],
+            "action": row["action"],
+            "note": row["note"],
+            "actor": row["actor"],
+            "acked_at": row["acked_at"],
+            "last_event_id": row["last_event_id"],
+        }
+
+    def ack_thread(
+        self,
+        thread_id: str,
+        *,
+        action: str = "ack",
+        note: str | None = None,
+        actor: str | None = None,
+    ) -> dict[str, Any]:
+        """Durably acknowledge, reply to, or spawn a fresh thread from a harness session."""
+        cleaned_thread_id = _clean_optional_str(
+            thread_id, "thread_id", max_len=MAX_ID_LEN, scrub=True
+        )
+        if not cleaned_thread_id:
+            raise HarnessEventInvalid("thread_id must be a non-empty string")
+
+        if not isinstance(action, str) or not action.strip():
+            raise HarnessEventInvalid("action must be a non-empty string")
+        cleaned_action = action.strip().lower()
+        if cleaned_action not in ALLOWED_ACK_ACTIONS:
+            raise HarnessEventInvalid(
+                f"action must be one of {', '.join(ALLOWED_ACK_ACTIONS)}; got {cleaned_action!r}"
+            )
+
+        cleaned_note = _clean_optional_str(
+            note, "note", max_len=MAX_MESSAGE_LEN, scrub=True
+        )
+        acked_at = _utc_now()
+
+        with self._lock:
+            latest_row = self._conn.execute(
+                """
+                SELECT event_id, harness FROM harness_events
+                WHERE session_id = ? OR event_id = ?
+                ORDER BY recorded_at DESC, rowid DESC
+                LIMIT 1
+                """,
+                (cleaned_thread_id, cleaned_thread_id),
+            ).fetchone()
+            last_event_id = latest_row["event_id"] if latest_row else None
+            harness = latest_row["harness"] if latest_row else "unknown"
+
+            self._conn.execute(
+                """
+                INSERT INTO harness_thread_acks (
+                    thread_id, action, note, actor, acked_at, last_event_id
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(thread_id) DO UPDATE SET
+                    action = excluded.action,
+                    note = excluded.note,
+                    actor = excluded.actor,
+                    acked_at = excluded.acked_at,
+                    last_event_id = excluded.last_event_id
+                """,
+                (
+                    cleaned_thread_id,
+                    cleaned_action,
+                    cleaned_note,
+                    actor,
+                    acked_at,
+                    last_event_id,
+                ),
+            )
+            self._conn.commit()
+
+        appended_event: dict[str, Any] | None = None
+        if cleaned_action in ("reply", "spawn_fresh"):
+            summary_text = (
+                f"{cleaned_action}: {cleaned_note}" if cleaned_note else cleaned_action
+            )
+            appended_event = self.record_event(
+                {
+                    "harness": harness,
+                    "session_id": cleaned_thread_id,
+                    "event_type": "note",
+                    "summary": summary_text[:MAX_SUMMARY_LEN],
+                    "message": cleaned_note,
+                    "metadata": {"ack_action": cleaned_action},
+                    "occurred_at": acked_at,
+                },
+                actor=actor,
+            )
+
+        return {
+            "thread_id": cleaned_thread_id,
+            "action": cleaned_action,
+            "note": cleaned_note,
+            "actor": actor,
+            "acked_at": acked_at,
+            "last_event_id": last_event_id,
+            "event": appended_event,
+        }
+
+    def list_threads(
+        self,
+        limit: int = DEFAULT_LIMIT,
+        *,
+        needs_ack_only: bool = False,
+    ) -> dict[str, Any]:
+        """Group harness events into ordered threads with durable ack state."""
+        bounded_limit = max(1, min(int(limit), MAX_LIMIT))
+        fetch_limit = min(max(bounded_limit * 20, 200), 2000)
+
+        with self._lock:
+            event_rows = list(
+                reversed(
+                    self._conn.execute(
+                        "SELECT * FROM harness_events ORDER BY recorded_at DESC, rowid DESC LIMIT ?",
+                        (fetch_limit,),
+                    ).fetchall()
+                )
+            )
+            ack_rows = self._conn.execute(
+                "SELECT * FROM harness_thread_acks"
+            ).fetchall()
+
+        acks_by_thread: dict[str, dict[str, Any]] = {
+            row["thread_id"]: self._ack_row_to_dict(row) for row in ack_rows
+        }
+
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for row in event_rows:
+            ev = self._row_to_dict(row)
+            tid = ev["session_id"] or ev["event_id"]
+            grouped.setdefault(tid, []).append(ev)
+
+        threads: list[dict[str, Any]] = []
+        needs_ack_count = 0
+        for tid, ev_list in grouped.items():
+            last_event = ev_list[-1]
+            ack = acks_by_thread.get(tid)
+
+            # Ignore self-generated reply/spawn_fresh note events when deciding
+            # whether new external activity arrived since the last ack.
+            external_events = [
+                ev
+                for ev in ev_list
+                if not (
+                    isinstance(ev.get("metadata"), dict)
+                    and ev["metadata"].get("ack_action") in ("reply", "spawn_fresh")
+                )
+            ]
+            last_external = external_events[-1] if external_events else None
+
+            if ack is None:
+                needs_ack = True
+            elif not external_events:
+                needs_ack = False
+            else:
+                has_newer_arrival = any(
+                    ev["event_id"] != ack["last_event_id"]
+                    and ev["recorded_at"] > ack["acked_at"]
+                    for ev in external_events
+                )
+                needs_ack = has_newer_arrival
+
+            if needs_ack:
+                needs_ack_count += 1
+
+            summary = (
+                last_event["summary"]
+                or last_event["message"]
+                or last_event["tool_name"]
+                or last_event["event_type"]
+            )
+            threads.append(
+                {
+                    "thread_id": tid,
+                    "harness": last_event["harness"],
+                    "event_count": len(ev_list),
+                    "last_event_at": last_event["occurred_at"],
+                    "last_event_type": last_event["event_type"],
+                    "last_summary": summary,
+                    "needs_ack": needs_ack,
+                    "ack": ack,
+                    "events": ev_list,
+                }
+            )
+
+        threads.sort(key=lambda t: t["last_event_at"], reverse=True)
+        if needs_ack_only:
+            threads = [t for t in threads if t["needs_ack"]]
+        threads = threads[:bounded_limit]
+
+        return {
+            "threads": threads,
+            "count": len(threads),
+            "needs_ack_count": needs_ack_count,
         }

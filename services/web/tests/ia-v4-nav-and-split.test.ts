@@ -175,9 +175,9 @@ describe('IA v6 schemaVersion 6 sidebar, SSR_SIDE_LINKS=4, and 1:1 nav.ts sync',
       { id: 'system', label: 'System', icon: 'server', defaultOpen: false },
     ])
 
-    expect(DEFAULT_NAV_ITEMS).toHaveLength(24)
+    expect(DEFAULT_NAV_ITEMS).toHaveLength(25)
     const hrefs = DEFAULT_NAV_ITEMS.map((i) => i.href)
-    expect(new Set(hrefs).size).toBe(24)
+    expect(new Set(hrefs).size).toBe(25)
     for (const h of hrefs) {
       expect(h, `${h} must be a pure pathname`).not.toContain('?')
       expect(h, `${h} must not contain a hash`).not.toContain('#')

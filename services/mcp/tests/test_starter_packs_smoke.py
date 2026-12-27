@@ -23,6 +23,8 @@ EXPECTED_IDS = [
     "kubernetes",
     "local-gpu",
     "memory-providers",
+    "neko-browser",
+    "novnc-desktop",
     "obsidian-notebook",
     "openbao",
     "openclaw",
@@ -31,6 +33,7 @@ EXPECTED_IDS = [
     "rex",
     "t3-code",
     "tailscale-dns",
+    "ttyd-terminal",
 ]
 
 
@@ -59,7 +62,7 @@ def test_hub_mcp_discovers_starter_packs_from_live_loop_engine(monkeypatch, tmp_
     try:
         listed = server.pack_list()
         assert listed["ok"] is True
-        assert listed["result"]["count"] == 19
+        assert listed["result"]["count"] == 22
         assert [p["id"] for p in listed["result"]["packs"]] == EXPECTED_IDS
 
         inspected = server.pack_inspect("docker")

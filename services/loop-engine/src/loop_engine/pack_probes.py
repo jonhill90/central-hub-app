@@ -306,6 +306,11 @@ def _probe_codex(timeout: float) -> dict[str, Any]:
 
 
 def _probe_hermes(timeout: float) -> dict[str, Any]:
+    base = (os.environ.get("HERMES_URL") or "").strip().rstrip("/")
+    if base:
+        res = _probe_env_http("hermes", "HERMES_URL", "/health", timeout, display_name="Hermes Agent")
+        if res["status"] == "live":
+            return res
     return _probe_cli_version("hermes", "hermes", ["--version"], timeout, label="Hermes Agent")
 
 
@@ -385,6 +390,17 @@ def _probe_rex(timeout: float) -> dict[str, Any]:
 
 
 def _probe_docker(timeout: float) -> dict[str, Any]:
+    docker_host = (os.environ.get("DOCKER_HOST") or "").strip().rstrip("/")
+    if docker_host.startswith(("http://", "https://")):
+        code, _body, err, ms = _http_get_json(f"{docker_host}/_ping", timeout)
+        if code == 200:
+            return _result(
+                "docker",
+                "live",
+                latency_ms=ms,
+                summary="Docker daemon reachable (/_ping HTTP 200)",
+                metrics=[{"label": "HTTP", "value": "200", "tone": "ok"}],
+            )
     binary = shutil.which("docker")
     if not binary:
         return _result(
@@ -420,6 +436,17 @@ def _probe_docker(timeout: float) -> dict[str, Any]:
 
 
 def _probe_github(timeout: float) -> dict[str, Any]:
+    token = (os.environ.get("GITHUB_TOKEN") or "").strip()
+    if token:
+        code, _body, err, ms = _http_get_json("https://api.github.com/rate_limit", timeout)
+        if code == 200:
+            return _result(
+                "github",
+                "live",
+                latency_ms=ms,
+                summary="GitHub REST API reachable (/rate_limit HTTP 200)",
+                metrics=[{"label": "API", "value": "200", "tone": "ok"}],
+            )
     binary = shutil.which("gh")
     if not binary:
         return _result(
@@ -477,7 +504,7 @@ def _probe_memory_providers(timeout: float) -> dict[str, Any]:
 
     qdrant_url = (os.environ.get("QDRANT_URL") or "").strip().rstrip("/")
     if qdrant_url:
-        code, _body, _err, _ms = _http_get_json(f"{qdrant_url}/healthz", min(timeout, 1.0))
+        code, _body, _err, _ms = _http_get_json(f"{qdrant_url}/collections", min(timeout, 1.0))
         if code in (200, 204):
             metrics.append({"label": "qdrant", "value": "live", "tone": "ok"})
             details.append("qdrant live")
@@ -538,6 +565,17 @@ def _probe_proxmox(timeout: float) -> dict[str, Any]:
 
 
 def _probe_kubernetes(timeout: float) -> dict[str, Any]:
+    api_url = (os.environ.get("KUBERNETES_API_URL") or "").strip().rstrip("/")
+    if api_url:
+        res = _probe_env_http(
+            "kubernetes",
+            "KUBERNETES_API_URL",
+            "/readyz",
+            min(timeout, 1.0),
+            display_name="Kubernetes",
+        )
+        if res["status"] == "live":
+            return res
     binary = shutil.which("kubectl")
     if not binary:
         return _result(
@@ -696,13 +734,17 @@ def _probe_keycloak(timeout: float) -> dict[str, Any]:
 def _probe_obsidian_notebook(timeout: float) -> dict[str, Any]:
     started = time.monotonic()
     deadline = started + max(0.0, float(timeout))
-    raw_dir = (os.environ.get("OBSIDIAN_NOTEBOOK_DIR") or "").strip()
+    raw_dir = (
+        os.environ.get("OBSIDIAN_VAULT_PATH")
+        or os.environ.get("OBSIDIAN_NOTEBOOK_DIR")
+        or ""
+    ).strip()
     if not raw_dir:
         return _result(
             "obsidian-notebook",
             "unconfigured",
             latency_ms=0,
-            summary="Set OBSIDIAN_NOTEBOOK_DIR to inspect local vault",
+            summary="Set OBSIDIAN_VAULT_PATH (or OBSIDIAN_NOTEBOOK_DIR) to inspect local vault",
             metrics=[{"label": "Vault", "value": "unset", "tone": "muted"}],
         )
     vault = Path(raw_dir)

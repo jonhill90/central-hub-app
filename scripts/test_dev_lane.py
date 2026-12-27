@@ -67,3 +67,17 @@ def test_status_output_lists_all_lanes() -> None:
     assert "http://127.0.0.1:3001" in proc.stdout
     assert "http://127.0.0.1:3002" in proc.stdout
     assert "http://127.0.0.1:3003" in proc.stdout
+
+
+def test_clock_one_help_and_path_guards() -> None:
+    assert "worktree-rm" in run_cmd("--help").stdout
+    for name in ("../other", "live-preview", "ui-design", "w62-rts", "-option"):
+        for action in ("worktree", "worktree-rm"):
+            result = run_cmd(action, name)
+            assert result.returncode != 0
+            assert "invalid or reserved name" in result.stderr
+
+
+def test_clock_one_refuses_unmanaged_checkout(tmp_path: Path) -> None:
+    result = run_cmd("worktree-rm", "unmanaged-test", env={"HOME": str(tmp_path)})
+    assert result.returncode != 0

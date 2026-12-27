@@ -16,6 +16,8 @@ BIND_HOST="127.0.0.1"
 usage() {
   cat <<'EOF'
 Usage:
+  scripts/dev-lane.sh up|down|status|verify  (Clock-1 on 127.0.0.1:3000)
+  scripts/dev-lane.sh worktree|worktree-rm <name>
   scripts/dev-lane.sh up <lane:1|2|3> [worktree_dir]
   scripts/dev-lane.sh down <lane:1|2|3|all>
   scripts/dev-lane.sh status
@@ -198,9 +200,21 @@ cmd_status() {
   done
 }
 
+clock_one() (
+  cd "$DEFAULT_WORKTREE"
+  umask 077
+  export PATH="/opt/homebrew/bin:$PATH"
+  exec python3 scripts/dev_lane.py "$@"
+)
+
 main() {
   local cmd="${1:---help}"
   shift || true
+  case "${cmd}" in
+    up|down) if [[ $# -eq 0 ]]; then clock_one "$cmd"; return; fi ;;
+    status) cmd_status; clock_one status; return ;;
+    verify|worktree|worktree-rm) clock_one "$cmd" "$@"; return ;;
+  esac
   case "${cmd}" in
     up) cmd_up "$@" ;;
     down) cmd_down "$@" ;;

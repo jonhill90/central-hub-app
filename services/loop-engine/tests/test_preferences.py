@@ -91,7 +91,8 @@ def test_compiled_slice_capped_at_2048_bytes() -> None:
     assert byte_len <= preferences.COMPILED_SLICE_MAX_BYTES
 
 
-def test_preferences_voting_and_decision_cards(tmp_path: Path) -> None:
+def test_preferences_voting_and_decision_cards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HUB_DEMO_SEED", "1")
     yaml_path = _seed_yaml(tmp_path / "preferences.yaml")
     db_path = tmp_path / "prefs.sqlite"
     store = preferences.PreferencesStore(yaml_path=yaml_path, db_path=db_path)
@@ -185,9 +186,32 @@ def test_preferences_and_decisions_http_routes(tmp_path: Path, monkeypatch: pyte
 
         with urllib.request.urlopen(f"{base}/api/v1/decisions/cards") as resp:
             assert resp.status == 200
+            empty_cards = json.loads(resp.read().decode("utf-8"))
+            assert empty_cards["cards"] == []
+            assert empty_cards["pending_count"] == 0
+
+        with urllib.request.urlopen(f"{base}/api/v1/decisions/cards?demo=1") as resp:
+            assert resp.status == 200
             cards = json.loads(resp.read().decode("utf-8"))
             assert cards["pending_count"] == 2
-            card_id = cards["cards"][0]["card_id"]
+
+        create_card_req = urllib.request.Request(
+            f"{base}/api/v1/decisions/cards",
+            data=json.dumps({
+                "card_id": "card-real-test",
+                "title": "Real Card",
+                "context": "Testing real decision card flow without demo seeding.",
+                "option_a": {"label": "A", "summary": "Option A"},
+                "option_b": {"label": "B", "summary": "Option B"},
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(create_card_req) as resp:
+            assert resp.status == 200
+            created_card = json.loads(resp.read().decode("utf-8"))
+            assert created_card["pending_count"] == 1
+            card_id = created_card["card"]["card_id"]
 
         req_card = urllib.request.Request(
             f"{base}/api/v1/decisions/cards",
@@ -198,8 +222,35 @@ def test_preferences_and_decisions_http_routes(tmp_path: Path, monkeypatch: pyte
         with urllib.request.urlopen(req_card) as resp:
             assert resp.status == 200
             updated = json.loads(resp.read().decode("utf-8"))
-            assert updated["pending_count"] == 1
+            assert updated["pending_count"] == 0
             assert updated["card"]["decision"] == "approve_b"
+
+        # Canonical plural buckets: both create and edit succeed with HTTP 200
+        for bucket in ("likes", "dislikes", "active_constraints", "retired_constraints"):
+            item_id = f"plural-{bucket.replace('_', '-')}"
+            create_req = urllib.request.Request(
+                f"{base}/api/v1/preferences",
+                data=json.dumps({"id": item_id, "bucket": bucket, "text": f"Create {bucket}"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(create_req) as resp:
+                assert resp.status == 200
+                created = json.loads(resp.read().decode("utf-8"))
+                assert created["item"]["id"] == item_id
+                assert any(i["id"] == item_id for i in created[bucket])
+
+            edit_req = urllib.request.Request(
+                f"{base}/api/v1/preferences",
+                data=json.dumps({"id": item_id, "bucket": bucket, "text": f"Edited {bucket}"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(edit_req) as resp:
+                assert resp.status == 200
+                edited = json.loads(resp.read().decode("utf-8"))
+                assert any(i["id"] == item_id for i in edited[bucket])
+                assert f"Edited {bucket}" in (edited["item"].get("text") or edited["item"].get("rule") or "")
     finally:
         httpd.shutdown()
         httpd.server_close()

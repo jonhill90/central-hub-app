@@ -176,7 +176,9 @@ def test_postgres_16_live_round_trip_all_stores(pg_db: str) -> None:
     up = prefs.upsert_item({"id": "w49a-pref", "bucket": "active_constraints", "text": "Use PG 16"})
     assert up["item"]["id"] == "w49a-pref"
     cards = prefs.list_decision_cards()
-    assert len(cards["cards"]) >= 1
+    assert isinstance(cards["cards"], list)
+    demo_cards = prefs.list_decision_cards(demo=True)
+    assert len(demo_cards["cards"]) >= 1
     prefs.close()
 
     # Intake

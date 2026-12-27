@@ -65,31 +65,41 @@ const DRAG_MIME = 'application/x-central-hub-task-id'
 
 const COLUMNS = WORK_COLUMNS
 
-const DEFAULT_AGENTS = ['builder', 'researcher', 'reviewer', 'operator', 'planner', 'owner']
+export type CanonicalBoardStatus = 'open' | 'in_progress' | 'review' | 'blocked' | 'done' | 'cancelled'
 
-const PRIORITY_LABELS: Record<WorkTaskPriority, string> = {
-  P0: 'P0 · Critical',
-  P1: 'P1 · High',
-  P2: 'P2 · Normal',
-  P3: 'P3 · Later',
+type HubTask = ManagedTask & { canonicalStatus?: CanonicalBoardStatus }
+
+const CANONICAL_COLUMN_LABELS: Record<WorkTaskStatus, string> = {
+  open: 'Backlog / Open',
+  in_progress: 'In Progress',
+  merged: 'review',
+  blocked_owner: 'blocked',
+  done: 'Verified Done',
 }
 
-type Notice = { kind: 'ok' | 'info' | 'error'; text: string } | null
-
-function toApiStatus(status: ManagedTask['status'], forCreate = false): TaskStatus {
+export function toApiStatus(status: ManagedTask['status'] | CanonicalBoardStatus, forCreate = false): TaskStatus {
   if (status === 'in_progress') return 'in_progress'
-  if (status === 'merged') return 'review'
-  if (status === 'blocked_owner') return 'blocked'
+  if (status === 'review' || status === 'merged') return 'review'
+  if (status === 'blocked' || status === 'blocked_owner') return 'blocked'
+  if (status === 'cancelled') return 'cancelled'
   if (status === 'done') return forCreate ? 'backlog' : 'done'
   return 'backlog'
 }
 
-function fromApiStatus(status: TaskStatus): ManagedTask['status'] {
-  if (status === 'done' || status === 'cancelled') return 'done'
-  if (status === 'review') return 'merged'
-  if (status === 'blocked') return 'blocked_owner'
+export function fromApiStatus(status: TaskStatus): CanonicalBoardStatus {
+  if (status === 'cancelled') return 'cancelled'
+  if (status === 'done') return 'done'
+  if (status === 'review') return 'review'
+  if (status === 'blocked') return 'blocked'
   if (status === 'in_progress') return 'in_progress'
   return 'open'
+}
+
+function toBoardStatus(canonical: CanonicalBoardStatus): WorkTaskStatus {
+  if (canonical === 'review') return 'merged'
+  if (canonical === 'blocked') return 'blocked_owner'
+  if (canonical === 'cancelled') return 'done'
+  return canonical
 }
 
 function toApiPriority(p: ManagedTask['priority']): Priority {
@@ -120,12 +130,25 @@ function toWaveLabel(wave: string): string[] {
   return candidate && LABEL_RE.test(candidate) ? [candidate] : []
 }
 
-function mapServerTask(t: WorkTask): ManagedTask {
+const DEFAULT_AGENTS = ['builder', 'researcher', 'reviewer', 'operator', 'planner', 'owner']
+
+const PRIORITY_LABELS: Record<WorkTaskPriority, string> = {
+  P0: 'P0 · Critical',
+  P1: 'P1 · High',
+  P2: 'P2 · Normal',
+  P3: 'P3 · Later',
+}
+
+type Notice = { kind: 'ok' | 'info' | 'error'; text: string } | null
+
+function mapServerTask(t: WorkTask): HubTask {
   const wave = t.labels.find((l) => l.startsWith('wave:'))?.replace(/^wave:/, 'Wave ') || 'Board'
+  const canonicalStatus = fromApiStatus(t.status)
   return {
     id: t.id,
     title: t.title,
-    status: fromApiStatus(t.status),
+    status: toBoardStatus(canonicalStatus),
+    canonicalStatus,
     wave,
     labels: [...t.labels],
     priority: t.priority.toUpperCase() as ManagedTask['priority'],
@@ -562,10 +585,18 @@ export function HubWorkManager({
   }, [tasks])
 
   const counts = useMemo(() => {
-    const done = tasks.filter((t) => t.status === 'done').length
+    const cancelled = tasks.filter((t) => (t as HubTask).canonicalStatus === 'cancelled').length
+    const done = tasks.filter((t) => t.status === 'done' && (t as HubTask).canonicalStatus !== 'cancelled').length
     const active = tasks.filter((t) => t.status === 'open' || t.status === 'in_progress' || t.status === 'merged').length
     const owner = tasks.filter((t) => t.status === 'blocked_owner').length
-    return { total: tasks.length, done, active, owner, pct: tasks.length ? Math.round((done / tasks.length) * 100) : 0 }
+    return {
+      total: tasks.length,
+      done,
+      cancelled,
+      active,
+      owner,
+      pct: tasks.length ? Math.round((done / tasks.length) * 100) : 0,
+    }
   }, [tasks])
 
   const filtered = useMemo(() => filterManagedTasks(tasks, filterState), [tasks, filterState])
@@ -793,7 +824,14 @@ export function HubWorkManager({
       {view === 'board' && (
         <div className="work-board-grid">
           {COLUMNS.map((col) => {
-            const { items: colItems, totalMatching } = getBoardColumnTasks(tasks, col.id, filterState, 10)
+            const nonCancelledTasks =
+              col.id === 'done'
+                ? tasks.filter((t) => (t as HubTask).canonicalStatus !== 'cancelled')
+                : tasks
+            const { items: colItems, totalMatching } = getBoardColumnTasks(nonCancelledTasks, col.id, filterState, 10)
+            const canonicalColStatus =
+              col.id === 'merged' ? 'review' : col.id === 'blocked_owner' ? 'blocked' : col.id
+            const displayColLabel = CANONICAL_COLUMN_LABELS[col.id]
             const isDropTarget = dragOverCol === col.id && draggedTaskId !== null
             const prevColId = getAdjacentStatus(col.id, -1)
             const nextColId = getAdjacentStatus(col.id, 1)
@@ -804,6 +842,7 @@ export function HubWorkManager({
               <div
                 key={col.id}
                 data-column-status={col.id}
+                data-canonical-status={canonicalColStatus}
                 onDragOver={(e) => {
                   e.preventDefault()
                   e.dataTransfer.dropEffect = 'move'
@@ -830,8 +869,8 @@ export function HubWorkManager({
                 <div className="hub-card-head work-board-col-head">
                   <span className="hub-card-title text-xs">
                     <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: col.dot }} />
-                    <span className="work-board-col-label" title={col.label}>
-                      {col.label}
+                    <span className="work-board-col-label" title={displayColLabel}>
+                      {displayColLabel}
                     </span>
                   </span>
                   <span className="hub-count-badge">{totalMatching}</span>
@@ -892,7 +931,19 @@ export function HubWorkManager({
 
                         <div className="mt-2.5 flex items-center justify-between gap-1 text-[10.5px] text-[var(--muted)]">
                           <span className="truncate rounded bg-[var(--raised)] px-1.5 py-0.5">{t.wave}</span>
-                          <span className="truncate">{t.assignee}</span>
+                          <span className="flex min-w-0 items-center gap-1">
+                            {((t as HubTask).canonicalStatus === 'cancelled' ||
+                              (t as HubTask).canonicalStatus === 'review' ||
+                              (t as HubTask).canonicalStatus === 'blocked') && (
+                              <span
+                                data-canonical-status={(t as HubTask).canonicalStatus}
+                                className="rounded border border-[var(--border-subtle)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--text)]"
+                              >
+                                {(t as HubTask).canonicalStatus}
+                              </span>
+                            )}
+                            <span className="truncate">{t.assignee}</span>
+                          </span>
                         </div>
 
                         {t.runId && (

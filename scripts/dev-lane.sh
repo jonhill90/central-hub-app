@@ -10,6 +10,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEFAULT_WORKTREE="$(cd "${SCRIPT_DIR}/.." && pwd)"
 LOOP_ENGINE_URL="${LOOP_ENGINE_URL:-http://127.0.0.1:8090}"
+LOOP_ENGINE_API_URL="${LOOP_ENGINE_API_URL:-${LOOP_ENGINE_URL}}"
 BIND_HOST="127.0.0.1"
 
 usage() {
@@ -29,6 +30,8 @@ Environment (loopback-only):
   HUB_AUTH=off
   HUB_AUTH_MODE=loopback-none
   LOOP_ENGINE_URL=http://127.0.0.1:8090 (override allowed)
+  LOOP_ENGINE_API_URL=<defaults to LOOP_ENGINE_URL>
+  NODE_MODULES_SEED_DIR=<optional path to existing services/web/node_modules>
   PORT=<lane-port>
   NEXT_DIST_DIR=.next-lane-<lane>
 
@@ -111,12 +114,27 @@ cmd_up() {
     return 0
   fi
 
+  if [[ ! -d "${web_dir}/node_modules" ]]; then
+    local seed_dir="${NODE_MODULES_SEED_DIR:-${DEFAULT_WORKTREE}/services/web/node_modules}"
+    if [[ -d "${seed_dir}" && "${seed_dir}" != "${web_dir}/node_modules" ]]; then
+      echo "seeding node_modules from ${seed_dir}..."
+      if cp -cR "${seed_dir}" "${web_dir}/node_modules" 2>/dev/null; then
+        echo "seeded node_modules via APFS copy-on-write"
+      else
+        rm -rf "${web_dir}/node_modules"
+        cp -R "${seed_dir}" "${web_dir}/node_modules"
+        echo "seeded node_modules via standard copy"
+      fi
+    fi
+  fi
+
   rm -f "${pf}"
   (
     cd "${web_dir}"
     export HUB_AUTH="off"
     export HUB_AUTH_MODE="loopback-none"
     export LOOP_ENGINE_URL="${LOOP_ENGINE_URL}"
+    export LOOP_ENGINE_API_URL="${LOOP_ENGINE_API_URL}"
     export PORT="${port}"
     export HOSTNAME="${BIND_HOST}"
     export NEXT_DIST_DIR=".next-lane-${lane}"

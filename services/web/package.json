@@ -9,6 +9,7 @@
     "start": "next start",
     "lint": "tsc --noEmit",
     "test": "vitest run",
+    "test:affected": "vitest run --changed",
     "contract": "vitest run --config vitest.contract.config.ts"
   },
   "dependencies": {
@@ -31,6 +32,7 @@
     "@types/react-dom": "19.2.3",
     "@types/react-grid-layout": "^1.3.6",
     "ajv": "8.20.0",
+    "react-grab": "0.2.0",
     "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
     "vitest": "3.2.7"

@@ -263,6 +263,13 @@ def test_http_pack_telemetry_and_widget_enrichment(tmp_path: Path, monkeypatch) 
         assert docker_pack["status"] == "manifest_ready"
         assert docker_pack["telemetry"]["status"] == "live"
         assert docker_pack["telemetry"]["summary"] == "3 running containers"
+        assert docker_pack["stale"] is False
+        assert docker_pack["ttl_seconds"] > 0
+        assert docker_pack["updated_at"]
+        assert docker_pack["expires_at"]
+        assert isinstance(docker_pack["metrics"], list)
+        assert isinstance(docker_pack["records"], list)
+        assert isinstance(docker_pack["events"], list)
     finally:
         server.shutdown()
         server.server_close()

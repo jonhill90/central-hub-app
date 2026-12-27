@@ -323,9 +323,9 @@ describe('Global bottom-center FloatingStudioDock (SPEC-0102)', () => {
     expect(packBlock).toContain('if (!r.ok) return null')
 
     const bento = src('src/components/agent-profiles/AgentBentoTabs.tsx')
-    expect(bento).toContain('saveAgentPrefs')
-    expect(bento).toContain('agent-identity-inline-prefs')
-    expect(bento).toContain('key={profile.id} data-testid="agent-identity-inline-prefs"')
+    // W48-S1b: redundant Customize tab and duplicate Edit Layout button removed; topbar Studio is the single edit toggle.
+    expect(bento).not.toContain('agent-overview-edit-btn')
+    expect(bento).not.toContain('agent-identity-inline-prefs')
   })
 
   it('guards drop-shadow add prompts, caps intake prompt <= 7800 chars, and validates POST /api/v1/intake route', async () => {

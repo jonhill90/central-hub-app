@@ -81,7 +81,7 @@ export interface SubagentChatFeedResponse {
   reason?: string
 }
 
-const TIMEOUT_MS = 2500
+const TIMEOUT_MS = 8000
 
 // Strict secret scrubber for terminal previews and subagent/acpx transcripts.
 // Never lets bearer tokens, API keys, JWTs, private keys, or secret env values leak into UI responses.
@@ -474,12 +474,20 @@ export async function probeScreenWall(options?: {
   const settled = await Promise.allSettled(adapters.map((a) => a.probe(baseUrl, fetcher, env)))
   let tiles: ScreenTile[] = []
   let hadFailure = false
+  let failureReason: string | undefined
 
   for (const result of settled) {
     if (result.status === 'fulfilled') {
       tiles.push(...result.value)
     } else {
       hadFailure = true
+      const msg = result.reason instanceof Error ? result.reason.message : ''
+      const name = result.reason instanceof Error ? result.reason.name : ''
+      if (!failureReason && /^upstream_\d{3}$/.test(msg)) {
+        failureReason = msg
+      } else if (!failureReason && (name === 'TimeoutError' || name === 'AbortError')) {
+        failureReason = 'loop_api_timeout'
+      }
     }
   }
 
@@ -511,7 +519,7 @@ export async function probeScreenWall(options?: {
     tiles,
     ...(baseUrl
       ? hadFailure
-        ? { reason: 'loop_api_unreachable' }
+        ? { reason: failureReason ?? 'loop_api_unreachable' }
         : tiles.length === 0
           ? { reason: 'no_workers' }
           : {}

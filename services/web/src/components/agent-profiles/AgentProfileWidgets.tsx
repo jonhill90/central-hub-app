@@ -169,8 +169,13 @@ export function AgentProfileHeaderWidget({ agentId, title }: AgentWidgetProps) {
 export function AgentAboutWidget({ agentId, title, view = 'full' }: AgentWidgetProps) {
   const ctx = useAgentProfileData()
   const target = resolveTargetLabel(agentId, ctx)
-  const bio =
-    target.profile && ctx?.profile.id === target.profile.id
+  const isLive = ctx?.dataMode !== 'mock'
+  const rawPurpose = target.profile?.purpose?.trim()
+  const bio = isLive
+    ? rawPurpose && rawPurpose !== 'unknown'
+      ? rawPurpose
+      : `No live bio recorded for @${target.id} yet.`
+    : target.profile && ctx?.profile.id === target.profile.id
       ? ctx.bio
       : `${target.name} operates as a ${target.role} inside isolated worktrees with deterministic checks before merge.`
   return (
@@ -182,13 +187,13 @@ export function AgentAboutWidget({ agentId, title, view = 'full' }: AgentWidgetP
       <div className="apw-head">
         <h3 className="apw-panel-title">{title || 'About'}</h3>
         <span className="apw-meta">
-          {target.profile
+          {!isLive && target.profile
             ? `${target.profile.work.active.repo} · ${target.profile.harness.runtime.isolation}`
             : `@${target.id}`}
         </span>
       </div>
       <p className="apw-prose">{bio}</p>
-      {view !== 'brief' && (
+      {view !== 'brief' && !isLive && (
         <p className="apw-sub">
           Operates inside isolated worktrees with deterministic TypeScript, lint, and cross-family review checks before merge.
         </p>
@@ -200,10 +205,20 @@ export function AgentAboutWidget({ agentId, title, view = 'full' }: AgentWidgetP
 export function AgentRoleKpisWidget({ agentId, title, view = 'visual' }: AgentWidgetProps) {
   const ctx = useAgentProfileData()
   const target = resolveTargetLabel(agentId, ctx)
-  const isLive = ctx?.dataMode === 'live'
+  const isLive = ctx?.dataMode !== 'mock'
   const s = ctx?.liveTelemetry?.summary
   const cb = ctx?.liveTelemetry?.codexbar
+  const le = ctx?.liveTelemetry?.loopEngine
   const bars = view !== 'compact'
+
+  const loopEngineSub =
+    le?.httpStatus != null
+      ? le.latencyMs != null
+        ? `HTTP ${le.httpStatus} · ${le.latencyMs}ms`
+        : `HTTP ${le.httpStatus}`
+      : le?.configured === false
+        ? 'LOOP_ENGINE_API_URL unset'
+        : 'probe unreachable'
 
   const kpis = isLive
     ? [
@@ -226,7 +241,7 @@ export function AgentRoleKpisWidget({ agentId, title, view = 'visual' }: AgentWi
         {
           label: 'Loop Engine Health',
           value: s?.loopEngineStatus === 'connected' ? 'Connected' : 'not connected',
-          sub: ctx?.liveTelemetry?.loopEngine.httpStatus != null ? `HTTP ${ctx.liveTelemetry.loopEngine.httpStatus}` : 'no local probe',
+          sub: loopEngineSub,
           pct: undefined,
           warn: s?.loopEngineStatus !== 'connected',
           modal: 'runs',
@@ -287,8 +302,28 @@ export function AgentRoleKpisWidget({ agentId, title, view = 'visual' }: AgentWi
 export function AgentNowWidget({ agentId, title, view = 'progress' }: AgentWidgetProps) {
   const ctx = useAgentProfileData()
   const target = resolveTargetLabel(agentId, ctx)
+  const isLive = ctx?.dataMode !== 'mock'
   const stopState = ctx?.stopState ?? 'running'
   const paused = stopState !== 'running'
+  if (isLive) {
+    const rexCount = ctx?.liveTelemetry?.rex.status === 'measured' ? ctx.liveTelemetry.rex.windowCount : null
+    return (
+      <div className="apw-card apw-now" data-testid="widget-agent-now">
+        <div className="apw-head">
+          <div className="apw-now-status">
+            <span className="apw-panel-title">{title || 'Now'}</span>
+            <span className="apw-meta">idle</span>
+          </div>
+          <span className="apw-meta apw-mono">@{target.id}</span>
+        </div>
+        <p className="apw-sub">
+          {rexCount !== null
+            ? `Idle · no live run active (${rexCount} Rex ${rexCount === 1 ? 'window' : 'windows'} observed).`
+            : 'Idle · no live data yet.'}
+        </p>
+      </div>
+    )
+  }
   const active = target.profile?.work.active
   if (!active) {
     return (
@@ -344,11 +379,23 @@ export function AgentNowWidget({ agentId, title, view = 'progress' }: AgentWidge
 export function AgentTasksWidget({ agentId, title, view = 'bars' }: AgentWidgetProps) {
   const ctx = useAgentProfileData()
   const target = resolveTargetLabel(agentId, ctx)
+  const isLive = ctx?.dataMode !== 'mock'
   const weeks = target.profile?.contributionWeeks.weeks ?? []
   const weekTotals = useMemo(
     () => weeks.map((w) => ({ from: w[0].dateLabel, runs: w.reduce((n, d) => n + d.count, 0) })),
     [weeks],
   )
+  if (isLive) {
+    return (
+      <div className="apw-card" data-testid="widget-agent-tasks">
+        <div className="apw-head">
+          <h3 className="apw-panel-title">{title || 'Tasks'}</h3>
+          <span className="apw-meta">idle</span>
+        </div>
+        <p className="apw-sub">No live task history yet. Switch to Dev Mock for sample charts.</p>
+      </div>
+    )
+  }
   if (!target.profile) {
     return (
       <div className="apw-card" data-testid="widget-agent-tasks">
@@ -395,6 +442,18 @@ export function AgentTasksWidget({ agentId, title, view = 'bars' }: AgentWidgetP
 export function AgentSkillsWidget({ agentId, title, view = 'bars' }: AgentWidgetProps) {
   const ctx = useAgentProfileData()
   const target = resolveTargetLabel(agentId, ctx)
+  const isLive = ctx?.dataMode !== 'mock'
+  if (isLive) {
+    return (
+      <div className="apw-card" data-testid="widget-agent-skills">
+        <div className="apw-head">
+          <h3 className="apw-panel-title">{title || 'Skills'}</h3>
+          <span className="apw-meta">unmeasured</span>
+        </div>
+        <p className="apw-sub">No live skills telemetry yet. Switch to Dev Mock for sample metrics.</p>
+      </div>
+    )
+  }
   const skills = target.profile?.harness.skills ?? []
   const maxUses = Math.max(1, ...skills.map((s) => s.usesCount))
   return (
@@ -435,6 +494,34 @@ export function AgentSkillsWidget({ agentId, title, view = 'bars' }: AgentWidget
 export function AgentConfigWidget({ agentId, title }: AgentWidgetProps) {
   const ctx = useAgentProfileData()
   const target = resolveTargetLabel(agentId, ctx)
+  const isLive = ctx?.dataMode !== 'mock'
+  if (isLive) {
+    const t = ctx?.liveTelemetry
+    const rows = [
+      { id: 'codexbar', slot: 'QUOTA', name: 'codexbar', status: t?.codexbar.status === 'measured' ? 'connected' : 'unmeasured' },
+      { id: 'rex', slot: 'LANES', name: 'Rex sessions', status: t?.rex.status === 'measured' ? 'connected' : 'unmeasured' },
+      { id: 'loop-engine', slot: 'ENGINE', name: 'loop-engine', status: t?.loopEngine.status === 'connected' ? 'connected' : 'not connected' },
+    ]
+    return (
+      <div className="apw-card" data-testid="widget-agent-config">
+        <div className="apw-head">
+          <h3 className="apw-panel-title">{title || 'Configuration'}</h3>
+          <span className="apw-meta">live probes</span>
+        </div>
+        <div className="apw-tiles">
+          {rows.map((r) => (
+            <div key={r.id} className="apw-tile">
+              <div className="apw-min0">
+                <div className="apw-tile-slot">{r.slot}</div>
+                <div className="apw-cut">{r.name} · {r.status}</div>
+              </div>
+              <span className={`apw-dot is-${r.status === 'connected' ? 'ok' : 'off'}`} />
+            </div>
+          ))}
+        </div>
+      </div>
+    )
+  }
   const providers = target.profile?.connectedProviders ?? []
   return (
     <div className="apw-card" data-testid="widget-agent-config" onClick={() => target.profile && ctx?.onOpenModal?.('tools')}>
@@ -465,6 +552,18 @@ export function AgentConfigWidget({ agentId, title }: AgentWidgetProps) {
 export function AgentActivityWidget({ agentId, title }: AgentWidgetProps) {
   const ctx = useAgentProfileData()
   const target = resolveTargetLabel(agentId, ctx)
+  const isLive = ctx?.dataMode !== 'mock'
+  if (isLive) {
+    return (
+      <div className="apw-card" data-testid="widget-agent-activity">
+        <div className="apw-head">
+          <h3 className="apw-panel-title">{title || 'Activity'}</h3>
+          <span className="apw-meta">@{target.id}</span>
+        </div>
+        <p className="apw-sub">No live activity recorded yet.</p>
+      </div>
+    )
+  }
   const items = [
     { id: 'a1', kind: 'pr', text: 'Merged read-only connector tools', meta: '14m ago' },
     { id: 'a2', kind: 'task', text: 'Completed isolated worktree check', meta: '41m ago' },
@@ -501,13 +600,16 @@ export function AgentActivityWidget({ agentId, title }: AgentWidgetProps) {
 export function AgentOrgChartWidget({ agentId, title }: AgentWidgetProps) {
   const ctx = useAgentProfileData()
   const target = resolveTargetLabel(agentId, ctx)
+  const isLive = ctx?.dataMode !== 'mock'
   return (
-    <div className="apw-card" data-testid="widget-agent-org-chart" onClick={() => target.profile && ctx?.onSelectTab?.('work')}>
+    <div className="apw-card" data-testid="widget-agent-org-chart" onClick={() => !isLive && target.profile && ctx?.onSelectTab?.('work')}>
       <div className="apw-head">
         <h3 className="apw-panel-title">{title || 'Org chart'}</h3>
         <span className="apw-meta">@{target.id}</span>
       </div>
-      {target.profile ? (
+      {isLive ? (
+        <p className="apw-sub">No live org telemetry yet. Switch to Dev Mock for sample chart.</p>
+      ) : target.profile ? (
         <OrgChart profile={target.profile} />
       ) : (
         <p className="apw-sub">Reporting chain loads on /agents/{target.id}.</p>
@@ -519,6 +621,18 @@ export function AgentOrgChartWidget({ agentId, title }: AgentWidgetProps) {
 export function AgentReachabilityWidget({ agentId, title }: AgentWidgetProps) {
   const ctx = useAgentProfileData()
   const target = resolveTargetLabel(agentId, ctx)
+  const isLive = ctx?.dataMode !== 'mock'
+  if (isLive) {
+    return (
+      <div className="apw-card" data-testid="widget-agent-reachability">
+        <div className="apw-head">
+          <h3 className="apw-panel-title">{title || 'Target reachability'}</h3>
+          <span className="apw-meta">@{target.id}</span>
+        </div>
+        <p className="apw-sub">No live reachability probes yet.</p>
+      </div>
+    )
+  }
   const targets = target.profile?.governance.reachabilityMatrix.slice(0, 5) ?? []
   return (
     <div className="apw-card" data-testid="widget-agent-reachability" onClick={() => target.profile && ctx?.onSelectTab?.('access')}>
@@ -546,6 +660,23 @@ export function AgentReachabilityWidget({ agentId, title }: AgentWidgetProps) {
 export function AgentContextRotWidget({ agentId, title }: AgentWidgetProps) {
   const ctx = useAgentProfileData()
   const target = resolveTargetLabel(agentId, ctx)
+  const isLive = ctx?.dataMode !== 'mock'
+  if (isLive) {
+    const rexCount = ctx?.liveTelemetry?.rex.status === 'measured' ? ctx.liveTelemetry.rex.windowCount : null
+    return (
+      <div className="apw-card" data-testid="widget-agent-context-rot">
+        <div className="apw-head">
+          <h3 className="apw-panel-title">{title || 'Parallel lanes · context'}</h3>
+          <span className="apw-meta">@{target.id}</span>
+        </div>
+        <p className="apw-sub">
+          {rexCount !== null
+            ? `${rexCount} Rex ${rexCount === 1 ? 'window' : 'windows'} observed · no context-fill probe yet.`
+            : 'No live lane context telemetry yet.'}
+        </p>
+      </div>
+    )
+  }
   const lanes = target.profile?.lanes.filter((l) => l.status !== 'idle') ?? []
   return (
     <div className="apw-card" data-testid="widget-agent-context-rot" onClick={() => target.profile && ctx?.onSelectTab?.('screen')}>

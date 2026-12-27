@@ -5,10 +5,15 @@ import {
   ChevronDown,
   ChevronUp,
   Circle,
+  Code2,
+  Copy,
   Crosshair,
+  GitCompare,
   LayoutGrid,
   MoveUpRight,
   PenTool,
+  RefreshCw,
+  RotateCcw,
   Send,
   Sparkles,
   Square,
@@ -102,6 +107,26 @@ interface MultiHarnessEntry {
   status: string
   available: boolean
   workers_online: number
+}
+
+interface StudioDiffFile {
+  path: string
+  status: string
+}
+
+interface StudioDiffState {
+  enabled: boolean
+  branch?: string
+  files: StudioDiffFile[]
+  diff: string
+  stat?: string
+  truncated?: boolean
+}
+
+const DEFAULT_STUDIO_DIFF: StudioDiffState = {
+  enabled: false,
+  files: [],
+  diff: '',
 }
 
 const MULTI_HARNESS_DEFAULTS: MultiHarnessEntry[] = [
@@ -578,8 +603,33 @@ export function FloatingStudioDock({
   )
   const [selectedHarness, setSelectedHarness] = useState<MultiHarnessId>('antigravity')
   const [harnesses, setHarnesses] = useState<MultiHarnessEntry[]>(MULTI_HARNESS_DEFAULTS)
+  const [dockMode, setDockMode] = useState<'chat' | 'code_edit'>('chat')
+  const [diffState, setDiffState] = useState<StudioDiffState>(DEFAULT_STUDIO_DIFF)
+  const [diffOpen, setDiffOpen] = useState(false)
+  const [diffBusy, setDiffBusy] = useState(false)
 
   const highlightedElRef = useRef<HTMLElement | null>(null)
+
+  const fetchStudioDiff = useCallback(async () => {
+    setDiffBusy(true)
+    try {
+      const res = await fetch('/api/v1/studio/diff', { cache: 'no-store' })
+      if (!res.ok) return
+      const json = (await res.json()) as Partial<StudioDiffState>
+      setDiffState({
+        enabled: Boolean(json.enabled),
+        branch: typeof json.branch === 'string' ? json.branch : undefined,
+        files: Array.isArray(json.files) ? json.files : [],
+        diff: typeof json.diff === 'string' ? json.diff : '',
+        stat: typeof json.stat === 'string' ? json.stat : undefined,
+        truncated: Boolean(json.truncated),
+      })
+    } catch {
+      /* keep code edit cleanly disabled if unreachable */
+    } finally {
+      setDiffBusy(false)
+    }
+  }, [])
 
   const clearHighlight = useCallback(() => {
     if (highlightedElRef.current) {
@@ -636,12 +686,13 @@ export function FloatingStudioDock({
       .catch(() => {
         /* stay honestly offline */
       })
+    void fetchStudioDiff()
     return () => {
       active = false
     }
-  }, [initialAgyStatus])
+  }, [initialAgyStatus, fetchStudioDiff])
 
-  // Escape exits pick/draw modes first, then closes RightWidgetDrawer, otherwise closes Studio cleanly
+  // Escape exits pick/draw modes first, then closes diff panel / widget picker, otherwise closes Studio cleanly
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
@@ -651,6 +702,11 @@ export function FloatingStudioDock({
         setDrawMode(false)
         setDraftStroke(null)
         clearHighlight()
+        return
+      }
+      if (diffOpen) {
+        e.preventDefault()
+        setDiffOpen(false)
         return
       }
       if (widgetDrawerOpen) {
@@ -663,7 +719,7 @@ export function FloatingStudioDock({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [pickMode, drawMode, widgetDrawerOpen, setWidgetDrawerOpen, clearHighlight, closeStudio])
+  }, [pickMode, drawMode, diffOpen, widgetDrawerOpen, setWidgetDrawerOpen, clearHighlight, closeStudio])
 
   // Click-to-pick hover outline + click capture
   useEffect(() => {
@@ -776,6 +832,59 @@ export function FloatingStudioDock({
     }
   }
 
+  const handleRevertDiff = async (targetPath?: string) => {
+    setDiffBusy(true)
+    try {
+      const res = await fetch('/api/v1/studio/diff/revert', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Central-Hub-Action': '1',
+        },
+        body: JSON.stringify(targetPath ? { path: targetPath } : { all: true }),
+      })
+      const json = (await res.json().catch(() => null)) as
+        | (Partial<StudioDiffState> & { ok?: boolean; reason?: string })
+        | null
+      if (res.ok && json?.ok) {
+        setDiffState({
+          enabled: true,
+          branch: typeof json.branch === 'string' ? json.branch : diffState.branch,
+          files: Array.isArray(json.files) ? json.files : [],
+          diff: typeof json.diff === 'string' ? json.diff : '',
+          stat: typeof json.stat === 'string' ? json.stat : '',
+          truncated: Boolean(json.truncated),
+        })
+        setNotice(targetPath ? `Reverted ${targetPath}.` : 'Reverted all tracked changes.')
+      } else {
+        setNotice(`Revert failed: ${json?.reason || `HTTP ${res.status}`}`)
+      }
+    } catch {
+      setNotice('Diff revert endpoint unreachable.')
+    } finally {
+      setDiffBusy(false)
+    }
+  }
+
+  const handleCopyPrHandoff = async () => {
+    const fileLines = diffState.files.map((f) => `- \`${f.status}\` ${f.path}`).join('\n')
+    const handoff = [
+      `## Local Studio HMR Edit Handoff`,
+      diffState.branch ? `Branch: \`${diffState.branch}\`` : '',
+      diffState.stat ? `Stats: ${diffState.stat}` : '',
+      fileLines ? `### Changed Files\n${fileLines}` : '',
+      diffState.diff ? `### Diff\n\`\`\`diff\n${diffState.diff.slice(0, 8000)}\n\`\`\`` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+    try {
+      await navigator.clipboard.writeText(handoff)
+      setNotice('Copied PR handoff summary to clipboard.')
+    } catch {
+      setNotice('Clipboard unavailable — open diff preview to copy manually.')
+    }
+  }
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
     const trimmed = prompt.trim()
@@ -797,6 +906,47 @@ export function FloatingStudioDock({
       pickedElement,
       annotation,
     })
+
+    if (dockMode === 'code_edit' && diffState.enabled) {
+      try {
+        const res = await fetch('/api/v1/studio/code-edit', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Central-Hub-Action': '1',
+          },
+          body: JSON.stringify({
+            prompt: payload.prompt,
+            routePath: payload.routePath,
+            pickedElement: payload.pickedElement,
+            annotationSvg: payload.annotation?.svg ?? null,
+          }),
+        })
+        const json = (await res.json().catch(() => null)) as
+          | (Partial<StudioDiffState> & { ok?: boolean; reply?: string; error?: string; reason?: string })
+          | null
+        if (res.ok && json?.ok) {
+          const nextFiles = Array.isArray(json.files) ? json.files : []
+          setDiffState({
+            enabled: true,
+            branch: typeof json.branch === 'string' ? json.branch : diffState.branch,
+            files: nextFiles,
+            diff: typeof json.diff === 'string' ? json.diff : '',
+            stat: typeof json.stat === 'string' ? json.stat : '',
+            truncated: Boolean(json.truncated),
+          })
+          if (nextFiles.length > 0) setDiffOpen(true)
+          setNotice(json.reply?.slice(0, 220) || 'Applied local HMR edit.')
+          setPrompt('')
+        } else {
+          setNotice(`Code edit failed: ${json?.error || json?.reason || `HTTP ${res.status}`}`)
+        }
+      } catch {
+        setNotice('Local code-edit endpoint unreachable.')
+      }
+      setBusy(false)
+      return
+    }
 
     const intent = parseChatLayoutIntent(trimmed, pickedElement, availablePacks)
     if (intent.kind === 'undo') {
@@ -1145,6 +1295,46 @@ export function FloatingStudioDock({
             <span>+ Add Widget</span>
           </button>
 
+          {diffState.enabled && (
+            <>
+              <div className="hub-dock-mode-group" role="group" aria-label="Studio feedback mode">
+                <button
+                  type="button"
+                  className={`hub-chip-btn${dockMode === 'chat' ? ' active' : ''}`}
+                  data-testid="dock-mode-chat"
+                  aria-pressed={dockMode === 'chat'}
+                  onClick={() => setDockMode('chat')}
+                >
+                  <span>Chat</span>
+                </button>
+                <button
+                  type="button"
+                  className={`hub-chip-btn${dockMode === 'code_edit' ? ' active' : ''}`}
+                  data-testid="dock-mode-code-edit"
+                  aria-pressed={dockMode === 'code_edit'}
+                  onClick={() => setDockMode('code_edit')}
+                >
+                  <Code2 size={12} aria-hidden="true" />
+                  <span>Code Edit (Local HMR)</span>
+                </button>
+              </div>
+              <button
+                type="button"
+                className={`hub-chip-btn${diffOpen ? ' active' : ''}`}
+                data-testid="dock-diff-toggle"
+                aria-expanded={diffOpen}
+                onClick={() => {
+                  const next = !diffOpen
+                  setDiffOpen(next)
+                  if (next) void fetchStudioDiff()
+                }}
+              >
+                <GitCompare size={12} aria-hidden="true" />
+                <span>Diff ({diffState.files.length})</span>
+              </button>
+            </>
+          )}
+
           <label className="sr-only" htmlFor="dock-harness-select">
             Active harness
           </label>
@@ -1283,12 +1473,105 @@ export function FloatingStudioDock({
               </div>
             )}
 
+            {diffState.enabled && diffOpen && (
+              <div
+                className="hub-dock-diff-drawer"
+                data-testid="dock-diff-drawer"
+                role="region"
+                aria-label="Local worktree diff preview"
+              >
+                <div className="hub-dock-diff-head">
+                  <div className="hub-dock-diff-meta">
+                    <GitCompare size={12} aria-hidden="true" />
+                    <span>{diffState.branch || 'worktree'}</span>
+                    {diffState.stat ? <span className="hub-dock-diff-stat">{diffState.stat}</span> : null}
+                  </div>
+                  <div className="hub-dock-diff-actions">
+                    <button
+                      type="button"
+                      className="hub-chip-btn"
+                      data-testid="dock-diff-refresh"
+                      disabled={diffBusy}
+                      onClick={() => void fetchStudioDiff()}
+                    >
+                      <RefreshCw size={11} aria-hidden="true" />
+                      <span>Refresh</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="hub-chip-btn"
+                      data-testid="dock-diff-copy-handoff"
+                      disabled={diffState.files.length === 0 && !diffState.diff}
+                      onClick={() => void handleCopyPrHandoff()}
+                    >
+                      <Copy size={11} aria-hidden="true" />
+                      <span>Copy PR Handoff</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="hub-chip-btn"
+                      data-testid="dock-diff-revert-all"
+                      disabled={diffBusy || diffState.files.length === 0}
+                      onClick={() => void handleRevertDiff()}
+                    >
+                      <RotateCcw size={11} aria-hidden="true" />
+                      <span>Revert All</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="hub-icon-btn"
+                      aria-label="Close diff preview"
+                      onClick={() => setDiffOpen(false)}
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                </div>
+                {diffState.files.length === 0 ? (
+                  <div className="hub-dock-diff-empty">Working tree clean — no local edits yet.</div>
+                ) : (
+                  <>
+                    <ul className="hub-dock-diff-files">
+                      {diffState.files.map((f) => (
+                        <li key={f.path} className="hub-dock-diff-file">
+                          <span className="hub-dock-diff-status">{f.status}</span>
+                          <span className="hub-dock-diff-path">{f.path}</span>
+                          <button
+                            type="button"
+                            className="hub-chip-btn"
+                            disabled={diffBusy}
+                            aria-label={`Revert ${f.path}`}
+                            onClick={() => void handleRevertDiff(f.path)}
+                          >
+                            <RotateCcw size={10} aria-hidden="true" />
+                            <span>Revert</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                    {diffState.diff && (
+                      <pre className="hub-dock-diff-pre" data-testid="dock-diff-pre">
+                        {diffState.diff}
+                      </pre>
+                    )}
+                    {diffState.truncated && (
+                      <div className="hub-dock-diff-empty">Diff output truncated for preview.</div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
             <form className="hub-dock-chat" data-testid="dock-chat-form" onSubmit={handleSubmit}>
               <input
                 type="text"
                 className="hub-studio-input flex-1"
-                aria-label="Ask Studio AI to edit this page"
-                placeholder="Ask AI to add docker widget, apply preset, move up, or undo…"
+                aria-label={dockMode === 'code_edit' ? 'Describe local code edit' : 'Ask Studio AI to edit this page'}
+                placeholder={
+                  dockMode === 'code_edit'
+                    ? 'Describe code edit for local worktree HMR (selector + drawing attached)…'
+                    : 'Ask AI to add docker widget, apply preset, move up, or undo…'
+                }
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
               />

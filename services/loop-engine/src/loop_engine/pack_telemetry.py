@@ -27,7 +27,15 @@ from .pack_probes import _scrub_private_refs
 TELEMETRY_PATH_ENV = "HUB_PACK_TELEMETRY_PATH"
 TELEMETRY_TTL_ENV = "HUB_PACK_TELEMETRY_TTL_SECONDS"
 DEFAULT_TTL_SECONDS = 300.0
-ALLOWED_STATUSES = frozenset({"live", "degraded", "offline", "unconfigured"})
+ALLOWED_STATUSES = frozenset({
+    "live",
+    "degraded",
+    "offline",
+    "unconfigured",
+    "not_configured",
+    "remote_probe",
+    "cluster_side",
+})
 ALLOWED_TONES = frozenset({"ok", "warn", "error", "muted"})
 PACK_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 WORKER_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
@@ -75,9 +83,13 @@ def _normalize_pack_entry(pack_id: str, raw: Any, *, worker_id: str, collected_a
         raise PackTelemetryError(f"invalid pack_id: {pack_id!r}")
     if not isinstance(raw, dict):
         raise PackTelemetryError(f"telemetry entry for {pack_id} must be an object")
-    status = raw.get("status", "unconfigured")
-    if status not in ALLOWED_STATUSES:
-        raise PackTelemetryError(f"invalid status for {pack_id}: {status!r}")
+    status_raw = raw.get("status", "unconfigured")
+    unknown_status_note = ""
+    if not isinstance(status_raw, str) or status_raw not in ALLOWED_STATUSES:
+        unknown_status_note = f" (unknown status: {_clean_text(status_raw, 32)})"
+        status = "degraded"
+    else:
+        status = status_raw
     latency_raw = raw.get("latency_ms", 0)
     if isinstance(latency_raw, bool) or not isinstance(latency_raw, (int, float)) or latency_raw < 0:
         raise PackTelemetryError(f"invalid latency_ms for {pack_id}")
@@ -102,17 +114,24 @@ def _normalize_pack_entry(pack_id: str, raw: Any, *, worker_id: str, collected_a
     items = [_sanitize_value(item) for item in items_raw[:MAX_ITEMS]]
     checked_at = raw.get("checked_at")
     checked_at_str = _clean_text(checked_at, 64) if isinstance(checked_at, str) and checked_at.strip() else collected_at
-    return {
+    entry: dict[str, Any] = {
         "pack_id": pack_id,
         "status": status,
         "checked_at": checked_at_str,
         "latency_ms": int(latency_raw),
-        "summary": _clean_text(raw.get("summary", ""), MAX_TEXT),
+        "summary": _clean_text(f"{raw.get('summary', '')}{unknown_status_note}", MAX_TEXT),
         "metrics": metrics,
         "items": items,
         "worker_id": worker_id,
         "source": "workstation-probe",
     }
+    if isinstance(raw.get("session_active"), bool):
+        entry["session_active"] = raw["session_active"]
+    if isinstance(raw.get("active"), bool):
+        entry["active"] = raw["active"]
+    if isinstance(raw.get("embed_url"), str) and raw["embed_url"].strip():
+        entry["embed_url"] = _clean_text(raw["embed_url"], MAX_TEXT)
+    return entry
 
 
 def _resolve_ttl(ttl_seconds: float | None) -> float:

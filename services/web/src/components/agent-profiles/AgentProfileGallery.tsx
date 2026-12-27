@@ -49,7 +49,6 @@ const PRIMARY_TABS: { id: ProfileTab; label: string }[] = [
   { id: 'skills', label: 'Skills' },
   { id: 'connectors', label: 'Connectors' },
   { id: 'access', label: 'Access' },
-  { id: 'customize', label: 'Customize' },
 ]
 
 const TABS_KEY = 'hub.agentProfile.tabs.v2'
@@ -103,7 +102,17 @@ export function AgentProfileView({ c, sections = [], raw, footnote }: AgentProfi
   }, [profile.id, profile.status, firstLane])
 
   const paused = stopState !== 'running'
-  const laneCount = profile.lanes.filter(lane => lane.status !== 'idle').length
+  const rexWindowCount = !sampleMode && telemetry?.rex.status === 'measured' ? telemetry.rex.windowCount : null
+  const laneCount = sampleMode
+    ? profile.lanes.filter(lane => lane.status !== 'idle').length
+    : (rexWindowCount ?? 0)
+  const laneBadgeText = paused
+    ? `${stopState} · ${laneCount} ${laneCount === 1 ? 'lane' : 'lanes'}`
+    : sampleMode
+      ? `${laneCount ? 'Working' : 'Idle'} · ${laneCount} ${laneCount === 1 ? 'lane' : 'lanes'}`
+      : rexWindowCount !== null
+        ? `${rexWindowCount ? 'Active' : 'Idle'} · ${rexWindowCount} ${rexWindowCount === 1 ? 'window' : 'windows'}`
+        : 'Idle · no live lanes'
   const { identity } = profile
   const prefs = useAgentPrefs(profile.id)
   const effectiveName = prefs.displayName?.trim() || profile.name
@@ -378,12 +387,7 @@ export function AgentProfileView({ c, sections = [], raw, footnote }: AgentProfi
             <div className="apg-hero-head">
               <div className="apg-hero-identity">
                 <div className="apg-avatar-wrap">
-                  <button
-                    type="button"
-                    className="apg-avatar-btn"
-                    onClick={() => selectTab('customize')}
-                    aria-label={`Edit ${effectiveName} avatar`}
-                  >
+                  <div className="apg-avatar-btn" aria-label={`${effectiveName} avatar`}>
                     <AgentAvatar
                       agentId={profile.id}
                       name={effectiveName}
@@ -391,11 +395,7 @@ export function AgentProfileView({ c, sections = [], raw, footnote }: AgentProfi
                       size={78}
                       choiceOverride={prefs.avatar}
                     />
-                    <span className="apg-avatar-edit" aria-hidden="true">
-                      <Pencil size={9} />
-                      Edit
-                    </span>
-                  </button>
+                  </div>
                   <span className="apg-avatar-status" data-paused={paused} aria-hidden="true" />
                 </div>
 
@@ -411,7 +411,7 @@ export function AgentProfileView({ c, sections = [], raw, footnote }: AgentProfi
                     <span>{identity.stateMode}</span>
                     <span>Sponsor · {identity.sponsor.name}</span>
                     <button type="button" onClick={() => selectTab('screen')}>
-                      {paused ? stopState : laneCount ? 'Working' : 'Idle'} · {laneCount} {laneCount === 1 ? 'lane' : 'lanes'}
+                      {laneBadgeText}
                     </button>
                   </div>
                 </div>
@@ -537,7 +537,6 @@ export function AgentProfileView({ c, sections = [], raw, footnote }: AgentProfi
             decisions={decisions}
             onDecide={decide}
             onSelectTab={selectTab}
-            onOpenSheet={raw || footnote ? () => setActiveModal('sheet') : undefined}
             dataMode={mode}
             liveTelemetry={telemetry}
           />

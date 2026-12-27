@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { NextResponse } from 'next/server'
+import { URL_ENV, readBearerToken } from '@/lib/loop-control'
 
 export const dynamic = 'force-dynamic'
 
@@ -42,6 +43,8 @@ export interface LiveTelemetryResponse {
   loopEngine: {
     status: ConnectionStatus
     httpStatus: number | null
+    latencyMs: number | null
+    configured: boolean
   }
   summary: {
     quotaHeadroomPct: number | null
@@ -223,19 +226,48 @@ async function probeRex(): Promise<LiveTelemetryResponse['rex']> {
 }
 
 async function probeLoopEngine(): Promise<LiveTelemetryResponse['loopEngine']> {
-  const baseUrl = (process.env.LOOP_ENGINE_URL || 'http://127.0.0.1:8088').replace(/\/+$/, '')
+  const configuredUrl = (
+    process.env[URL_ENV] ||
+    process.env.LOOP_ENGINE_URL ||
+    ''
+  ).trim()
+  if (!configuredUrl) {
+    return { status: 'not connected', httpStatus: null, latencyMs: null, configured: false }
+  }
+  const baseUrl = configuredUrl.replace(/\/+$/, '')
+  const token =
+    readBearerToken() ||
+    (process.env.LOOP_ENGINE_API_TOKEN ?? '').trim() ||
+    (process.env.LOOP_ENGINE_BEARER_TOKEN ?? '').trim() ||
+    null
+
+  const headers: Record<string, string> = { accept: 'application/json' }
+  if (token) {
+    headers.authorization = `Bearer ${token}`
+  }
+
+  const startedAt = Date.now()
   try {
-    const res = await fetch(`${baseUrl}/health`, {
+    const res = await fetch(`${baseUrl}/healthz`, {
       method: 'GET',
+      headers,
+      redirect: 'manual',
       cache: 'no-store',
-      signal: AbortSignal.timeout(1500),
+      signal: AbortSignal.timeout(2000),
     })
     return {
       status: res.ok ? 'connected' : 'not connected',
       httpStatus: res.status,
+      latencyMs: Math.max(0, Date.now() - startedAt),
+      configured: true,
     }
   } catch {
-    return { status: 'not connected', httpStatus: null }
+    return {
+      status: 'not connected',
+      httpStatus: null,
+      latencyMs: null,
+      configured: true,
+    }
   }
 }
 

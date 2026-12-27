@@ -15,7 +15,6 @@ export type ProfileTab =
   | 'skills'
   | 'connectors'
   | 'access'
-  | 'customize'
 
 export type WorkSub = 'all' | 'active' | 'queue' | 'triggers' | 'loops' | 'runs'
 export type ModelSub = 'all' | 'routing' | 'providers' | 'usage' | 'quota'
@@ -967,7 +966,7 @@ export function buildAgentProfileData(
       brand: 'kubernetes',
       secondaryBrand: 'proxmox',
       status: 'active',
-      targetTab: 'customize',
+      targetTab: 'access',
       targetSub: 'runtime',
       configure: {
         title: 'Hermes Runtime & Compute',
@@ -1021,7 +1020,7 @@ export function buildAgentProfileData(
       brand: 'keycloak',
       secondaryBrand: 'openbao',
       status: 'enforced',
-      targetTab: 'customize',
+      targetTab: 'access',
       targetSub: 'policies',
       configure: {
         title: 'Identity, Secrets & Guardrails',

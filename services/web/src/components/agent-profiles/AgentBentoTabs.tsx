@@ -3,7 +3,6 @@
 import Link from 'next/link'
 import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
 import {
-  BookOpen,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -22,8 +21,6 @@ import {
   Sparkles,
 } from 'lucide-react'
 import { BrandIcon } from '../BrandIcon'
-import { roleOf } from '../RolePictogram'
-import { AgentAvatar, COVER_ACCENTS, EFFORTS, saveAgentPrefs, useAgentPrefs } from './AgentAvatar'
 import { AgentProfileDataContext, OrgChart } from './AgentProfileWidgets'
 import { defaultAgentOverviewBlocks, ensureRoutePageDoc } from '@/lib/hub-workspace-doc'
 import type { TinkerLiveData } from '@/lib/tinker-data'
@@ -656,7 +653,6 @@ export interface AgentBentoTabsProps {
   onToggleTrigger: (id: string) => void
   decisions: Record<string, MemoryDecision>
   onDecide: (id: string, decision: MemoryDecision | null) => void
-  onOpenSheet?: () => void
   onSelectTab: (tab: ProfileTab) => void
   dataMode?: DataMode
   liveTelemetry?: LiveTelemetryResponse | null
@@ -677,13 +673,11 @@ export function AgentBentoTabs({
   onToggleTrigger,
   decisions,
   onDecide,
-  onOpenSheet,
   onSelectTab,
   dataMode,
   liveTelemetry,
 }: AgentBentoTabsProps) {
-  const { doc, setDoc, studioOpen, openStudio } = useHubWorkspace()
-  const agentPrefs = useAgentPrefs(profile.id)
+  const { doc, studioOpen } = useHubWorkspace()
   const open = (modal: BentoModalId) => () => onOpenModal(modal)
   const { work, model, context, harness } = profile
   const { active } = work
@@ -742,37 +736,13 @@ export function AgentBentoTabs({
           bio,
           stopState,
           avgFollowRate,
-          dataMode: dataMode ?? 'mock',
+          dataMode: dataMode ?? 'live',
           liveTelemetry: liveTelemetry ?? null,
           onOpenModal: (m) => onOpenModal(m as BentoModalId),
           onSelectTab,
         }}
       >
         <div className="apw-overview-shell" data-testid="agent-overview-unified-editor">
-          {!studioOpen && (
-            <div className="apw-overview-bar">
-              <button
-                type="button"
-                className="hub-chip-btn"
-                data-testid="agent-overview-edit-btn"
-                onClick={() => {
-                  const ensured = ensureRoutePageDoc(doc, routePath, profile.name)
-                  setDoc(
-                    () => ({
-                      ...ensured.doc,
-                      pages: ensured.doc.pages.map((p) =>
-                        p.id === ensured.page.id && p.blocks.length === 0 ? { ...p, blocks: defaultBlocks } : p,
-                      ),
-                    }),
-                    { history: false },
-                  )
-                  openStudio(ensured.page.id)
-                }}
-              >
-                Edit Layout
-              </button>
-            </div>
-          )}
           <HubInlineWidgetGrid
             page={overviewPage}
             liveData={liveDataStub}
@@ -1841,199 +1811,5 @@ export function AgentBentoTabs({
     )
   }
 
-  /* ---------------- Customize (Identity, Avatar, Runtime & Guardrails) ---------------- */
-  const hosts = runtime.computeNodes.slice(0, 3)
-
-  const launchUnifiedAgentsStudio = () => {
-    const { doc: withRoute, page } = ensureRoutePageDoc(doc, '/agents', 'Agents')
-    if (withRoute !== doc) setDoc((prev) => ensureRoutePageDoc(prev, '/agents', 'Agents').doc, { history: false })
-    openStudio(page.id)
-  }
-
-  return (
-    <div className="apg-tab-layout apg-overview-scroll" key="customize">
-      <article className="apg-panel is-static" data-testid="unified-studio-trigger-card">
-        <header className="apg-panel-head">
-          <div className="apg-panel-titles">
-            <h2 className="apg-panel-title">Unified Site-Wide Studio</h2>
-            <span className="apg-panel-meta">pack widgets · presets · floating dock</span>
-          </div>
-          <div className="apg-panel-tools">
-            {onOpenSheet && (
-              <button type="button" className="apg-filter" onClick={onOpenSheet}>
-                Agent Sheet
-              </button>
-            )}
-            <button
-              type="button"
-              className="hub-btn-primary"
-              data-testid="open-unified-agents-studio"
-              onClick={launchUnifiedAgentsStudio}
-            >
-              <Sparkles size={13} aria-hidden="true" />
-              <span>Customize in Studio</span>
-            </button>
-          </div>
-        </header>
-        <div className="apg-studio-body">
-          <p className="apg-muted">
-            Customize <strong>/agents</strong> directly inside the unified Central Hub Studio Mode with all discovered
-            integration pack widgets, 1-click presets, Click-to-Pick, and Draw-on-Screen annotations.
-          </p>
-          <div className="grid gap-2 sm:grid-cols-2" key={profile.id} data-testid="agent-identity-inline-prefs">
-            <label className="flex flex-col gap-1 text-xs">
-              <span className="apg-muted">Display Name</span>
-              <input
-                type="text"
-                className="hub-studio-input"
-                defaultValue={agentPrefs.displayName ?? profile.name}
-                onBlur={(e) => saveAgentPrefs(profile.id, { displayName: e.target.value.trim() || undefined })}
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-xs">
-              <span className="apg-muted">Tagline</span>
-              <input
-                type="text"
-                className="hub-studio-input"
-                defaultValue={agentPrefs.tagline ?? ''}
-                placeholder="Short role summary…"
-                onBlur={(e) => saveAgentPrefs(profile.id, { tagline: e.target.value.trim() || undefined })}
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-xs sm:col-span-2">
-              <span className="apg-muted">Bio</span>
-              <textarea
-                rows={2}
-                className="hub-studio-input"
-                defaultValue={agentPrefs.bio ?? ''}
-                placeholder="Agent bio saved in this browser…"
-                onBlur={(e) => saveAgentPrefs(profile.id, { bio: e.target.value.trim() || undefined })}
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-xs">
-              <span className="apg-muted">Cover Accent</span>
-              <select
-                className="hub-studio-select"
-                value={agentPrefs.coverAccent ?? 'emerald'}
-                onChange={(e) => saveAgentPrefs(profile.id, { coverAccent: e.target.value as (typeof COVER_ACCENTS)[number] })}
-              >
-                {COVER_ACCENTS.map((accent) => (
-                  <option key={accent} value={accent}>
-                    {accent}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-xs">
-              <span className="apg-muted">Default Effort</span>
-              <select
-                className="hub-studio-select"
-                value={agentPrefs.defaultEffort ?? 'medium'}
-                onChange={(e) => saveAgentPrefs(profile.id, { defaultEffort: e.target.value as (typeof EFFORTS)[number] })}
-              >
-                {EFFORTS.map((effort) => (
-                  <option key={effort} value={effort}>
-                    {effort}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <div className="apg-swatch-row">
-            {profile.context.instructionFiles.slice(0, 3).map((file) => (
-              <button
-                key={file.id}
-                type="button"
-                className="apg-filter"
-                onClick={() => onOpenInstruction(file.id)}
-              >
-                {file.name}
-              </button>
-            ))}
-          </div>
-        </div>
-      </article>
-      <div className="apg-top-band">
-        <ConsoleCard
-          id="customize.runtime"
-          title="Runtime & Hosts"
-          meta={runtime.harness}
-          className="apg-span-6"
-          onOpen={open('runtime')}
-          views={[
-            {
-              name: 'Hosts & Limits',
-              body: (
-                <>
-                  {hosts.map((h) => (
-                    <div key={h.name} className="apg-list-row">
-                      <Brand slug={h.brand}>{h.name}</Brand>
-                      <span className="apg-muted apg-cut apg-grow">{h.role}</span>
-                      <State tone={h.state === 'online' ? 'ok' : 'off'}>{h.state}</State>
-                    </div>
-                  ))}
-                  <div className="apg-card-foot">
-                    {runtime.envelope.cpu} · {runtime.envelope.ram} · {runtime.envelope.disk} · {runtime.envelope.timeout}
-                  </div>
-                </>
-              ),
-            },
-            {
-              name: 'Sandbox Details',
-              body: (
-                <>
-                  <KV k="Isolation">{runtime.isolation}</KV>
-                  <KV k="Interactive">{runtime.interactiveMode}</KV>
-                  <KV k="Harnesses">{runtime.harnessOptions.join(', ')}</KV>
-                </>
-              ),
-            },
-          ]}
-        />
-        <ConsoleCard
-          id="customize.policies"
-          title="Policies & Identity"
-          meta={`${shownRules.length} of ${guardrails.length} rules`}
-          className="apg-span-6"
-          onOpen={open('policies')}
-          views={[
-            {
-              name: 'Rules & Bounds',
-              body: (
-                <>
-                  {shownRules.map((g) => (
-                    <div key={g.id} className="apg-list-row">
-                      <span className="apg-cut">{ruleLabel(g.label)}</span>
-                      <span className="apg-muted apg-cut apg-grow">{g.scope}</span>
-                      <Verdict value={g.verdict} />
-                    </div>
-                  ))}
-                  <div className="apg-card-foot">
-                    Turns {loopBounds.maxTurns} · Retries {loopBounds.retryCap} · Stop {loopBounds.toolLoopHardStop} · Spend cap{' '}
-                    {model.quota.spendCap}
-                  </div>
-                </>
-              ),
-            },
-            {
-              name: 'Zero-Trust Boundary',
-              body: (
-                <>
-                  <KV k="OIDC principal">
-                    <span className="apg-mono">{policies.oidcPrincipal}</span> ({policies.oidcRealm})
-                  </KV>
-                  <KV k="Egress firewall">
-                    {policies.egressPolicy.firewall} · {policies.egressPolicy.allowedPorts}
-                  </KV>
-                  <KV k="Egress proxy">
-                    {policies.egressPolicy.proxy} · {policies.egressPolicy.dnsMode}
-                  </KV>
-                </>
-              ),
-            },
-          ]}
-        />
-      </div>
-    </div>
-  )
+  return null
 }

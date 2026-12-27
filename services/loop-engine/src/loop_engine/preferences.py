@@ -557,7 +557,8 @@ class PreferencesStore:
         if len(scope) > 64:
             raise ValueError("scope must be <= 64 characters")
 
-        ttl_days = payload.get("ttl_days", DEFAULT_TTL_DAYS)
+        ttl_provided = "ttl_days" in payload and payload.get("ttl_days") is not None
+        ttl_days = payload.get("ttl_days") if ttl_provided else DEFAULT_TTL_DAYS
         try:
             ttl_days = max(1, min(3650, int(ttl_days)))
         except (TypeError, ValueError) as exc:
@@ -591,13 +592,13 @@ class PreferencesStore:
                         text=excluded.text,
                         scope=excluded.scope,
                         last_triggered_at=COALESCE(excluded.last_triggered_at, loop_preferences.last_triggered_at),
-                        ttl_days=excluded.ttl_days,
+                        ttl_days=CASE WHEN ? THEN excluded.ttl_days ELSE loop_preferences.ttl_days END,
                         retired_at=excluded.retired_at,
                         element=COALESCE(excluded.element, loop_preferences.element),
                         route=COALESCE(excluded.route, loop_preferences.route),
                         updated_at=excluded.updated_at
                     """,
-                    (item_id, bucket, text, scope, last_triggered, ttl_days, now_iso, retired_at, payload.get("reason"), element, route, now_iso),
+                    (item_id, bucket, text, scope, last_triggered, ttl_days, now_iso, retired_at, payload.get("reason"), element, route, now_iso, 1 if ttl_provided else 0),
                 )
                 self._persist_to_yaml()
                 self._conn.execute("COMMIT")
@@ -659,10 +660,14 @@ class PreferencesStore:
         return self.get_payload()
 
     def list_decision_cards(self, *, demo: bool = False) -> dict[str, Any]:
+        demo_enabled = demo or os.environ.get("HUB_DEMO_SEED") == "1"
+        seed_ids = {c["card_id"] for c in _SEED_DECISION_CARDS}
         with self._lock:
             rows = self._conn.execute("SELECT * FROM loop_decision_cards ORDER BY rowid ASC").fetchall()
         cards: list[dict[str, Any]] = []
         for row in rows:
+            if not demo_enabled and row["card_id"] in seed_ids:
+                continue
             cards.append({
                 "card_id": row["card_id"],
                 "title": row["title"],

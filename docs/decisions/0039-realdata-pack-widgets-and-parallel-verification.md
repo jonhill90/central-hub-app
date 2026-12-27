@@ -59,7 +59,7 @@ Set `PLAYWRIGHT_CONCURRENCY=1` to return to serial capture, unset `NEXT_DIST_DIR
 
 ### Option 1: Isolated lanes + parallel Playwright + `.next/cache`
 
-- **Good:** Zero new external dependencies, faster feedback loops, deterministic per-context isolation.
+- **Good:** Zero new runtime dependencies (`react-grab` is pinned strictly in `devDependencies` and `NODE_ENV === 'development'` guarded), faster feedback loops, deterministic per-context isolation.
 - **Bad:** Higher peak CPU/RAM when `PLAYWRIGHT_CONCURRENCY` is raised.
 
 ### Option 2: Serial verification and shared `.next`

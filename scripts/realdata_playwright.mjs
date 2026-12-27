@@ -887,7 +887,8 @@ async function capture(ctx, vp, route, brain = false) {
   return r
 }
 
-const CONCURRENCY = Math.max(1, Number(process.env.PLAYWRIGHT_CONCURRENCY || 4))
+const rawConcurrency = Number.parseInt(process.env.PLAYWRIGHT_CONCURRENCY ?? '4', 10)
+const CONCURRENCY = Number.isFinite(rawConcurrency) && rawConcurrency >= 1 ? rawConcurrency : 4
 const tasks = []
 for (const vp of cfg.viewports) {
   for (const route of cfg.routes) tasks.push({ vp, route, brain: false })

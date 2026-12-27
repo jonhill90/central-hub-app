@@ -167,9 +167,34 @@ function asRecordArray(v: unknown): Array<Record<string, unknown>> {
 }
 
 function asScalarMetrics(v: unknown): Record<string, string | number | boolean | null> {
+  const out: Record<string, string | number | boolean | null> = {}
+  if (Array.isArray(v)) {
+    for (const item of v) {
+      const entry = asRecord(item)
+      if (!entry) continue
+      const label =
+        typeof entry.label === 'string' && entry.label.trim()
+          ? entry.label.trim()
+          : typeof entry.key === 'string' && entry.key.trim()
+            ? entry.key.trim()
+            : typeof entry.name === 'string' && entry.name.trim()
+              ? entry.name.trim()
+              : null
+      const val = entry.value
+      if (
+        label &&
+        (val === null ||
+          typeof val === 'string' ||
+          typeof val === 'number' ||
+          typeof val === 'boolean')
+      ) {
+        out[label] = val
+      }
+    }
+    return out
+  }
   const rec = asRecord(v)
   if (!rec) return {}
-  const out: Record<string, string | number | boolean | null> = {}
   for (const [k, val] of Object.entries(rec)) {
     if (
       val === null ||

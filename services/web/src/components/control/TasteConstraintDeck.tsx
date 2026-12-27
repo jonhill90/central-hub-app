@@ -26,6 +26,7 @@ export interface PreferenceItem {
   status?: 'active' | 'retired'
   stale?: boolean
   age_days?: number
+  ttl_days?: number
   updated_at?: string
 }
 
@@ -296,6 +297,7 @@ export function TasteConstraintDeck() {
           text,
           rule: text,
           scope: editScope.trim() || undefined,
+          ...(typeof item.ttl_days === 'number' ? { ttl_days: item.ttl_days } : {}),
         }),
       })
       if (res.ok) {

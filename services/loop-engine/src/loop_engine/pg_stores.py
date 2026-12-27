@@ -606,7 +606,8 @@ class PgPreferencesStore(_PgBase):
         if not _PREF_ID_SAFE_RE.fullmatch(item_id):
             raise ValueError("invalid id format")
         scope = str(payload.get("scope") or "global").strip() or "global"
-        ttl_days = int(payload.get("ttl_days") or DEFAULT_TTL_DAYS)
+        ttl_provided = "ttl_days" in payload and payload.get("ttl_days") is not None
+        ttl_days = int(payload.get("ttl_days")) if ttl_provided else DEFAULT_TTL_DAYS
         now_iso = _pref_utc_now()
         last_triggered = payload.get("last_triggered_at") or (now_iso if bucket == "active_constraints" else None)
         retired_at = payload.get("retired_at") or (now_iso if bucket == "retired_constraints" else None)
@@ -620,7 +621,7 @@ class PgPreferencesStore(_PgBase):
               text = EXCLUDED.text,
               scope = EXCLUDED.scope,
               last_triggered_at = COALESCE(EXCLUDED.last_triggered_at, loop.loop_preferences.last_triggered_at),
-              ttl_days = EXCLUDED.ttl_days,
+              ttl_days = CASE WHEN %s THEN EXCLUDED.ttl_days ELSE loop.loop_preferences.ttl_days END,
               retired_at = EXCLUDED.retired_at,
               element = COALESCE(EXCLUDED.element, loop.loop_preferences.element),
               route = COALESCE(EXCLUDED.route, loop.loop_preferences.route),
@@ -629,6 +630,7 @@ class PgPreferencesStore(_PgBase):
             (
                 item_id, bucket, text, scope, last_triggered, ttl_days,
                 now_iso, retired_at, payload.get("reason"), payload.get("element"), payload.get("route"), now_iso,
+                ttl_provided,
             ),
         )
         res = self.get_payload()
@@ -660,6 +662,8 @@ class PgPreferencesStore(_PgBase):
         return self.get_payload() if cur.rowcount else None
 
     def list_decision_cards(self, *, demo: bool = False) -> dict[str, Any]:
+        demo_enabled = demo or os.environ.get("HUB_DEMO_SEED") == "1"
+        seed_ids = {c["card_id"] for c in _SEED_DECISION_CARDS}
         rows = self._exec("SELECT * FROM loop.loop_decision_cards ORDER BY created_at ASC, card_id ASC").fetchall()
         cards = [
             {
@@ -676,6 +680,7 @@ class PgPreferencesStore(_PgBase):
                 "decided_at": r["decided_at"],
             }
             for r in rows
+            if demo_enabled or r["card_id"] not in seed_ids
         ]
         if not cards and (demo or os.environ.get("HUB_DEMO_SEED") == "1"):
             now_iso = _pref_utc_now()

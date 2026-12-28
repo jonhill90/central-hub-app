@@ -11,7 +11,10 @@ import {
   type HubBlockType,
   type HubNavItem,
 } from '@/lib/hub-workspace-doc'
-import { filterPackWidgetGroups } from '@/lib/studio-presets'
+import { filterPackWidgetGroups, type PackWidgetGroup } from '@/lib/studio-presets'
+import { LIVE_STATE_LABEL, mergeProbeStatus, type CatalogPack, type PackProbeRow } from '@/lib/pack-catalog'
+import { isIntegrationInstalled, setIntegrationInstalled } from '@/lib/integrations'
+import { usePackProbes } from '@/components/usePackProbes'
 import { usePackWidgetsCatalog } from './PackWidgetBlock'
 import { useHubWorkspace } from './HubWorkspaceProvider'
 
@@ -23,7 +26,7 @@ const CATEGORIES = [
   'X-Motion & Agents',
   'Layout',
   'Drawings & Notes',
-  'Packs',
+  'Integrations',
 ] as const
 
 type CategoryFilter = (typeof CATEGORIES)[number]
@@ -31,12 +34,17 @@ type CategoryFilter = (typeof CATEGORIES)[number]
 export function RightWidgetDrawer({
   pageId,
   onClose,
+  initialPacks,
+  initialProbes,
 }: {
   pageId: string
   onClose: () => void
+  initialPacks?: readonly PackWidgetGroup[]
+  initialProbes?: readonly PackProbeRow[]
 }) {
   const { doc, setDoc, drawerTab, setDrawerTab, savePageBlueprint, applyPageBlueprint, deletePageBlueprint } = useHubWorkspace()
-  const { packs, source } = usePackWidgetsCatalog()
+  const { packs, source } = usePackWidgetsCatalog(initialPacks)
+  const { probes } = usePackProbes(initialProbes)
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<CategoryFilter>('All')
   const [addedNotice, setAddedNotice] = useState<string | null>(null)
@@ -104,17 +112,17 @@ export function RightWidgetDrawer({
     return () => window.removeEventListener('keydown', onKey, true)
   }, [onClose])
 
-  const appendBlock = (block: HubBlock, label: string) => {
-    setDoc((prev) => ({
-      ...prev,
-      pages: prev.pages.map((p) => (p.id === pageId ? { ...p, blocks: [...p.blocks, block] } : p)),
-    }))
+  const appendBlock = (block: HubBlock, label: string, installId?: string) => {
+    setDoc((prev) => {
+      const next = installId ? setIntegrationInstalled(prev, installId, true) : prev
+      return { ...next, pages: next.pages.map((p) => (p.id === pageId ? { ...p, blocks: [...p.blocks, block] } : p)) }
+    })
     setAddedNotice(`Added ${label}`)
     window.setTimeout(() => setAddedNotice(null), 1600)
   }
 
   const filteredBlocks = useMemo(() => {
-    if (category === 'Packs') return []
+    if (category === 'Integrations') return []
     const q = query.trim().toLowerCase()
     return BLOCK_CATALOG.filter((entry) => {
       if (category !== 'All' && entry.category !== category) return false
@@ -129,9 +137,28 @@ export function RightWidgetDrawer({
   }, [category, query])
 
   const filteredPacks = useMemo(() => {
-    if (category !== 'All' && category !== 'Packs') return []
-    return filterPackWidgetGroups(packs, query, 'all')
-  }, [category, packs, query])
+    if (category !== 'All' && category !== 'Integrations') return []
+    return mergeProbeStatus(filterPackWidgetGroups(packs, query, 'all'), probes)
+  }, [category, packs, probes, query])
+
+  const integrationSections = [
+    { id: 'installed', title: 'Installed Integrations', packs: filteredPacks.filter((p) => isIntegrationInstalled(doc, p)) },
+    { id: 'available', title: 'Available Integrations (Install to Unlock)', packs: filteredPacks.filter((p) => !isIntegrationInstalled(doc, p)) },
+  ]
+
+  const addIntegrationWidget = (group: CatalogPack, w: CatalogPack['widgets'][number], installing: boolean) => {
+    const block = makePackWidgetBlock(
+      { pack_id: group.pack_id, name: group.name, status: group.status, source, measured: group.measured },
+      {
+        id: w.id,
+        title: w.title,
+        primitive: w.primitive,
+        description: typeof w.description === 'string' ? w.description : `${group.name} widget`,
+      },
+      4,
+    )
+    appendBlock(block, installing ? `${w.title} (installed ${group.name})` : w.title, installing ? group.pack_id : undefined)
+  }
 
   const addCatalogBlock = (type: HubBlockType, label: string) => {
     appendBlock(makeBlock(type), label)
@@ -277,7 +304,7 @@ export function RightWidgetDrawer({
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder={packs.length > 0 ? `Search widgets & ${packs.length} packs…` : 'Search widgets & packs…'}
+          placeholder={packs.length > 0 ? `Search widgets & ${packs.length} integrations…` : 'Search widgets & integrations…'}
           aria-label="Search widgets"
           data-testid="right-widget-drawer-search"
         />
@@ -399,57 +426,44 @@ export function RightWidgetDrawer({
           </div>
         )}
 
-        {filteredPacks.length > 0 && (
-          <div className="hub-rwd-section">
-            <div className="hub-rwd-section-title">
-              Pack Telemetry ({filteredPacks.length} packs · {source})
-            </div>
-            <div className="hub-rwd-list">
-              {filteredPacks.map((group) =>
-                group.widgets.map((w) => (
-                  <button
-                    key={`${group.pack_id}:${w.id}`}
-                    type="button"
-                    data-testid={`drawer-add-pack-${group.pack_id}-${w.id}`}
-                    className="hub-rwd-item"
-                    onClick={() =>
-                      appendBlock(
-                        makePackWidgetBlock(
-                          {
-                            pack_id: group.pack_id,
-                            name: group.name,
-                            status: group.status,
-                            source,
-                            measured: group.measured,
-                          },
-                          {
-                            id: w.id,
-                            title: w.title,
-                            primitive: w.primitive,
-                            description: typeof w.description === 'string' ? w.description : `${group.name} widget`,
-                          },
-                          4,
-                        ),
-                        w.title,
-                      )
-                    }
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="truncate text-xs font-semibold text-[var(--text)]">{w.title}</span>
-                        <span className="hub-rwd-badge">{group.name}</span>
-                      </div>
-                      <div className="mt-0.5 truncate text-[11px] text-[var(--muted)]">
-                        {w.primitive} · {group.status || 'manifest_ready'}
-                      </div>
-                    </div>
-                    <Plus size={14} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
-                  </button>
-                )),
+        {filteredPacks.length > 0 &&
+          integrationSections.map((section) => (
+            <div key={section.id} className="hub-rwd-section" data-testid={`drawer-integrations-${section.id}`}>
+              <div className="hub-rwd-section-title">
+                {section.title} ({section.packs.length})
+              </div>
+              {section.packs.length === 0 ? (
+                <p className="m-0 text-[11px] text-[var(--muted)]">
+                  {section.id === 'installed' ? 'No integration installed yet.' : 'Every matching integration is installed.'}
+                </p>
+              ) : (
+                <div className="hub-rwd-list">
+                  {section.packs.map((group) =>
+                    group.widgets.map((w) => (
+                      <button
+                        key={`${group.pack_id}:${w.id}`}
+                        type="button"
+                        data-testid={`drawer-add-pack-${group.pack_id}-${w.id}`}
+                        className="hub-rwd-item"
+                        onClick={() => addIntegrationWidget(group, w, section.id === 'available')}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-xs font-semibold text-[var(--text)]">{w.title}</span>
+                            <span className="hub-rwd-badge">{group.name}</span>
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] text-[var(--muted)]">
+                            {section.id === 'available' ? 'Install & Add Widget' : `${w.primitive} · ${LIVE_STATE_LABEL[group.live]}`}
+                          </div>
+                        </div>
+                        <Plus size={14} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                      </button>
+                    )),
+                  )}
+                </div>
               )}
             </div>
-          </div>
-        )}
+          ))}
 
         {filteredBlocks.length === 0 && filteredPacks.length === 0 && (
           <div className="p-4 text-center text-xs text-[var(--muted)]">

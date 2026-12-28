@@ -751,6 +751,9 @@ main:has(.chw) .ch-page-head p { min-width: 0; margin: 0; font-size: 13px; white
 .dev-mock-toggle { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; font-size: 11.5px; font-weight: 600; color: var(--muted); background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 999px; cursor: pointer; white-space: nowrap; transition: border-color .14s, color .14s, background .14s; }
 .dev-mock-toggle:hover { color: var(--text); border-color: var(--border-strong); }
 .dev-mock-toggle.is-compact { height: 26px; padding: 0 8px; font-size: 11px; }
+.dev-mock-toggle[data-state="live"] svg { color: var(--live); }
+.dev-mock-toggle[data-state="degraded"] { color: var(--warn); border-color: var(--warn); }
+.dev-mock-toggle[data-state="offline"] { color: var(--danger); border-color: var(--danger); }
 .dev-mock-toggle.is-mock { color: var(--warn); background: var(--warn-bg); border-color: var(--warn); }
 .dev-mock-badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--warn); background: var(--warn-bg); border: 1px solid var(--warn); border-radius: 999px; white-space: nowrap; }
 .dev-mock-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 7px 12px; font-size: 12px; color: var(--text); background: var(--warn-bg); border: 1px solid var(--warn); border-radius: var(--radius); }

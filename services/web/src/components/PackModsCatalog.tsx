@@ -8,6 +8,8 @@ import { Blocks, Plus, Search, Activity, PlugZap } from 'lucide-react'
 import { HarnessConnectDrawer, type HarnessConnectTarget } from '@/components/HarnessConnectDrawer'
 import { DEFAULT_CONNECT_LINKS, hasConnect, type ConnectLinks } from '@/lib/harness-connect'
 import { useHubWorkspace } from '@/components/studio/HubWorkspaceProvider'
+import { usePackProbes } from '@/components/usePackProbes'
+import { installStateLabel, isIntegrationInstalled, setIntegrationInstalled } from '@/lib/integrations'
 import { usePackWidgetsCatalog } from '@/components/studio/PackWidgetBlock'
 import {
   LIVE_STATE_LABEL,
@@ -48,39 +50,13 @@ export function PackModsCatalog({
   connectLinks?: ConnectLinks
 }) {
   const { packs, source, loading } = usePackWidgetsCatalog(initialPacks)
-  const { setDoc } = useHubWorkspace()
-  const [probes, setProbes] = useState<readonly PackProbeRow[]>(initialProbes ?? [])
-  const [probeOk, setProbeOk] = useState<boolean | null>(initialProbes ? true : null)
+  const { doc, setDoc } = useHubWorkspace()
+  const { probes, ok: probeOk } = usePackProbes(initialProbes)
   const [category, setCategory] = useState<PackCategoryFilter>(initialCategory)
   const [query, setQuery] = useState('')
   const [inspect, setInspect] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [connecting, setConnecting] = useState<HarnessConnectTarget | null>(null)
-
-  useEffect(() => {
-    if (initialProbes) return
-    const controller = new AbortController()
-    const refresh = async () => {
-      try {
-        const response = await fetch('/api/v1/packs/probe-status', { cache: 'no-store', signal: controller.signal })
-        const data = await response.json()
-        const ok = response.ok && Array.isArray(data.probes)
-        setProbes(ok ? data.probes : [])
-        setProbeOk(ok)
-      } catch {
-        if (!controller.signal.aborted) {
-          setProbes([])
-          setProbeOk(false)
-        }
-      }
-    }
-    void refresh()
-    const timer = setInterval(refresh, 15000)
-    return () => {
-      controller.abort()
-      clearInterval(timer)
-    }
-  }, [initialProbes])
 
   const catalog = useMemo(() => mergeProbeStatus(packs, probes), [packs, probes])
   const counts = useMemo(() => countByCategory(catalog), [catalog])
@@ -90,8 +66,17 @@ export function PackModsCatalog({
   const liveCount = catalog.filter((p) => p.live === 'live').length
 
   const addBlock = (pack: CatalogPack, widget: CatalogPack['widgets'][number]) => {
-    setDoc((prev) => addPackBlockToPage(prev, roomPageId, pack, widget))
-    setNotice(`Added the ${widget.title} widget from ${pack.name} to ${roomPageId === ROOM_PAGE_ID ? 'your Home workspace' : 'the workspace'}`)
+    const installing = !isIntegrationInstalled(doc, pack)
+    setDoc((prev) => addPackBlockToPage(setIntegrationInstalled(prev, pack.pack_id, true), roomPageId, pack, widget))
+    announce(`${installing ? `Installed ${pack.name}. ` : ''}Added the ${widget.title} widget to ${roomPageId === ROOM_PAGE_ID ? 'your Home workspace' : 'the workspace'}`)
+  }
+  const toggleInstall = (pack: CatalogPack) => {
+    const installed = isIntegrationInstalled(doc, pack)
+    setDoc((prev) => setIntegrationInstalled(prev, pack.pack_id, !installed))
+    announce(installed ? `Uninstalled ${pack.name}. Widgets already on a page stay there.` : `Installed ${pack.name}`)
+  }
+  const announce = (message: string) => {
+    setNotice(message)
     if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current)
     noticeTimer.current = window.setTimeout(() => setNotice(null), 2400)
   }
@@ -104,7 +89,7 @@ export function PackModsCatalog({
           <Blocks size={16} aria-hidden="true" /> Integrations
         </h2>
         <p className="muted m-0 text-xs" data-testid="pack-mods-summary">
-          {catalog.length} integrations · {liveCount} live ·{' '}
+          {catalog.length} integrations · {catalog.filter((p) => isIntegrationInstalled(doc, p)).length} installed · {liveCount} live ·{' '}
           {probeOk === false ? 'probe publisher unavailable' : probeOk === null ? 'reading probes…' : `${freshCount} fresh probe rows`} · {source}
         </p>
       </header>
@@ -148,7 +133,9 @@ export function PackModsCatalog({
         <p className="muted mt-3" data-testid="pack-empty">No integration matches this category and search.</p>
       ) : (
         <ul className="mt-3 grid list-none gap-3 p-0 sm:grid-cols-2 xl:grid-cols-3">
-          {shown.map((pack) => (
+          {shown.map((pack) => {
+            const installed = isIntegrationInstalled(doc, pack)
+            return (
             <li key={pack.pack_id} data-testid={`pack-card-${pack.pack_id}`} data-category={pack.category} className="rounded-md border border-[var(--border)] p-3">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
@@ -160,6 +147,21 @@ export function PackModsCatalog({
                   {typeof pack.probeRow?.latency_ms === 'number' && pack.live !== 'unmeasured' && pack.live !== 'offline' ? ` · ${pack.probeRow.latency_ms} ms` : ''}
                 </span>
               </div>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                <span data-testid={`pack-install-state-${pack.pack_id}`} className={`text-xs font-medium ${installed ? 'text-[var(--accent)]' : 'muted'}`}>
+                  {installStateLabel(installed, pack.live)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => toggleInstall(pack)}
+                  data-testid={`pack-install-${pack.pack_id}`}
+                  aria-pressed={installed}
+                  aria-label={`${installed ? 'Uninstall' : 'Install'} ${pack.name}`}
+                  className={`btn sm${installed ? '' : ' primary'}`}
+                >
+                  {installed ? 'Installed (Uninstall)' : 'Install Integration'}
+                </button>
+              </div>
               {pack.description && <p className="muted mt-1 line-clamp-2 text-xs">{pack.description}</p>}
               <div className="mt-2 text-xs font-medium">Widgets provided by this Integration</div>
               <ul className="mt-1 flex list-none flex-wrap gap-1 p-0">
@@ -170,10 +172,10 @@ export function PackModsCatalog({
                       type="button"
                       onClick={() => addBlock(pack, w)}
                       data-testid={`pack-add-${pack.pack_id}-${w.id}`}
-                      aria-label={`Add Widget to Workspace: ${w.title} from ${pack.name}`}
+                      aria-label={`${installed ? 'Add Widget to Workspace' : 'Install & Add Widget'}: ${w.title} from ${pack.name}`}
                       className="flex items-center gap-0.5 rounded px-1 text-[var(--accent)] hover:bg-[var(--border)]"
                     >
-                      <Plus size={12} aria-hidden="true" /> Add Widget to Workspace
+                      <Plus size={12} aria-hidden="true" /> {installed ? 'Add Widget to Workspace' : 'Install & Add Widget'}
                     </button>
                   </li>
                 ))}
@@ -211,7 +213,8 @@ export function PackModsCatalog({
                 </dl>
               )}
             </li>
-          ))}
+            )
+          })}
         </ul>
       )}
       <HarnessConnectDrawer target={connecting} links={connectLinks} onClose={() => setConnecting(null)} />

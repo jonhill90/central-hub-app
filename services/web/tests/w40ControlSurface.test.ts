@@ -12,6 +12,7 @@ import {
   POST as postDecisionCard,
 } from '@/app/api/v1/decisions/cards/route'
 import { NowStrip, summarizeControlPipeline } from '@/components/control/NowStrip'
+import { summarizeConnection } from '@/lib/connection-status'
 import {
   PREFERENCES_UPDATED_EVENT,
   TasteConstraintDeck,
@@ -117,8 +118,7 @@ describe('Wave 40 Control Surface invariants', () => {
   it('computes pure helper outputs accurately', () => {
     const summary = summarizeControlPipeline({
       activeWave: 'Wave 40',
-      healthOk: true,
-      healthStatus: 'ok',
+      connection: summarizeConnection(true, ['ok']),
       pendingDecisions: 2,
       decisionsAvailable: true,
     })

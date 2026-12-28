@@ -186,7 +186,7 @@ export function HubPageView({
           {devMock && (
             <div className="dev-mock-banner" role="status" data-testid="dev-mock-mode-banner">
               <DevMockBadge label="DEV MOCK MODE" />
-              <span>Previewing client-side sample fixtures. Switch to Live in the top bar for backend state.</span>
+              <span>Previewing client-side sample fixtures. Turn off Dev Mock in the top bar for backend state.</span>
             </div>
           )}
           {!showDashboardTabs && (

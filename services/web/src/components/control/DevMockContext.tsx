@@ -1,4 +1,5 @@
 'use client'
+import { useConnectionStatus } from '@/components/useConnectionStatus'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { FlaskConical, Radio } from 'lucide-react'
 
@@ -425,21 +426,23 @@ export function DevMockBadge({ label = 'DEV MOCK' }: { label?: string }) {
 
 export function DevMockToggle({ compact = false }: { compact?: boolean }) {
   const { devMock, toggleDevMock } = useDevMock()
+  const connection = useConnectionStatus()
   return (
     <button
       type="button"
       onClick={toggleDevMock}
       aria-pressed={devMock}
       data-testid="dev-mock-toggle"
+      data-state={devMock ? 'mock' : connection.state}
       className={`dev-mock-toggle${devMock ? ' is-mock' : ''}${compact ? ' is-compact' : ''}`}
-      title={devMock ? 'Switch back to Live backend data' : 'Toggle Dev Mock sample data preview'}
+      title={devMock ? 'Switch back to backend data' : `${connection.detail}. Click to preview Dev Mock sample data.`}
     >
       {devMock ? (
         <FlaskConical size={12} className="shrink-0" aria-hidden="true" />
       ) : (
         <Radio size={12} className="shrink-0" aria-hidden="true" />
       )}
-      <span>{devMock ? 'Dev Mock' : 'Live'}</span>
+      <span>{devMock ? 'Dev Mock' : connection.label}</span>
     </button>
   )
 }

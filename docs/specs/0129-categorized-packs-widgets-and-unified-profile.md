@@ -4,7 +4,7 @@ kind: spec
 title: Categorized integration packs with placeable widget blocks, and one operator profile across web and MCP
 status: proposed
 created: 2026-12-27
-updated: 2026-12-27
+updated: 2026-12-28
 supersedes: []
 superseded-by:
 ---
@@ -112,6 +112,24 @@ catalog.
 optional, so older loaders that allow them ignore them; to return to the old
 loader, remove the two lines from each manifest as well.
 
+### Install and uninstall
+
+Each card has **Install Integration** / **Installed (Uninstall)**. The choice is
+kept as `integrations.<id>` in the Studio workspace doc (this browser and the
+server dashboard). With no choice yet, an integration counts as installed only
+while its probe is live. The Studio widget drawer lists **Installed
+Integrations** and **Available Integrations (Install to Unlock)**; adding a
+widget from the second group, or from an uninstalled card, installs it first
+(**Install & Add Widget**). Uninstalling keeps widgets already placed on a page.
+
+### Home and top bar status
+
+The badge reads **Live** only when the health route and all four data routes
+(ops brief, speedrun, decision cards, pack probe status) answer healthy;
+**Degraded** when only some do; **Offline** when none do or the app server is
+unreachable; **Signed out** when all four refuse the session
+(`services/web/src/lib/connection-status.ts`).
+
 ## Acceptance criteria
 
 - `services/loop-engine/tests/test_operator_profile.py`, over HTTP on SQLite and
@@ -129,3 +147,7 @@ loader, remove the two lines from each manifest as well.
   mapping, category filter and search, that Add Block to Room appends one block
   to Home only, and that the rendered catalog shows all categories, a blocks
   badge, Add Block to Room and Inspect Live on every pack card.
+- `services/web/tests/wave-d-status-integrations.test.ts` proves the status badge
+  never reads Live on a 503, an unreachable route or a refused session, and that
+  install and uninstall survive a reload and move widgets between the drawer's
+  two groups.

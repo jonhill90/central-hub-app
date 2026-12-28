@@ -184,6 +184,8 @@ export interface HubWorkspaceDoc {
   navItems: HubNavItem[]
   pages: HubPageDoc[]
   blueprints?: HubPageBlueprint[]
+  /** Explicit Install / Uninstall choices by integration id; see lib/integrations.ts. */
+  integrations?: Record<string, boolean>
 }
 
 export const HUB_ICON_NAMES = [
@@ -2203,6 +2205,7 @@ export function encodeWorkspaceForC1(doc: HubWorkspaceDoc): Record<string, unkno
         ...(pg.routePath ? { routePath: pg.routePath, routeSlotMode: pg.routeSlotMode ?? 'above' } : {}),
       })),
   }
+  if (doc.integrations && Object.keys(doc.integrations).length > 0) payload.integrations = doc.integrations
   if (Array.isArray(doc.blueprints) && doc.blueprints.length > 0) {
     payload.blueprints = doc.blueprints.slice(0, 40).map((bp) => ({
       id: bp.id,

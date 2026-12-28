@@ -68,8 +68,8 @@ interface HubWorkspaceContextValue {
 
 const HubWorkspaceContext = createContext<HubWorkspaceContextValue | null>(null)
 
-export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
-  const [doc, setDocState] = useState<HubWorkspaceDoc>(DEFAULT_WORKSPACE_DOC)
+export function HubWorkspaceProvider({ children, initialDoc }: { children: ReactNode; initialDoc?: HubWorkspaceDoc }) {
+  const [doc, setDocState] = useState<HubWorkspaceDoc>(initialDoc ?? DEFAULT_WORKSPACE_DOC)
   const [past, setPast] = useState<HubWorkspaceDoc[]>([])
   const [future, setFuture] = useState<HubWorkspaceDoc[]>([])
   const [studioOpen, setStudioOpen] = useState(false)

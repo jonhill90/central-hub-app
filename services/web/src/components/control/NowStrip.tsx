@@ -2,6 +2,8 @@
 import { useEffect, useState } from 'react'
 import { Activity, ArrowRight, CheckCircle2, Layers, ShieldAlert } from 'lucide-react'
 import { DevMockBadge, useDevMock } from './DevMockContext'
+import { useConnectionStatus } from '@/components/useConnectionStatus'
+import type { ConnectionStatus } from '@/lib/connection-status'
 
 export interface NowStripProps {
   activeWave?: string
@@ -41,21 +43,21 @@ export function extractWaveLabel(payload: unknown): string | null {
 export function summarizeControlPipeline(input: {
   activeWave?: string | null
   prodParityLabel?: string
-  healthOk: boolean
-  healthStatus?: string | null
+  connection: ConnectionStatus
   pendingDecisions: number
   decisionsAvailable: boolean
 }): ControlPipelineSummary {
-  const waveLabel = input.activeWave?.trim() || (input.healthOk ? 'Live' : 'Idle')
-  const parityLabel = input.prodParityLabel || (input.healthOk ? 'Live · Synced' : 'Standby')
+  const live = input.connection.state === 'live'
+  const waveLabel = input.activeWave?.trim() || 'None reported'
+  const parityLabel = (live && input.prodParityLabel) || input.connection.detail
   const ownerUnblockLabel = !input.decisionsAvailable
     ? 'Backend standby'
     : input.pendingDecisions > 0
       ? `${input.pendingDecisions} pending`
       : 'Clear'
   return {
-    liveHealthy: input.healthOk,
-    liveLabel: input.healthStatus === 'ok' ? 'Live' : 'Standby',
+    liveHealthy: live,
+    liveLabel: input.connection.label,
     waveLabel,
     parityLabel,
     pendingDecisions: Math.max(0, input.pendingDecisions),
@@ -80,10 +82,8 @@ function countPendingCards(payload: unknown): number {
 
 export function NowStrip({ activeWave, prodParityLabel, onJump }: NowStripProps) {
   const { devMock, fixtures } = useDevMock()
-  const [healthOk, setHealthOk] = useState(false)
-  const [healthStatus, setHealthStatus] = useState<string | null>(null)
+  const connection = useConnectionStatus()
   const [liveWave, setLiveWave] = useState<string | null>(null)
-  const [liveParity, setLiveParity] = useState<string | null>(null)
   const [workerLabel, setWorkerLabel] = useState<string | null>(null)
   const [pendingDecisions, setPendingDecisions] = useState(0)
   const [decisionsAvailable, setDecisionsAvailable] = useState(false)
@@ -92,36 +92,15 @@ export function NowStrip({ activeWave, prodParityLabel, onJump }: NowStripProps)
     if (devMock) return
     let active = true
     const load = () => {
-      fetch('/api/v1/health', { cache: 'no-store' })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          if (!active || !data || typeof data !== 'object') return
-          const status = String((data as Record<string, unknown>).status ?? '')
-          setHealthOk(status === 'ok')
-          setHealthStatus(status)
-        })
-        .catch(() => {
-          if (!active) return
-          setHealthOk(false)
-          setHealthStatus('offline')
-        })
-
       fetch('/api/v1/ops/brief', { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
           if (!active || !data) return
           const w = extractWaveLabel(data)
           if (w) setLiveWave(w)
-          const brief = (data as Record<string, unknown>).brief
-          if (brief && typeof brief === 'object') {
-            const h = (brief as Record<string, unknown>).health
-            if (typeof h === 'string' && h.trim()) {
-              setLiveParity(`Ops · ${h.trim()}`)
-            }
-          }
         })
         .catch(() => {
-          /* keep graceful fallback */
+          /* the shared connection status reports the failure */
         })
 
       fetch('/api/v1/speedrun', { cache: 'no-store' })
@@ -185,9 +164,8 @@ export function NowStrip({ activeWave, prodParityLabel, onJump }: NowStripProps)
       }
     : summarizeControlPipeline({
         activeWave: activeWave ?? liveWave,
-        prodParityLabel: prodParityLabel ?? liveParity ?? undefined,
-        healthOk,
-        healthStatus,
+        prodParityLabel,
+        connection,
         pendingDecisions,
         decisionsAvailable,
       })
@@ -218,10 +196,11 @@ export function NowStrip({ activeWave, prodParityLabel, onJump }: NowStripProps)
         <span
           className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 py-1 font-medium"
           data-testid="now-strip-live-pill"
+          data-state={devMock ? 'mock' : connection.state}
         >
           <span
             className="inline-block h-2 w-2 rounded-full"
-            style={{ backgroundColor: summary.liveHealthy ? 'var(--live)' : 'var(--warn)' }}
+            style={{ backgroundColor: summary.liveHealthy ? 'var(--live)' : !devMock && connection.state === 'offline' ? 'var(--danger)' : 'var(--warn)' }}
             aria-hidden="true"
           />
           <span>{summary.liveLabel}</span>
@@ -239,7 +218,7 @@ export function NowStrip({ activeWave, prodParityLabel, onJump }: NowStripProps)
 
         <span className="inline-flex min-w-0 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--raised)] px-2.5 py-1 font-medium">
           <Activity size={12} className="shrink-0 text-[var(--info)]" aria-hidden="true" />
-          <span className="text-[var(--muted)]">Parity</span>
+          <span className="text-[var(--muted)]">Data</span>
           <span className="text-[var(--text)]">{summary.parityLabel}</span>
         </span>
 
@@ -263,6 +242,8 @@ export function NowStrip({ activeWave, prodParityLabel, onJump }: NowStripProps)
         >
           {summary.pendingDecisions > 0 ? (
             <ShieldAlert size={12} className="shrink-0" aria-hidden="true" />
+          ) : !devMock && !decisionsAvailable ? (
+            <ShieldAlert size={12} className="shrink-0 text-[var(--muted)]" aria-hidden="true" />
           ) : (
             <CheckCircle2 size={12} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
           )}
@@ -271,7 +252,7 @@ export function NowStrip({ activeWave, prodParityLabel, onJump }: NowStripProps)
             className="rounded-full bg-[var(--surface)] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[var(--text)]"
             data-testid="now-strip-pending-count"
           >
-            {summary.pendingDecisions}
+            {!devMock && !decisionsAvailable ? 'unknown' : summary.pendingDecisions}
           </span>
         </button>
       </div>

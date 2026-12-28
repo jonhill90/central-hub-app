@@ -1,5 +1,5 @@
 'use client'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
@@ -55,6 +55,8 @@ import {
   type WorkTaskStatus,
 } from '@/lib/work-board-helpers'
 import { send, sentence } from '@/components/workbench-api'
+import { LIVE_SYNC_MS, mergeFreshTasks, readHarnesses, readRuns, type HarnessRead, type RunsRead } from '@/lib/work-live-sync'
+import { ParallelExecutionStrip } from './ParallelExecutionStrip'
 import { LiveLoopOverlay, LiveLoopPill } from '@/components/LiveLoopOverlay'
 
 export type { ManagedTask }
@@ -68,14 +70,6 @@ const COLUMNS = WORK_COLUMNS
 export type CanonicalBoardStatus = 'open' | 'in_progress' | 'review' | 'blocked' | 'done' | 'cancelled'
 
 type HubTask = ManagedTask & { canonicalStatus?: CanonicalBoardStatus }
-
-const CANONICAL_COLUMN_LABELS: Record<WorkTaskStatus, string> = {
-  open: 'Backlog / Open',
-  in_progress: 'In Progress',
-  merged: 'review',
-  blocked_owner: 'blocked',
-  done: 'Verified Done',
-}
 
 export function toApiStatus(status: ManagedTask['status'] | CanonicalBoardStatus, forCreate = false): TaskStatus {
   if (status === 'in_progress') return 'in_progress'
@@ -224,6 +218,16 @@ export function HubWorkManager({
     doneWhen: '',
   })
 
+  const [liveSync, setLiveSync] = useState(liveApi)
+  const [syncing, setSyncing] = useState(false)
+  const [lastSynced, setLastSynced] = useState<string | null>(null)
+  const [syncErrors, setSyncErrors] = useState<string[]>([])
+  const [harnessRead, setHarnessRead] = useState<HarnessRead>({ state: 'pending' })
+  const [runsRead, setRunsRead] = useState<RunsRead>({ state: 'pending' })
+  const pollingRef = useRef(false)
+  // Counts local changes; a task read that one overtook is dropped.
+  const mutationEpochRef = useRef(0)
+
   // Synchronous guards prevent double-drop / double-submit races before React commits state.
   const inFlightTasksRef = useRef<Set<string>>(new Set())
   const inFlightCreateRef = useRef(false)
@@ -233,6 +237,7 @@ export function HubWorkManager({
   }
 
   const markTaskInFlight = (id: string) => {
+    mutationEpochRef.current += 1
     inFlightTasksRef.current.add(id)
     setInFlightTaskIds(Array.from(inFlightTasksRef.current))
     syncBusyFlag()
@@ -305,6 +310,44 @@ export function HubWorkManager({
     setTasks((prev) => [...fresh, ...prev.filter((t) => t.source !== 'api' && !freshIds.has(t.id))])
     return true
   }
+
+  const syncNow = useCallback(async () => {
+    if (pollingRef.current) return
+    pollingRef.current = true
+    setSyncing(true)
+    try {
+      const epoch = mutationEpochRef.current
+      const [taskRes, runs, harnesses] = await Promise.all([
+        liveApi ? send<WorkTaskList>('GET', `${API}?limit=200`) : Promise.resolve(null),
+        readRuns(),
+        readHarnesses(),
+      ])
+      const errors: string[] = []
+      if (taskRes && !taskRes.ok) errors.push(`tasks: ${taskRes.error}`)
+      const overtaken = epoch !== mutationEpochRef.current || inFlightTasksRef.current.size > 0 || inFlightCreateRef.current
+      if (taskRes?.ok && !overtaken) {
+        const fresh = taskRes.result.tasks.map(mapServerTask)
+        setTasks((prev) => mergeFreshTasks(prev, fresh))
+      }
+      setRunsRead(runs)
+      setHarnessRead(harnesses)
+      if (runs.state === 'unavailable') errors.push(`runs: ${runs.reason}`)
+      if (harnesses.state === 'unavailable') errors.push(`harnesses: ${harnesses.reason}`)
+      setSyncErrors(errors)
+      // "Last synced" moves only when the board itself was read and applied.
+      if (taskRes?.ok && !overtaken) setLastSynced(new Date().toISOString())
+    } finally {
+      pollingRef.current = false
+      setSyncing(false)
+    }
+  }, [liveApi])
+
+  useEffect(() => {
+    if (!liveSync) return
+    void syncNow()
+    const timer = setInterval(() => void syncNow(), LIVE_SYNC_MS)
+    return () => clearInterval(timer)
+  }, [liveSync, syncNow])
 
   const updateTask = async (id: string, patch: Partial<ManagedTask>) => {
     if (inFlightTasksRef.current.has(id)) return
@@ -439,6 +482,7 @@ export function HubWorkManager({
       ...(input.doneWhen?.trim() ? { acceptance: [{ text: input.doneWhen.trim().slice(0, 500), done: false }] } : {}),
     }
 
+    mutationEpochRef.current += 1
     inFlightCreateRef.current = true
     setCreatingInFlight(true)
     syncBusyFlag()
@@ -457,7 +501,7 @@ export function HubWorkManager({
             })
             if (closeRes.ok) {
               created = mapServerTask(closeRes.result.task)
-              followUpNotice = `Created task ${created.id} in Verified Done (v${closeRes.result.task.version}).`
+              followUpNotice = `Created task ${created.id} in Done (v${closeRes.result.task.version}).`
             } else if (closeRes.status === 409) {
               const reloaded = await reloadApiTasks()
               if (!reloaded) setTasks((prev) => [created, ...prev])
@@ -728,6 +772,18 @@ export function HubWorkManager({
         </div>
       )}
 
+      <ParallelExecutionStrip
+        liveSync={liveSync}
+        onToggle={setLiveSync}
+        onRefresh={() => void syncNow()}
+        syncing={syncing}
+        lastSynced={lastSynced}
+        errors={syncErrors}
+        harnesses={harnessRead}
+        runs={runsRead}
+        boardLive={liveApi}
+      />
+
       {/* Filter Bar */}
       <div className="hub-card work-filter-bar">
         <div className="work-filter-left">
@@ -748,7 +804,7 @@ export function HubWorkManager({
               [
                 { id: 'active', label: `Active & Blocked (${counts.active + counts.owner})` },
                 { id: 'all', label: `All (${counts.total})` },
-                { id: 'blocked_owner', label: `Waiting on Owner (${counts.owner})` },
+                { id: 'blocked_owner', label: `Needs Decision (${counts.owner})` },
                 { id: 'done', label: `Done (${counts.done})` },
               ] as const
             ).map((opt) => (
@@ -831,7 +887,7 @@ export function HubWorkManager({
             const { items: colItems, totalMatching } = getBoardColumnTasks(nonCancelledTasks, col.id, filterState, 10)
             const canonicalColStatus =
               col.id === 'merged' ? 'review' : col.id === 'blocked_owner' ? 'blocked' : col.id
-            const displayColLabel = CANONICAL_COLUMN_LABELS[col.id]
+            const displayColLabel = col.label
             const isDropTarget = dragOverCol === col.id && draggedTaskId !== null
             const prevColId = getAdjacentStatus(col.id, -1)
             const nextColId = getAdjacentStatus(col.id, 1)

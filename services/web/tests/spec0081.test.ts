@@ -60,7 +60,7 @@ describe('HubWorkManager API wiring and rendering (spec 0081)', () => {
     const live = html(createElement(HubWorkManager, { initialTasks: tasks, liveApi: true, canWrite: true }))
     expect(live).toContain('Tasks &amp; Projects')
     expect(live).toContain('Wire live task mutations')
-    expect(live).toContain('Waiting on Owner')
+    expect(live).toContain('Needs Decision')
     expect(live).toContain('data-testid="work-sync-mode">Live loop-engine</span>')
     const off = html(createElement(HubWorkManager, { initialTasks: tasks, liveApi: false, canWrite: false }))
     expect(off).toContain('data-testid="work-sync-mode">Local preview fallback</span>')

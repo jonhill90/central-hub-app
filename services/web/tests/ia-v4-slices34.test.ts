@@ -146,7 +146,7 @@ describe('IA v4 Slices 3 & 4 — Architecture, Runs/Loops, Memories/Signals/Prof
     expect(runsHtml).toContain('data-testid="runs-board"')
     expect(runsHtml).toContain('data-testid="runs-workflows-link"')
     for (const gone of ['Agent radar', 'Agent org chart', 'Verdict sorter', 'runs-loops-banner']) expect(runsHtml).not.toContain(gone)
-    expect(runsHtml).not.toContain('Scheduled Workflows')
+    expect(runsHtml).not.toContain('Scheduled Loops')
     expect(runsHtml).not.toContain('Loop Definitions (19)')
 
     const detailHtml = renderToStaticMarkup(await RunDetailPage({ params: Promise.resolve({ runId: 'r-paused' }) }))
@@ -165,7 +165,7 @@ describe('IA v4 Slices 3 & 4 — Architecture, Runs/Loops, Memories/Signals/Prof
 
     const schedulesHtml = renderToStaticMarkup(await LoopsPage({ searchParams: Promise.resolve({ view: 'schedules' }) }))
     expect(schedulesHtml).toContain('id="sch-title"')
-    expect(schedulesHtml).toContain('Scheduled Workflows')
+    expect(schedulesHtml).toContain('Scheduled Loops')
     expect(schedulesHtml).not.toContain('data-testid="loops-explorer"')
   })
 

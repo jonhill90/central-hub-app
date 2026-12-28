@@ -38,11 +38,11 @@ export const WORK_COLUMNS: ReadonlyArray<{
   label: string
   dot: string
 }> = [
-  { id: 'open', label: 'Backlog / Open', dot: 'var(--muted)' },
-  { id: 'in_progress', label: 'In Progress', dot: 'var(--info)' },
-  { id: 'merged', label: 'Merged · Awaiting Proof', dot: 'var(--warn)' },
-  { id: 'blocked_owner', label: 'Waiting on Owner', dot: 'var(--owner-accent)' },
-  { id: 'done', label: 'Verified Done', dot: 'var(--accent)' },
+  { id: 'open', label: 'Queued', dot: 'var(--muted)' },
+  { id: 'in_progress', label: 'Running', dot: 'var(--info)' },
+  { id: 'merged', label: 'Verifying', dot: 'var(--warn)' },
+  { id: 'blocked_owner', label: 'Needs Decision', dot: 'var(--owner-accent)' },
+  { id: 'done', label: 'Done', dot: 'var(--accent)' },
 ]
 
 export type WorkStatusFilter = 'all' | 'active' | WorkTaskStatus

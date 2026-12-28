@@ -67,13 +67,13 @@ describe('every page fills the screen beside the menu (spec 0076)', () => {
 
 // --- 2. /loops in the menu --------------------------------------------------------------------------------------------------
 
-describe('Workflows (/loops) is a workspace of its own (spec 0076 + IA v4)', () => {
+describe('Loops (/loops) is a workspace of its own (spec 0076 + IA v4)', () => {
   const nav = buildNav(loadCatalog('catalog'))
   it('sits in the System drawer beside Work, apart from System Architecture, with its own icon (IA v7)', () => {
     const system = nav.sections.find((s) => s.id === 'system')!
     expect(system.links.map((l) => l.href)).toEqual(expect.arrayContaining(['/work', '/loops']))
     const loops = system.links.find((l) => l.id === 'loops')!
-    expect(loops).toMatchObject({ label: 'Workflows', href: '/loops', hint: 'Reusable automation workflows & scheduled triggers' })
+    expect(loops).toMatchObject({ label: 'Loops', href: '/loops', hint: 'Bounded iterative cycles & schedules' })
     expect(nav.sections.find((s) => s.id === 'core')!.links.map((l) => l.href)).toEqual(['/', '/chat', '/screens', '/studio', '/runs', '/operations/approvals'])
     expect(nav.sections.find((s) => s.id === 'system')!.links.map((l) => l.href)).toContain('/harness')
     expect(nav.sections.flatMap((s) => s.links)).toHaveLength(26)
@@ -85,10 +85,10 @@ describe('Workflows (/loops) is a workspace of its own (spec 0076 + IA v4)', () 
     expect(doc).toContain("href: '/loops', icon: 'workflow'")
     expect(doc).toContain("href: '/harness', icon: 'layers'")
   })
-  it('/loops is no alias of /runs: it highlights Workflows, its breadcrumb says Workflows, and "loops" finds it', () => {
+  it('/loops is no alias of /runs: it highlights Loops, its breadcrumb says Loops, and "loops" finds it', () => {
     expect(currentLink(nav, '/loops')?.id).toBe('loops')
     expect(currentLink(nav, '/runs')?.id).toBe('runs')
-    expect(breadcrumb(nav, '/loops')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Workflows' }])
+    expect(breadcrumb(nav, '/loops')).toEqual([{ label: 'Central Hub', href: '/' }, { label: 'Loops' }])
     expect(filterLinks(flattenNav(nav), 'loops').map((l) => l.href)).toEqual(['/loops'])
     expect(filterLinks(flattenNav(nav), 'nested').map((l) => l.href)).toEqual(['/loops'])
     expect(src('src/app/loops/page.tsx')).not.toContain("import Runs from '../runs/page'")
@@ -235,7 +235,7 @@ describe('the /loops page and its renderer (spec 0076)', () => {
     }
   })
   it('filters All, Operational and Nested & Multi-Round loops from the graphs themselves', () => {
-    expect(Object.values(LOOP_FILTER_LABELS)).toEqual(['All Workflows', 'Operational', 'Nested & multi-round'])
+    expect(Object.values(LOOP_FILTER_LABELS)).toEqual(['All', 'Operational', 'Nested & multi-round'])
     expect(filterLoops(BUNDLED_GRAPHS, 'all')).toHaveLength(19)
     expect(filterLoops(BUNDLED_GRAPHS, 'operational')).toHaveLength(7)
     // Every bundled graph but graph-evolve has a retry loop (an edge with max_rounds closing a cycle).
@@ -244,7 +244,7 @@ describe('the /loops page and its renderer (spec 0076)', () => {
   it('/loops is its own page: the explorer, the filters and the inspector, not the Runs cockpit', async () => {
     delete process.env.LOOP_ENGINE_API_URL
     const h = html(await Loops({ searchParams: Promise.resolve({ graph: 'saga-compensate.json' }) } as never))
-    expect(h).toMatch(/<h1><svg[^>]*lucide-workflow[^>]*>.*<\/svg> Workflows<\/h1>/)
+    expect(h).toMatch(/<h1><svg[^>]*lucide-workflow[^>]*>.*<\/svg> Loops<\/h1>/)
     for (const label of Object.values(LOOP_FILTER_LABELS)) expect(h).toContain(esc(label))
     expect(h).toContain('nothing_to_compensate')
     expect(h).toContain('data-testid="loop-inspector"'); expect(h).toContain('Node &amp; Edge Inspector')

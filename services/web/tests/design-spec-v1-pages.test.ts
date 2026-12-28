@@ -157,17 +157,17 @@ describe('5A: /loops Workflows [Blueprints | Schedules] canvas + floating inspec
     expect(css).toContain('.lx-canvas.insp-collapsed .lg-inspector { display: none; }')
   })
 
-  it('keeps the Workflows naming: no Loops / Graphs headline left on the page', () => {
+  it('names the views Loops and keeps the blueprint labels', () => {
     const h = html(createElement(LoopsExplorer, { graphs: [...BUNDLED_GRAPHS], source: 'bundled' }))
-    expect(h).toContain('aria-label="Workflow blueprints"')
+    expect(h).toContain('aria-label="Blueprints"')
     expect(h).toContain('aria-label="Blueprint list"')
     expect(h).not.toContain('Open runs of this graph')
     expect(h).not.toContain('aria-label="Loop graphs"')
-    expect(html(createElement(LoopsExplorer, { graphs: [], source: 'bundled' }))).toContain('No workflow blueprint can be drawn.')
+    expect(html(createElement(LoopsExplorer, { graphs: [], source: 'bundled' }))).toContain('No blueprint can be drawn.')
     const ws = src('src/components/LoopsWorkspaceClient.tsx')
     expect(ws).toContain("label: 'Blueprints'")
     expect(ws).toContain("label: 'Schedules'")
-    expect(ws).toContain('ariaLabel="Workflows views"')
+    expect(ws).toContain('ariaLabel="Loops views"')
   })
 })
 

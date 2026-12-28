@@ -65,9 +65,9 @@ export function LoopsExplorer({ graphs, source, note = null, initial = null, run
     setOverlayRunId('')
     try { const u = new URL(window.location.href); u.searchParams.set('graph', name); window.history.replaceState(null, '', u) } catch { /* no window */ }
   }
-  if (!graphs.length) return <p className="needs"><strong>No workflow blueprint can be drawn.</strong> {note ?? 'loop-engine listed none.'}</p>
+  if (!graphs.length) return <p className="needs"><strong>No blueprint can be drawn.</strong> {note ?? 'loop-engine listed none.'}</p>
   return (
-    <section className="lx" data-testid="loops-explorer" data-graph-source={source} aria-label="Workflow blueprints">
+    <section className="lx" data-testid="loops-explorer" data-graph-source={source} aria-label="Blueprints">
       <div className="lx-bar" style={{ justifyContent: 'space-between' }}>
         <div role="tablist" aria-label="Graph workspace mode" className="lx-filters" data-testid="loops-mode-tabs">
           <button
@@ -101,12 +101,12 @@ export function LoopsExplorer({ graphs, source, note = null, initial = null, run
       ) : (
         <>
           <div className="lx-bar">
-            <div className="lx-filters" role="group" aria-label="Show workflows">
+            <div className="lx-filters" role="group" aria-label="Show blueprints">
               {LOOP_FILTERS.map((f) => (
                 <button key={f} type="button" className="lx-filter" aria-pressed={filter === f} onClick={() => setFilter(f)}>{LOOP_FILTER_LABELS[f]} <b>{counts[f]}</b></button>
               ))}
             </div>
-            <label className="lx-search"><Search size={15} aria-hidden="true" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search blueprints…" aria-label="Search workflow blueprints" /></label>
+            <label className="lx-search"><Search size={15} aria-hidden="true" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search blueprints…" aria-label="Search all blueprints" /></label>
             <div className="lx-switcher" role="group" aria-label="Quick switch graph" data-testid="loops-quick-switcher">
               <button type="button" className="tool" aria-label="Previous graph" disabled={!nav.prev} onClick={() => nav.prev && choose(nav.prev)}><ChevronLeft size={15} aria-hidden="true" /></button>
               <select className="lx-select" aria-label="Jump to loop graph" value={current?.name ?? ''} onChange={(e) => e.target.value && choose(e.target.value)}>

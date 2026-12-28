@@ -3,6 +3,9 @@ import { useMemo } from 'react'
 import type { RunSummary } from '@/lib/hub'
 import type { GraphTopology } from '@/lib/loop-control'
 import type { SchedulesView } from '@/lib/schedules'
+import Link from 'next/link'
+import { loopBodies } from '@/lib/loop-graph-layout'
+import { LoopGovernancePanel } from './LoopGovernancePanel'
 import { LoopsExplorer } from './LoopsExplorer'
 import { PageViewSwitcher, usePageView, type PageViewTab } from './PageViewSwitcher'
 import { ScheduledLoops, type GraphOption } from './ScheduledLoops'
@@ -33,16 +36,20 @@ export function LoopsWorkspaceClient({
 }) {
   const [activeView, selectView] = usePageView<LoopsView>(initialView, parseLoopsView, 'graphs')
 
+  // Loops are the topologies with a retry edge; one asked for by ?graph= stays listed so its link still opens it.
+  const blueprints = useMemo(() => graphs.filter((g) => loopBodies(g).length > 0 || g.name === initialGraph), [graphs, initialGraph])
+
   const tabs: readonly PageViewTab<LoopsView>[] = useMemo(
     () => [
-      { id: 'graphs', label: 'Blueprints', badge: graphs.length },
+      { id: 'graphs', label: 'Blueprints', badge: blueprints.length },
+      { id: 'governance', label: 'Governance' },
       {
         id: 'schedules',
         label: 'Schedules',
         badge: schedules.list ? schedules.list.schedules.length : undefined,
       },
     ],
-    [graphs.length, schedules.list],
+    [blueprints.length, schedules.list],
   )
 
   return (
@@ -51,14 +58,19 @@ export function LoopsWorkspaceClient({
         tabs={tabs}
         active={activeView}
         onSelect={selectView}
-        ariaLabel="Workflows views"
+        ariaLabel="Loops views"
         idPrefix="loops"
         testId="loops-view-switcher"
       />
 
       {activeView === 'graphs' ? (
         <div role="tabpanel" id="loops-panel-graphs" aria-labelledby="loops-tab-graphs" className="hub-sf-fill hub-sf-panel">
-          <LoopsExplorer graphs={graphs} source={source} note={note} initial={initialGraph} runs={runs} asOf={asOf} />
+          <p className="muted small">{blueprints.length} of {graphs.length} topologies listed here: those with a retry loop. <Link href="/graphs">Graphs</Link> draws all of them.</p>
+          <LoopsExplorer graphs={blueprints} source={source} note={note} initial={initialGraph} runs={runs} asOf={asOf} />
+        </div>
+      ) : activeView === 'governance' ? (
+        <div role="tabpanel" id="loops-panel-governance" aria-labelledby="loops-tab-governance" className="hub-sf-scroll">
+          <LoopGovernancePanel graphs={graphs} source={source} />
         </div>
       ) : (
         <div role="tabpanel" id="loops-panel-schedules" aria-labelledby="loops-tab-schedules" className="hub-sf-scroll">

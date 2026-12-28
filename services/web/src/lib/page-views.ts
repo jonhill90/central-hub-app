@@ -7,7 +7,7 @@
 export type ArchitectureView = 'overview' | 'c4'
 export type DeveloperView = 'rest' | 'mcp' | 'webhooks' | 'architecture'
 export type AgentTabView = 'overview' | 'model' | 'skills' | 'activity'
-export type LoopsView = 'graphs' | 'schedules'
+export type LoopsView = 'graphs' | 'schedules' | 'governance'
 export type SignalsTab = 'feed' | 'graph' | 'sources'
 
 export function parseArchitectureView(raw?: string | null): ArchitectureView {
@@ -35,6 +35,7 @@ export function parseDeveloperView(raw?: string | null): DeveloperView {
 export function parseLoopsView(raw?: string | null): LoopsView {
   const k = (raw ?? '').trim().toLowerCase()
   if (k === 'schedules' || k === 'schedule' || k === 'triggers' || k === 'cron') return 'schedules'
+  if (k === 'governance') return 'governance'
   // `blueprints` is the tab's name; the stored id stays `graphs` so old `?view=graphs` links keep working.
   return 'graphs'
 }
@@ -65,4 +66,13 @@ export function parseStudioView(raw?: string | null): StudioView {
   if (k === 'presets' || k === 'packs' || k === 'widgets') return 'presets'
   if (k === 'speedrun' || k === 'design' || k === 'design-speedrun') return 'speedrun'
   return 'grid'
+}
+
+/** `/graphs?view=`: Execution DAGs (default), the pipeline speed graph, and the knowledge graphs. */
+export type GraphsView = 'dags' | 'speed' | 'knowledge'
+export function parseGraphsView(raw?: string | null): GraphsView {
+  const k = (raw ?? '').trim().toLowerCase()
+  if (k === 'speed' || k === 'pipeline') return 'speed'
+  if (k === 'knowledge') return 'knowledge'
+  return 'dags'
 }

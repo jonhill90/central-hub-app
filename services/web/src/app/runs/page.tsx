@@ -54,7 +54,7 @@ export default async function Runs({ searchParams }: { searchParams: Promise<Sea
     <div className="hub-sf-page" data-testid="screenfit-page">
       <div className="wb-page-head hub-sf-head">
         <h1><Activity size={24} aria-hidden="true" /> Runs</h1>
-        <p className="muted">Every workflow execution: status, who is on it, how long it took, tokens and sha256 receipts. Reusable workflows live on Workflows.{control ? ' As an admin you can start a run here, or steer, answer, or resume one from its page.' : ' It shows and never changes anything.'}</p>
+        <p className="muted">Every workflow execution: status, who is on it, how long it took, tokens and sha256 receipts. Reusable loops live on Loops.{control ? ' As an admin you can start a run here, or steer, answer, or resume one from its page.' : ' It shows and never changes anything.'}</p>
       </div>
       <div className="hub-sf-scroll" data-testid="runs-screenfit-body">
         {control && <details className="runs-start" data-testid="runs-start"><summary>Start a run</summary><StartRun graphs={start?.graphs ?? null} liveEnabled={start?.liveEnabled ?? false} /></details>}

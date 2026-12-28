@@ -1,10 +1,11 @@
 'use client'
-// /profile: the live operator profile (SPEC-0128, OperatorProfilePanel.tsx), then two calm cards: session & identity (with deep link to /connect/identity and a compact Profile Photo row), and display
-// & cockpit defaults (synced with HubWorkspaceDoc's 6 theme presets (Linear Mono the default) + density without touching hub-workspace-doc.ts).
+// /profile (SPEC-0131): four tabs. The calibration quiz, a side-by-side test drive with the stop-gate verifier, the
+// saved rules (SPEC-0128, OperatorProfilePanel.tsx), and display and account: session & identity (with deep link to
+// /connect/identity and a compact Profile Photo row) and display & cockpit defaults (synced with HubWorkspaceDoc's 6 theme presets (Linear Mono the default) + density without touching hub-workspace-doc.ts).
 // An uploaded image is cut to a centred square and redrawn at 128 by 128 pixels on a canvas here, then kept only as a
 // PNG, WebP or JPEG data URL of at most 64 KB; SVG is never taken.
 import Link from 'next/link'
-import { useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { ExternalLink, ImageUp, KeyRound, LogIn, LogOut, RotateCcw, SlidersHorizontal, UserRound } from 'lucide-react'
 import type { Viewer } from '@/lib/viewer'
 import { isLightThemePreset, type HubDensity, type HubThemePreset } from '@/lib/hub-workspace-doc'
@@ -13,7 +14,14 @@ import {
   type FactsView, type Motion, type Prefs, type RunsView,
 } from '@/lib/profile-prefs'
 import { AvatarFace } from './AvatarFace'
-import { OperatorProfilePanel } from './OperatorProfilePanel'
+import { OperatorProfilePanel, StopGate, send, useOperatorProfile } from './OperatorProfilePanel'
+import { CalibrationQuizView } from './CalibrationQuiz'
+import { TestDriveView } from './TestDrive'
+import { PageViewSwitcher, usePageView } from './PageViewSwitcher'
+import {
+  PROFILE_TABS, loadAnswers, parseProfileTab, saveCalibration, saveMessage, settledStatus, storeAnswers,
+  type Answers, type ProfileTab, type ScenarioId,
+} from '@/lib/calibration'
 import { useHubWorkspace } from './studio/HubWorkspaceProvider'
 import { usePrefs } from './TopBarTools'
 import { when } from './RunParts'
@@ -78,7 +86,36 @@ function Choice<T extends string>({ name, legend, value, options, onChange, note
   )
 }
 
-export function ProfileClient({ viewer }: { viewer: Viewer }) {
+const NOT_KEPT = 'This browser would not keep your picks (a private window, or storage is full). They last until you leave the page.'
+
+export function ProfileClient({ viewer, initialTab = 'quiz' }: { viewer: Viewer; initialTab?: ProfileTab }) {
+  const [tab, setTab] = usePageView<ProfileTab>(initialTab, parseProfileTab, 'quiz', 'tab')
+  const profile = useOperatorProfile()
+  const [answers, setAnswers] = useState<Answers>({})
+  const [index, setIndex] = useState(0)
+  const [before, setBefore] = useState<Answers | null>(null)
+  const [scenario, setScenario] = useState<ScenarioId>('morning')
+  const [saving, setSaving] = useState(false)
+  const [status, setStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+  const revision = useRef(0) // counts changes to the picks, so a save can tell whether it is out of date
+  useEffect(() => { setAnswers(loadAnswers()) }, [])
+
+  const keep = (next: Answers) => {
+    revision.current++
+    setAnswers(next)
+    setStatus(storeAnswers(next) ? null : { kind: 'error', text: NOT_KEPT })
+  }
+  const saveQuiz = async () => {
+    setSaving(true)
+    setStatus(null)
+    const sent = revision.current
+    const kept = storeAnswers(answers)
+    const said = saveMessage(await saveCalibration(answers, send))
+    setStatus(settledStatus(kept ? said : { kind: 'error', text: `${said.text} ${NOT_KEPT}` }, sent, revision.current))
+    await profile.reload()
+    setSaving(false)
+  }
+
   const prefs = usePrefs()
   const { doc, setDoc } = useHubWorkspace()
   const [note, setNote] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
@@ -108,71 +145,105 @@ export function ProfileClient({ viewer }: { viewer: Viewer }) {
 
   const mode = viewer.authMode === 'oidc' ? 'OIDC (Keycloak)' : 'Local dev (sign-in off)'
   const expires = viewer.exp ? when(new Date(viewer.exp * 1000).toISOString(), '') : null
+  const panel = (id: ProfileTab) => ({ role: 'tabpanel', id: `profile-panel-${id}`, 'aria-labelledby': `profile-tab-${id}`, hidden: tab !== id, className: 'ps-panel' })
   return (
-    <div className="profile-grid hub-sf-scroll">
-      <OperatorProfilePanel />
-      <section className="card" aria-labelledby="p-identity">
-        <div className="head"><span className="icon-box"><UserRound size={20} aria-hidden="true" /></span><h2 id="p-identity">Identity &amp; session</h2></div>
-        <div className="identity">
-          <span className="avatar xl" aria-label="Profile photo preview" role="img"><AvatarFace choice={prefs.avatar} name={viewer.name} signedIn={viewer.signedIn} /></span>
-          <div>
-            <strong className="who">{viewer.signedIn ? viewer.name : viewer.authMode === 'off' ? 'Local mode' : 'Not signed in'}</strong>
-            <div className="group-pills">
-              {viewer.groups.length ? viewer.groups.map((g) => <span key={g} className="pill group">{g}</span>) : <span className="muted small">No groups</span>}
+    <>
+      <PageViewSwitcher tabs={PROFILE_TABS} active={tab} onSelect={setTab} ariaLabel="Profile sections" idPrefix="profile" testId="profile-view-switcher" />
+      <div className="profile-grid hub-sf-scroll ps">
+        {profile.error && !profile.data && (
+          <div className="ps-banner" role="alert" data-testid="profile-rules-unavailable">
+            <p>Saved rules are not available: {profile.error}. The quiz and previews still work in this browser, but nothing can be saved to your profile.</p>
+            <button type="button" className="btn sm" onClick={() => void profile.reload()}>Try again</button>
+          </div>
+        )}
+
+        <div {...panel('quiz')}>
+          <CalibrationQuizView
+            answers={answers} index={index} busy={saving} status={status} canUndo={before !== null}
+            onIndex={setIndex}
+            onAnswer={(id, choice) => { setBefore(null); keep({ ...answers, [id]: choice }) }}
+            onPreset={(next) => { setBefore(answers); keep(next) }}
+            onUndo={() => { if (before) keep(before); setBefore(null) }}
+            onSave={() => void saveQuiz()}
+          />
+        </div>
+
+        <div {...panel('test-drive')}>
+          <TestDriveView answers={answers} scenario={scenario} onScenario={setScenario} />
+          <StopGate revision={profile.data?.profile ?? null} />
+        </div>
+
+        <div {...panel('rules')}>
+          <OperatorProfilePanel state={profile} />
+        </div>
+
+        <div {...panel('display')}>
+          <div className="ps-two">
+          <section className="card" aria-labelledby="p-identity">
+            <div className="head"><span className="icon-box"><UserRound size={20} aria-hidden="true" /></span><h2 id="p-identity">Identity &amp; session</h2></div>
+            <div className="identity">
+              <span className="avatar xl" aria-label="Profile photo preview" role="img"><AvatarFace choice={prefs.avatar} name={viewer.name} signedIn={viewer.signedIn} /></span>
+              <div>
+                <strong className="who">{viewer.signedIn ? viewer.name : viewer.authMode === 'off' ? 'Local mode' : 'Not signed in'}</strong>
+                <div className="group-pills">
+                  {viewer.groups.length ? viewer.groups.map((g) => <span key={g} className="pill group">{g}</span>) : <span className="muted small">No groups</span>}
+                </div>
+              </div>
             </div>
+            <div className="photo-row" data-testid="profile-photo-row" role="group" aria-label="Profile Photo">
+              <strong>Profile Photo</strong>
+              <input ref={file} type="file" accept={UPLOAD_TYPES.join(',')} hidden onChange={upload} />
+              <button type="button" className="btn" onClick={() => file.current?.click()}><ImageUp size={16} aria-hidden="true" />Upload photo</button>
+              <button type="button" className="btn" onClick={() => save({ ...prefs, avatar: { kind: 'initials' } }, 'Profile photo reset to initials.')}><RotateCcw size={16} aria-hidden="true" />Reset</button>
+              <span className="muted small">PNG, JPEG or WebP, cut to a {IMAGE_SIDE}×{IMAGE_SIDE} square and kept only in this browser.</span>
+            </div>
+            {note && <p className={`run-control-note ${note.kind}`} role={note.kind === 'error' ? 'alert' : 'status'}>{note.text}</p>}
+            <dl className="kv">
+              <dt>Auth mode</dt><dd>{mode}</dd>
+              <dt>Session ends</dt><dd>{expires ?? <span className="muted">{viewer.authMode === 'off' ? 'no session: sign-in is off' : 'not signed in'}</span>}</dd>
+            </dl>
+            <p className="muted small">Passwords, 2FA, and active sessions live in Keycloak. Central Hub never sees or stores a password.</p>
+            <div className="actions tight">
+              {viewer.authMode === 'oidc' && viewer.accountUrl
+                ? <a className="btn" href={viewer.accountUrl} target="_blank" rel="noopener noreferrer"><KeyRound size={16} aria-hidden="true" />Change password, 2FA &amp; active sessions<ExternalLink size={14} aria-hidden="true" /></a>
+                : <p className="muted">Sign-in is off on this app, so there is no account page to open.</p>}
+              {viewer.authMode === 'oidc' && viewer.signedIn && <a className="btn" href="/auth/logout"><LogOut size={16} aria-hidden="true" />Sign out</a>}
+              {viewer.authMode === 'oidc' && !viewer.signedIn && <a className="btn primary" href="/auth/login"><LogIn size={16} aria-hidden="true" />Sign in</a>}
+            </div>
+            <p className="muted small">
+              <Link href="/connect/identity">Manage SSO &amp; groups → /connect/identity</Link>
+            </p>
+          </section>
+
+          <section className="card" aria-labelledby="p-display">
+            <div className="head"><span className="icon-box"><SlidersHorizontal size={20} aria-hidden="true" /></span><h2 id="p-display">Display &amp; cockpit defaults</h2></div>
+            <Choice<HubThemePreset>
+              name="theme-preset"
+              legend="Theme preset"
+              value={doc.theme}
+              options={PROFILE_THEME_PRESETS}
+              onChange={selectThemePreset}
+              note="Synced with the top-bar palette switcher and workspace preferences."
+            />
+            <Choice<HubDensity>
+              name="density"
+              legend="Layout density"
+              value={doc.density}
+              options={[['comfortable', 'Comfortable'], ['compact', 'Compact']]}
+              onChange={selectDensity}
+            />
+            <Choice<Motion> name="motion" legend="Motion" value={prefs.motion} options={[['system', 'Follow system'], ['reduced', 'Reduce motion']]} onChange={(m) => save({ ...prefs, motion: m }, 'Motion saved.')} />
+            <Choice<RunsView> name="runs-view" legend={'Default /runs view'} value={prefs.defaultRunsView}
+              options={[['graph', 'Graph'], ['tree', 'Terminal tree'], ['grid', 'Night-shift grid'], ['table', 'Runs table']]}
+              onChange={(v) => save({ ...prefs, defaultRunsView: v }, 'Default /runs view saved.')} note="A ?view= in the address still wins." />
+            <Choice<FactsView> name="facts-view" legend={'Default /facts view'} value={prefs.defaultFactsView}
+              options={[['graph', 'Graph'], ['cells', 'Cells'], ['table', 'Table']]}
+              onChange={(v) => save({ ...prefs, defaultFactsView: v }, 'Default /facts view saved.')} note="A ?view= in the address still wins." />
+            <p className="muted small"><Link href="/runs">Open /runs</Link> or <Link href="/facts">/facts</Link> to see the view you chose.</p>
+          </section>
           </div>
         </div>
-        <div className="photo-row" data-testid="profile-photo-row" role="group" aria-label="Profile Photo">
-          <strong>Profile Photo</strong>
-          <input ref={file} type="file" accept={UPLOAD_TYPES.join(',')} hidden onChange={upload} />
-          <button type="button" className="btn" onClick={() => file.current?.click()}><ImageUp size={16} aria-hidden="true" />Upload photo</button>
-          <button type="button" className="btn" onClick={() => save({ ...prefs, avatar: { kind: 'initials' } }, 'Profile photo reset to initials.')}><RotateCcw size={16} aria-hidden="true" />Reset</button>
-          <span className="muted small">PNG, JPEG or WebP, cut to a {IMAGE_SIDE}×{IMAGE_SIDE} square and kept only in this browser.</span>
-        </div>
-        {note && <p className={`run-control-note ${note.kind}`} role={note.kind === 'error' ? 'alert' : 'status'}>{note.text}</p>}
-        <dl className="kv">
-          <dt>Auth mode</dt><dd>{mode}</dd>
-          <dt>Session ends</dt><dd>{expires ?? <span className="muted">{viewer.authMode === 'off' ? 'no session: sign-in is off' : 'not signed in'}</span>}</dd>
-        </dl>
-        <p className="muted small">Passwords, 2FA, and active sessions live in Keycloak. Central Hub never sees or stores a password.</p>
-        <div className="actions tight">
-          {viewer.authMode === 'oidc' && viewer.accountUrl
-            ? <a className="btn" href={viewer.accountUrl} target="_blank" rel="noopener noreferrer"><KeyRound size={16} aria-hidden="true" />Change password, 2FA &amp; active sessions<ExternalLink size={14} aria-hidden="true" /></a>
-            : <p className="muted">Sign-in is off on this app, so there is no account page to open.</p>}
-          {viewer.authMode === 'oidc' && viewer.signedIn && <a className="btn" href="/auth/logout"><LogOut size={16} aria-hidden="true" />Sign out</a>}
-          {viewer.authMode === 'oidc' && !viewer.signedIn && <a className="btn primary" href="/auth/login"><LogIn size={16} aria-hidden="true" />Sign in</a>}
-        </div>
-        <p className="muted small">
-          <Link href="/connect/identity">Manage SSO &amp; groups → /connect/identity</Link>
-        </p>
-      </section>
-
-      <section className="card" aria-labelledby="p-display">
-        <div className="head"><span className="icon-box"><SlidersHorizontal size={20} aria-hidden="true" /></span><h2 id="p-display">Display &amp; cockpit defaults</h2></div>
-        <Choice<HubThemePreset>
-          name="theme-preset"
-          legend="Theme preset"
-          value={doc.theme}
-          options={PROFILE_THEME_PRESETS}
-          onChange={selectThemePreset}
-          note="Synced with the top-bar palette switcher and workspace preferences."
-        />
-        <Choice<HubDensity>
-          name="density"
-          legend="Layout density"
-          value={doc.density}
-          options={[['comfortable', 'Comfortable'], ['compact', 'Compact']]}
-          onChange={selectDensity}
-        />
-        <Choice<Motion> name="motion" legend="Motion" value={prefs.motion} options={[['system', 'Follow system'], ['reduced', 'Reduce motion']]} onChange={(m) => save({ ...prefs, motion: m }, 'Motion saved.')} />
-        <Choice<RunsView> name="runs-view" legend={'Default /runs view'} value={prefs.defaultRunsView}
-          options={[['graph', 'Graph'], ['tree', 'Terminal tree'], ['grid', 'Night-shift grid'], ['table', 'Runs table']]}
-          onChange={(v) => save({ ...prefs, defaultRunsView: v }, 'Default /runs view saved.')} note="A ?view= in the address still wins." />
-        <Choice<FactsView> name="facts-view" legend={'Default /facts view'} value={prefs.defaultFactsView}
-          options={[['graph', 'Graph'], ['cells', 'Cells'], ['table', 'Table']]}
-          onChange={(v) => save({ ...prefs, defaultFactsView: v }, 'Default /facts view saved.')} note="A ?view= in the address still wins." />
-        <p className="muted small"><Link href="/runs">Open /runs</Link> or <Link href="/facts">/facts</Link> to see the view you chose.</p>
-      </section>
-    </div>
+      </div>
+    </>
   )
 }

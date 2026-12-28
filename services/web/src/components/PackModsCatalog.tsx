@@ -4,7 +4,9 @@
 // placeable widgets (blocks) and a live probe, grouped by domain category. Live state comes only from the
 // publisher's rows at /api/v1/packs/probe-status; a pack without a fresh row says so instead of claiming live.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Blocks, Plus, Search, Activity } from 'lucide-react'
+import { Blocks, Plus, Search, Activity, PlugZap } from 'lucide-react'
+import { HarnessConnectDrawer, type HarnessConnectTarget } from '@/components/HarnessConnectDrawer'
+import { DEFAULT_CONNECT_LINKS, hasConnect, type ConnectLinks } from '@/lib/harness-connect'
 import { useHubWorkspace } from '@/components/studio/HubWorkspaceProvider'
 import { usePackWidgetsCatalog } from '@/components/studio/PackWidgetBlock'
 import {
@@ -36,11 +38,14 @@ export function PackModsCatalog({
   initialProbes,
   initialCategory = 'All',
   roomPageId = ROOM_PAGE_ID,
+  connectLinks = DEFAULT_CONNECT_LINKS,
 }: {
   initialPacks?: readonly PackWidgetGroup[]
   initialProbes?: readonly PackProbeRow[]
   initialCategory?: PackCategoryFilter
   roomPageId?: string
+  /** SPEC-0130: the Connect drawer's addresses, read from the server's settings by the page. */
+  connectLinks?: ConnectLinks
 }) {
   const { packs, source, loading } = usePackWidgetsCatalog(initialPacks)
   const { setDoc } = useHubWorkspace()
@@ -50,6 +55,7 @@ export function PackModsCatalog({
   const [query, setQuery] = useState('')
   const [inspect, setInspect] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [connecting, setConnecting] = useState<HarnessConnectTarget | null>(null)
 
   useEffect(() => {
     if (initialProbes) return
@@ -172,15 +178,29 @@ export function PackModsCatalog({
                   </li>
                 ))}
               </ul>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+              {hasConnect(pack) && (
+                <button
+                  type="button"
+                  onClick={() => setConnecting({ pack_id: pack.pack_id, name: pack.name })}
+                  data-testid={`pack-connect-${pack.pack_id}`}
+                  aria-haspopup="dialog"
+                  aria-label={`Connect ${pack.name}`}
+                  className="flex items-center gap-1 rounded-full border border-[var(--accent)] px-2 py-0.5 text-xs text-[var(--accent)] hover:bg-[var(--border)]"
+                >
+                  <PlugZap size={12} aria-hidden="true" /> Connect
+                </button>
+              )}
               <button
                 type="button"
-                className="mt-2 flex items-center gap-1 text-xs underline"
+                className="flex items-center gap-1 text-xs underline"
                 aria-expanded={inspect === pack.pack_id}
                 data-testid={`pack-inspect-${pack.pack_id}`}
                 onClick={() => setInspect(inspect === pack.pack_id ? null : pack.pack_id)}
               >
                 <Activity size={12} aria-hidden="true" /> Inspect Live
               </button>
+              </div>
               {inspect === pack.pack_id && (
                 <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 text-xs" data-testid={`pack-inspect-panel-${pack.pack_id}`}>
                   <dt className="muted">State</dt><dd>{LIVE_STATE_LABEL[pack.live]}</dd>
@@ -194,6 +214,7 @@ export function PackModsCatalog({
           ))}
         </ul>
       )}
+      <HarnessConnectDrawer target={connecting} links={connectLinks} onClose={() => setConnecting(null)} />
     </section>
   )
 }

@@ -138,7 +138,7 @@ describe('SPEC-0129 PackModsCatalog renders every category and Add Block action'
 
   it('the systems page mounts the catalog in place of the old probe list', () => {
     const page = readFileSync(path.join(repo, 'services/web/src/app/connect/systems/page.tsx'), 'utf8')
-    expect(page).toContain('<PackModsCatalog />')
+    expect(page).toMatch(/<PackModsCatalog( connectLinks=\{connectLinksFrom\(process\.env\)\})? \/>/)
     expect(page).not.toContain('ProbeStatus')
   })
 })

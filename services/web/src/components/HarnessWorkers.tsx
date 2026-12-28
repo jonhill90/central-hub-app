@@ -6,7 +6,7 @@
 // is the fleet only.
 import { useState } from 'react'
 import { Cpu, RefreshCw, TerminalSquare } from 'lucide-react'
-import { HARNESS_WORKERS_API, WORKER_START, WORKER_STATE_LABELS, heartbeatAge, type HarnessView, type WbHarnessWorkers } from '@/lib/acpx'
+import { WORKER_LABELS, type WorkerHarness, HARNESS_WORKERS_API, WORKER_START, WORKER_STATE_LABELS, heartbeatAge, type HarnessView, type WbHarnessWorkers } from '@/lib/acpx'
 import { num } from '@/lib/workbench-catalog'
 import { send } from './workbench-api'
 
@@ -27,7 +27,7 @@ export function HarnessWorkersCard({ harness }: { harness: HarnessView }) {
   return (
     <section className="hx-card" aria-labelledby="hx-title">
       <div className="hx-head">
-        <h2 id="hx-title"><TerminalSquare size={19} aria-hidden="true" />Harness workers <small className="muted">acpx</small></h2>
+        <h2 id="hx-title"><TerminalSquare size={19} aria-hidden="true" />Harness workers</h2>
         {data && <span className="wb-count" title={`A worker is stale after ${data.stale_after_seconds}s without a heartbeat`}>{data.online} / {data.count} online</span>}
         {admin && <button type="button" className="btn sm hx-refresh" disabled={busy} onClick={refresh}><RefreshCw size={14} aria-hidden="true" />{busy ? 'Reading…' : 'Refresh'}</button>}
       </div>
@@ -41,15 +41,15 @@ export function HarnessWorkersCard({ harness }: { harness: HarnessView }) {
         <>
           <p className="hx-queue" aria-label="Job queue">
             <span><b>{num(data.queue.queued)}</b> queued</span><span><b>{num(data.queue.claimed)}</b> claimed</span><span><b>{num(data.queue.running)}</b> running</span>
-            {Object.entries(data.queue.by_harness).map(([h, n]) => <span key={h} className="hx-chip">{h} <b>{n}</b></span>)}
+            {Object.entries(data.queue.by_harness).map(([h, n]) => <span key={h} className="hx-chip">{WORKER_LABELS[h as WorkerHarness]} <b>{n}</b></span>)}
           </p>
           {workers.length ? (
-            <ul className="hx-workers" aria-label="acpx workers">
+            <ul className="hx-workers" aria-label="Harness workers">
               {workers.map((w) => (
                 <li key={w.worker_id} className="hx-w">
                   <span className="hx-w-ic" aria-hidden="true"><Cpu size={16} /></span>
                   <span className="hx-w-t"><b>{w.display_name}</b><small><code>{w.host_label}</code> · {w.worker_id}</small></span>
-                  <span className="hx-chips">{w.harnesses.map((h) => <span key={h} className="hx-chip">{h}</span>)}</span>
+                  <span className="hx-chips">{w.harnesses.map((h) => <span key={h} className="hx-chip">{WORKER_LABELS[h]}</span>)}</span>
                   <span className={`hx-state s-${w.state}`}><span className="wb-dot" aria-hidden="true" />{WORKER_STATE_LABELS[w.state]}</span>
                   <small className="hx-w-hb" title={w.last_heartbeat_at}>{heartbeatAge(w.heartbeat_age_seconds)}</small>
                   {w.active_job_id && <code className="hx-w-job" title="The job this worker is running">{w.active_job_id}</code>}

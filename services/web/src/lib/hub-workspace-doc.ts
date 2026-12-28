@@ -900,6 +900,7 @@ export const DEFAULT_NAV_ITEMS: HubNavItem[] = [
   { id: 'facts', label: 'Fact Graph', href: '/facts', icon: 'waypoints', group: 'knowledge' },
   { id: 'graphs', label: 'Graphs', href: '/graphs', icon: 'workflow', group: 'knowledge' },
   { id: 'signals', label: 'Signals', href: '/signals', icon: 'radar', group: 'knowledge' },
+  { id: 'learn', label: 'Brain Training', href: '/learn', icon: 'sparkles', group: 'knowledge' },
 
   { id: 'systems', label: 'Systems & Fleet', href: '/systems', icon: 'server', group: 'system' },
   { id: 'sandboxes', label: 'Sandboxes', href: '/systems/sandboxes', icon: 'monitor', group: 'system' },

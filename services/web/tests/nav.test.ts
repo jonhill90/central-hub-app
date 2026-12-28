@@ -45,7 +45,7 @@ describe('grouped workbench menu (spec 0034 + IA v4)', () => {
     expect(nav.sections.map((s) => [s.label, s.links.map((l) => `${l.label} ${l.href}`)])).toEqual([
       ['Core', ['Home /', 'Chat /chat', 'Screens /screens', 'Studio /studio', 'Runs /runs', 'Approvals /operations/approvals']],
       ['Integrations', ['Service Integrations /connect/systems', 'Agent Harnesses /connect/harnesses', 'AI Models /connect', 'Skills & MCP /connect/extensions', 'Guardrails & Vault /connect/guardrails']],
-      ['Knowledge', ['Notebook /notebook', 'Library & Context /knowledge/library', 'Memories /knowledge/memories', 'Dictionary /dictionary', 'Fact Graph /facts', 'Graphs /graphs', 'Signals /signals']],
+      ['Knowledge', ['Notebook /notebook', 'Library & Context /knowledge/library', 'Memories /knowledge/memories', 'Dictionary /dictionary', 'Fact Graph /facts', 'Graphs /graphs', 'Signals /signals', 'Brain Training /learn']],
       ['System', ['Systems & Fleet /systems', 'Sandboxes /systems/sandboxes', 'Agents /agents', 'Work /work', 'Loops /loops', 'API & Developer /developer/api', 'Identity & SSO /connect/identity', 'System Architecture /harness']],
     ])
     expect(nav.account.map((l) => l.href)).toEqual(['/profile'])

@@ -175,8 +175,8 @@ describe('IA v7: six pins and the Integrations, Knowledge and System drawers (sc
     expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(6)
     expect(group('core').map(([, href]) => href)).toEqual(['/', '/chat', '/screens', '/studio', '/runs', '/operations/approvals'])
     expect(DEFAULT_NAV_GROUPS.map((g) => [g.id, g.defaultOpen])).toEqual([['integrations', false], ['knowledge', false], ['system', false]])
-    // every v5 item survives with its id and pathname; Graphs and Screens are the additions
-    expect(DEFAULT_NAV_ITEMS.filter((i) => i.id !== 'graphs' && i.id !== 'screens').map((i) => `${i.id} ${i.href}`).sort()).toEqual(LEGACY_V5_NAV_ITEMS.map((i) => `${i.id} ${i.href}`).sort())
+    // every v5 item survives with its id and pathname; Graphs, Screens and Brain Training are the additions
+    expect(DEFAULT_NAV_ITEMS.filter((i) => i.id !== 'graphs' && i.id !== 'screens' && i.id !== 'learn').map((i) => `${i.id} ${i.href}`).sort()).toEqual(LEGACY_V5_NAV_ITEMS.map((i) => `${i.id} ${i.href}`).sort())
   })
 
   it('renders only the six pins open on SSR, and CI counts six', () => {

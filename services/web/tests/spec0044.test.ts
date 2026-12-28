@@ -251,9 +251,9 @@ describe('the pages show the harnesses (spec 0044)', () => {
     for (const q of QUICK_HARNESSES) expect(subsHtml).toMatch(new RegExp(`data-entry="harness"><div class="wb-pv-top"><span class="wb-pmono brand-tile" aria-hidden="true"><svg[^>]*data-brand="${q.harness === 'claude-acpx' ? 'claude' : 'codex'}"`))
 
     const workersHtml = renderToStaticMarkup(createElement(ConnectClient, { view: VIEW, harness: ON, initialTab: 'harnesses', initialHarnessesView: 'workers' }))
-    expect(workersHtml).toContain('Harness workers <small class="muted">acpx</small>')
+    expect(workersHtml).toContain('Harness workers</h2>')
     expect(workersHtml).toContain('<b>Agent box 1</b><small><code>agent-box</code> · agent-box-1</small>')
-    expect(workersHtml).toContain('<span class="hx-chip">claude-acpx</span><span class="hx-chip">codex-acpx</span>')
+    expect(workersHtml).toContain('<span class="hx-chip">Claude ACPX</span><span class="hx-chip">Codex ACPX</span>')
     expect(workersHtml).toMatch(/class="hx-state s-online"><span class="wb-dot" aria-hidden="true"><\/span>online<\/span><small class="hx-w-hb"[^>]*>12s ago<\/small>/)
     expect(workersHtml).toContain('class="hx-state s-busy"')
     expect(workersHtml).toContain(`<code class="hx-w-job" title="The job this worker is running">${JID}</code>`)

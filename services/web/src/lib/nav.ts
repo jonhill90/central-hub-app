@@ -25,6 +25,7 @@ const LINK_META: Record<string, { hint?: string; keywords?: string }> = {
   library: { hint: 'Search the stored corpus', keywords: 'rag retrieval search corpus context' },
   memories: { hint: 'Distilled lessons from runs', keywords: 'lessons distilled facts memory' },
   signals: { hint: 'Research and signal radar', keywords: 'radar feeds papers releases' },
+  learn: { hint: 'Visual lessons and spaced recall', keywords: 'learn graph engineering MiTiReLa review' },
   systems: { hint: 'Command center, fleet table & Proxmox', keywords: 'fleet hosts proxmox vps cluster nodes' },
   sandboxes: { hint: 'Box builder, templates & active boxes', keywords: 'boxes sandboxes containers k8s networkpolicy' },
   'connect-sys': { hint: 'External service & API integrations', keywords: 'connectors integrations paperclip github proxmox' },

@@ -503,7 +503,7 @@ main:has(.chw) .ch-page-head p { min-width: 0; margin: 0; font-size: 13px; white
   .hub-sf-page .scc-table-wrap { max-height: none; height: 100%; min-height: 0; }
   .hub-sf-page .scc-detail { overflow-y: auto; }
 
-  /* /profile: the three cards sit side by side on a wide desktop. */
+  /* /profile: each tab's panel keeps its own height inside the one scrolling pane. */
   .hub-sf-page .profile-grid { align-content: start; align-items: start; gap: var(--sf-gap); }
 
   /* /loops: filter bar and head keep their height, the graph rail and the drawing fill the rest of the viewport. */
@@ -532,10 +532,6 @@ main:has(.chw) .ch-page-head p { min-width: 0; margin: 0; font-size: 13px; white
   .hub-sf-page .lx-rail li { flex: initial; }
   .hub-sf-page .lx-rail { overflow-y: auto; overflow-x: hidden; }
 }
-@media (min-width: 1200px) and (min-height: 560px) {
-  .hub-sf-page .profile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-
 /* --- /studio?view=speedrun: the Design Speedrun engine (design spec fnv1a-7e19f85e 16Y) -----------------------------
    Wireframes render in sandboxed iframes; tokens only. On a desktop the cards fill the Screenfit split's left pane and the
    compiled spec scrolls in the right one; elsewhere everything stacks and the page scrolls. */

@@ -62,8 +62,12 @@ export async function pollEdit(req: Request, jobId: string) {
     if (status === 'completed' && typeof result.diff !== 'string') return unavailable()
     const prUrl = typeof result.prUrl === 'string' && /^https:\/\/github\.com\/jonhill90\/central-hub-app\/pull\/[1-9]\d*$/.test(result.prUrl)
       ? result.prUrl : null
+    const workerId = typeof job.claimed_by === 'string' && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(job.claimed_by)
+      ? job.claimed_by : null
+    const error = status !== 'completed' && typeof job.error_text === 'string' && job.error_text
+      ? scrubSecrets(job.error_text).slice(0, 300) : null
     return reply(200, { ok: true, jobId, status, diff: scrubSecrets(result.diff ?? ''),
-      truncated: result.truncated === true, prUrl })
+      truncated: result.truncated === true, prUrl, ...(workerId ? { workerId } : {}), ...(error ? { error } : {}) })
   } catch {
     return unavailable()
   }

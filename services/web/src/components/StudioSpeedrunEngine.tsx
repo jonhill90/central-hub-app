@@ -116,10 +116,10 @@ export function StudioSpeedrunEngine({ switcher }: { switcher?: ReactNode }) {
   }
 
   return (
-    <section className="hub-sf-page srx" data-testid="speedrun-engine" aria-label="Design Speedrun">
+    <section className="hub-sf-page srx" data-testid="speedrun-engine" aria-label="Design Picker">
       <header className="hub-sf-head srx-head">
         <div className="srx-title">
-          <h1><Zap size={18} aria-hidden="true" /> Design Speedrun</h1>
+          <h1><Zap size={18} aria-hidden="true" /> Design Picker</h1>
           <span className="muted small">{pack.packName} · {answered}/{pack.rounds.length} answered</span>
         </div>
         {switcher}

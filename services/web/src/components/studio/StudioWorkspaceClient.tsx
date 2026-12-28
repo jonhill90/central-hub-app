@@ -1,6 +1,6 @@
 'use client'
-// /studio views behind one switcher: Widget Grid (default), Presets & Packs (inline Studio launcher),
-// and Design Speedrun, `?view=grid|presets|speedrun`.
+// /studio views behind one switcher: Widget Grid (default), Presets & Integrations (inline Studio launcher),
+// and Design Picker, `?view=grid|presets|speedrun`.
 import { Sparkles } from 'lucide-react'
 import type { StudioSync } from '@/lib/studio-dashboards'
 import type { TinkerLiveData } from '@/lib/tinker-data'
@@ -15,8 +15,8 @@ import { presetToHubBlocks } from './FloatingStudioDock'
 
 const TABS: readonly PageViewTab<StudioView>[] = [
   { id: 'grid', label: 'Widget Grid' },
-  { id: 'presets', label: 'Presets & Packs' },
-  { id: 'speedrun', label: 'Design Speedrun' },
+  { id: 'presets', label: 'Presets & Integrations' },
+  { id: 'speedrun', label: 'Design Picker' },
 ]
 
 function UnifiedPresetsLauncher({ switcher }: { switcher: React.ReactNode }) {
@@ -43,7 +43,7 @@ function UnifiedPresetsLauncher({ switcher }: { switcher: React.ReactNode }) {
           <div>
             <h2 className="m-0 text-sm font-semibold text-[var(--text)]">1-Click Page Presets</h2>
             <p className="m-0 mt-0.5 text-xs text-[var(--muted)]">
-              Apply any preset directly into the unified site-wide Studio workspace ({packs.length} packs · {source}).
+              Apply any preset directly into the unified site-wide Studio workspace ({packs.length} integrations · {source}).
             </p>
           </div>
         </div>
@@ -66,7 +66,7 @@ function UnifiedPresetsLauncher({ switcher }: { switcher: React.ReactNode }) {
               <span className="text-xs font-semibold text-[var(--text)]">{preset.label}</span>
               <span className="text-[11.5px] leading-snug text-[var(--muted)]">{preset.description}</span>
               <span className="mt-1 font-mono text-[10px] text-[var(--accent)]">
-                {preset.widgets.length} blocks · Open in Studio
+                {preset.widgets.length} widgets · Open in Studio
               </span>
             </button>
           ))}

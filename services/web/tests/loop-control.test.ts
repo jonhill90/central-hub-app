@@ -450,6 +450,14 @@ describe('SPEC-0126 remote Studio edits', () => {
     expect((await poll()).status).toBe(404)
   })
 
+  it('passes on which worker claimed the job and why it failed, scrubbed', async () => {
+    setEnv()
+    reply = () => ({ status: 200, body: { job: { ...job, status: 'failed', claimed_by: 'box-studio',
+      error_text: 'agy exited 1 PASSWORD=abcdefghijklmnop' } } })
+    expect(await (await poll()).json()).toMatchObject({ status: 'failed', workerId: 'box-studio',
+      error: 'agy exited 1 PASSWORD=[REDACTED]' })
+  })
+
   it('rejects viewers, missing sessions, cross-origin requests, unsafe fields and bad IDs before forwarding', async () => {
     setEnv()
     const denied: Parameters<typeof req>[2][] = [{ cookie: VIEWER }, { cookie: null }, { headers: { origin: 'https://evil.example' } },

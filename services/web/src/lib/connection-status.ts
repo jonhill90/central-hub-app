@@ -13,7 +13,7 @@ export interface ConnectionStatus {
 export const HEALTH_URL = '/api/v1/health'
 export const DATA_SOURCE_URLS = [
   '/api/v1/ops/brief',
-  '/api/v1/speedrun',
+  '/api/v1/run-splits',
   '/api/v1/decisions/cards',
   '/api/v1/packs/probe-status',
 ] as const

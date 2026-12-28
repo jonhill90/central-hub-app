@@ -1,5 +1,5 @@
 'use client'
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   DEFAULT_WORKSPACE_DOC,
   applyBlueprintToPage,
@@ -25,6 +25,18 @@ import {
 } from '@/lib/studio-widget-helpers'
 
 const STORAGE_KEY = 'central_hub_workspace_doc_v1'
+/** Present while this browser holds a change the server has not accepted: `{ changedAt }` in ms. */
+const UNSAVED_KEY = 'central_hub_workspace_doc_v1_unsaved'
+const DASHBOARD_URL = '/api/v1/studio/dashboards/hub-workspace'
+
+function unsavedSince(): number | null {
+  try {
+    const at = (JSON.parse(localStorage.getItem(UNSAVED_KEY) ?? 'null') as { changedAt?: unknown } | null)?.changedAt
+    return typeof at === 'number' ? at : null
+  } catch {
+    return null
+  }
+}
 
 interface HubWorkspaceContextValue {
   doc: HubWorkspaceDoc
@@ -79,15 +91,47 @@ export function HubWorkspaceProvider({ children, initialDoc }: { children: React
   const [widgetDrawerOpen, setWidgetDrawerOpen] = useState(false)
   const [filters, setFilters] = useState<HubFilters>({})
   const [savedTick, setSavedTick] = useState(0)
+  const [saveWarning, setSaveWarning] = useState<string | null>(null)
+  /** Set by the first change made since mount: the server read in flight is then older than what is on screen. */
+  const editedRef = useRef(false)
+  const latestSaveRef = useRef(0)
+
+  const saveToServer = useCallback((next: HubWorkspaceDoc, keptLocally: boolean) => {
+    const save = ++latestSaveRef.current
+    const unsaved = unsavedSince()
+    const where = keptLocally ? 'Your change is kept in this browser only.' : 'This browser could not store it either.'
+    fetch(DASHBOARD_URL, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'X-Central-Hub-Action': '1' },
+      body: JSON.stringify({ name: 'Central Hub Workspace', payload: encodeWorkspaceForC1(next) }),
+    })
+      .then(async (r) => {
+        if (save !== latestSaveRef.current) return
+        if (r.ok) {
+          // Another tab may have left a newer unsaved change; only clear the mark this save covered.
+          if (unsavedSince() === unsaved) localStorage.removeItem(UNSAVED_KEY)
+          setSaveWarning(null)
+          return
+        }
+        const body = (await r.json().catch(() => null)) as { error?: unknown } | null
+        const why = typeof body?.error === 'string' ? body.error : `HTTP ${r.status}`
+        setSaveWarning(`Not saved to the server (${why}). ${where}`)
+      })
+      .catch(() => {
+        if (save === latestSaveRef.current) setSaveWarning(`Not saved to the server (it could not be reached). ${where}`)
+      })
+  }, [])
 
   useEffect(() => {
     let active = true
+    let local: HubWorkspaceDoc | null = null
     try {
       const raw = localStorage.getItem(STORAGE_KEY)
       if (raw) {
         const parsedRaw = JSON.parse(raw) as { schemaVersion?: number }
         const parsed = migrateWorkspaceDoc(parsedRaw)
         if (parsed) {
+          local = parsed
           setDocState(parsed)
           // IA v3: write the upgraded v2 doc back so the migration runs once.
           if (parsedRaw.schemaVersion !== parsed.schemaVersion) localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed))
@@ -97,18 +141,31 @@ export function HubWorkspaceProvider({ children, initialDoc }: { children: React
       /* ignore */
     }
     // Load canonical workspace from c1 facts-db (loop.studio_dashboards via Spec 0080) when available
-    fetch('/api/v1/studio/dashboards/hub-workspace', { cache: 'no-store' })
+    fetch(DASHBOARD_URL, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((res) => {
-        const rawPayload = res?.result?.dashboard?.payload ?? res?.dashboard?.payload
-        if (!active || !res?.available || !rawPayload) return
+        const dashboard = res?.result?.dashboard ?? res?.dashboard
+        const rawPayload = dashboard?.payload
+        if (!active || !res?.available || editedRef.current) return
+        // A change the server never accepted wins over an older server copy, and is sent again.
+        const unsaved = local ? unsavedSince() : null
+        if (local && unsaved !== null) {
+          const serverAt = Date.parse(dashboard?.updated_at ?? '')
+          if (!rawPayload || !(serverAt > unsaved)) {
+            saveToServer(local, true)
+            return
+          }
+        }
+        if (!rawPayload) return
         const decoded = decodeWorkspaceFromC1(rawPayload)
         const p = (decoded ?? rawPayload) as Record<string, unknown>
         const pages = Array.isArray(p.pages) ? p.pages : []
         const migrated = migrateWorkspaceDoc({ ...p, pages })
         if (migrated) {
           setDocState(migrated)
+          if (unsaved !== null) setSaveWarning('A newer copy saved on the server replaced changes this browser had not saved.')
           try {
+            localStorage.removeItem(UNSAVED_KEY)
             localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated))
           } catch {
             /* ignore */
@@ -121,7 +178,7 @@ export function HubWorkspaceProvider({ children, initialDoc }: { children: React
     return () => {
       active = false
     }
-  }, [])
+  }, [saveToServer])
 
   useEffect(() => {
     const root = document.documentElement
@@ -131,23 +188,20 @@ export function HubWorkspaceProvider({ children, initialDoc }: { children: React
     root.setAttribute('data-theme', isLightThemePreset(safeTheme) ? 'light' : 'dark')
   }, [doc.theme, doc.density])
 
-  const persist = useCallback((next: HubWorkspaceDoc) => {
+  const persist = useCallback((next: HubWorkspaceDoc, userEdit = true) => {
+    let keptLocally = false
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+      if (userEdit) localStorage.setItem(UNSAVED_KEY, JSON.stringify({ changedAt: Date.now() }))
+      keptLocally = true
       setSavedTick((t) => t + 1)
     } catch {
-      /* ignore */
+      /* reported by the server save below if that fails too */
     }
+    if (userEdit) editedRef.current = true
     // Primary persistence: c1 facts-db loop.studio_dashboards (Spec 0080 contract: pages[].cards <= 40, depth <= 8)
-    const c1Payload = encodeWorkspaceForC1(next)
-    fetch('/api/v1/studio/dashboards/hub-workspace', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', 'X-Central-Hub-Action': '1' },
-      body: JSON.stringify({ name: 'Central Hub Workspace', payload: c1Payload }),
-    }).catch(() => {
-      /* falls back cleanly when LOOP_ENGINE_API_URL is unset */
-    })
-  }, [])
+    saveToServer(next, keptLocally)
+  }, [saveToServer])
 
   const setDoc = useCallback(
     (updater: (prev: HubWorkspaceDoc) => HubWorkspaceDoc, opts?: { history?: boolean }) => {
@@ -158,7 +212,8 @@ export function HubWorkspaceProvider({ children, initialDoc }: { children: React
           setPast((p) => [...p.slice(-39), prev])
           setFuture([])
         }
-        persist(next)
+        // Scaffolding (`history: false`) is not a user's change, so it never outranks the server copy.
+        persist(next, opts?.history !== false)
         return next
       })
     },
@@ -367,6 +422,14 @@ export function HubWorkspaceProvider({ children, initialDoc }: { children: React
       }}
     >
       {children}
+      {saveWarning && (
+        <div className="hub-save-warning" role="status" data-testid="workspace-save-warning">
+          <span>{saveWarning}</span>
+          <button type="button" className="hub-chip-btn" onClick={() => setSaveWarning(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
     </HubWorkspaceContext.Provider>
   )
 }

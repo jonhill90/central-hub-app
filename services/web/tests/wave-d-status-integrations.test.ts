@@ -1,10 +1,12 @@
+// @vitest-environment jsdom
 // Wave D: the status badge is computed from data responses, and installing an integration unlocks its widgets.
-import { createElement } from 'react'
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { summarizeControlPipeline } from '@/components/control/NowStrip'
 import { PackModsCatalog } from '@/components/PackModsCatalog'
-import { HubWorkspaceProvider } from '@/components/studio/HubWorkspaceProvider'
+import { HubWorkspaceProvider, useHubWorkspace } from '@/components/studio/HubWorkspaceProvider'
 import { RightWidgetDrawer } from '@/components/studio/RightWidgetDrawer'
 import { DATA_SOURCE_URLS, HEALTH_URL, readConnectionStatus } from '@/lib/connection-status'
 import {
@@ -112,5 +114,178 @@ describe('installing an integration persists and unlocks its widgets', () => {
     expect(html).toMatch(/pack-install-state-alpha"[^>]*>Available to install</)
     expect(html).toContain('Installed (Uninstall)')
     expect(html).toContain('Install Integration')
+  })
+})
+
+const STORE = 'central_hub_workspace_doc_v1'
+const UNSAVED = `${STORE}_unsaved`
+
+/** The dashboard route: keeps what a PUT sends, unless told to refuse it. `holdGet` delays the read. */
+function dashboardServer() {
+  const state = {
+    payload: null as Record<string, unknown> | null,
+    updatedAt: '2000-01-01T00:00:00Z',
+    putStatus: 200 as number | 'throw',
+    puts: 0,
+    holdGet: null as Promise<void> | null,
+  }
+  vi.stubGlobal('fetch', async (_url: unknown, init?: RequestInit) => {
+    if (init?.method === 'PUT') {
+      state.puts++
+      if (state.putStatus === 'throw') throw new TypeError('network down')
+      if (state.putStatus !== 200) return Response.json({ error: 'no workbench store' }, { status: state.putStatus })
+      state.payload = JSON.parse(String(init.body)).payload
+      state.updatedAt = new Date().toISOString()
+      return Response.json({ available: true, ok: true })
+    }
+    // The answer is what the server held when asked, however late it arrives.
+    const dashboard = state.payload ? { payload: state.payload, updated_at: state.updatedAt } : null
+    await state.holdGet
+    return Response.json({ available: true, result: { dashboard } })
+  })
+  return state
+}
+
+function HomePackWidgets() {
+  const { doc } = useHubWorkspace()
+  const blocks = doc.pages.find((pg) => pg.id === 'home')!.blocks
+  const ids = blocks.filter((b) => b.props.packId).map((b) => `${b.props.packId}:${b.props.widgetId}`)
+  return createElement('output', { 'data-testid': 'home-pack-widgets' }, ids.join(','))
+}
+
+describe('clicking Install, Uninstall and Install & Add Widget', () => {
+  let host: HTMLDivElement
+  let root: Root | null = null
+
+  beforeEach(() => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    // Node 22+ has its own `localStorage` global that hides the DOM one; use jsdom's.
+    vi.stubGlobal('localStorage', (globalThis as unknown as { jsdom: { window: Window } }).jsdom.window.localStorage)
+    localStorage.clear()
+  })
+  afterEach(async () => {
+    await unmount()
+    vi.unstubAllGlobals()
+  })
+
+  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+  async function unmount() {
+    if (!root) return
+    await act(async () => root!.unmount())
+    host.remove()
+    root = null
+  }
+  /** A fresh mount is a page reload: only localStorage and the fake server carry over. */
+  async function load() {
+    await unmount()
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        createElement(HubWorkspaceProvider, {
+          children: [
+            createElement(PackModsCatalog, { key: 'catalog', initialPacks: PACKS, initialProbes: BETA_LIVE }),
+            createElement(RightWidgetDrawer, { key: 'drawer', pageId: 'home', onClose: () => {}, initialPacks: PACKS, initialProbes: BETA_LIVE }),
+            createElement(HomePackWidgets, { key: 'home' }),
+          ],
+        }),
+      )
+    })
+    await settle()
+  }
+  const find = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`)
+  const click = async (id: string) => {
+    await act(async () => find(id)!.click())
+    await settle()
+  }
+  const widgets = () => find('home-pack-widgets')!.textContent
+  const state = () => find('pack-install-state-alpha')!.textContent
+  const inSection = (id: string) => find(`drawer-integrations-${id}`)!.querySelector('[data-testid="drawer-add-pack-alpha-overview"]') !== null
+  const warning = () => find('workspace-save-warning')?.textContent ?? null
+
+  it('Install then Uninstall each survive a reload', async () => {
+    const server = dashboardServer()
+    await load()
+    await click('pack-install-alpha')
+    await load()
+    expect([state(), inSection('installed'), warning()]).toEqual(['Installed', true, null])
+    expect(server.payload!.integrations).toEqual({ alpha: true })
+
+    await click('pack-install-alpha')
+    await load()
+    expect([state(), inSection('available')]).toEqual(['Available to install', true])
+    expect(server.payload!.integrations).toEqual({ alpha: false })
+    expect(localStorage.getItem(UNSAVED)).toBeNull()
+  })
+
+  it.each([
+    ['catalog card', 'pack-add-alpha-overview'],
+    ['widget drawer', 'drawer-add-pack-alpha-overview'],
+  ])('Install & Add Widget on the %s installs, appends the widget, and both survive a reload', async (_where, button) => {
+    dashboardServer()
+    await load()
+    expect(find(button)!.textContent).toContain('Install & Add Widget')
+    expect(widgets()).toBe('')
+    await click(button)
+    expect([state(), widgets()]).toEqual(['Installed', 'alpha:overview'])
+
+    await load()
+    expect([state(), widgets()]).toEqual(['Installed', 'alpha:overview'])
+    localStorage.clear() // another browser: only the server copy
+    await load()
+    expect([state(), widgets()]).toEqual(['Installed', 'alpha:overview'])
+  })
+
+  it.each([
+    ['refused', 503 as const, 'no workbench store'],
+    ['unreachable', 'throw' as const, 'could not be reached'],
+  ])('a %s save is reported, and the older server copy does not undo the toggle on reload', async (_name, status, why) => {
+    const server = dashboardServer()
+    await load()
+    await click('pack-install-alpha')
+    await click('pack-install-alpha') // the server now holds alpha: false
+    server.putStatus = status
+    await click('pack-install-alpha')
+    expect(warning()).toContain(why)
+    expect(state()).toBe('Installed')
+
+    await load()
+    expect(state()).toBe('Installed')
+    expect(warning()).toContain(why)
+
+    server.putStatus = 200
+    await load()
+    expect([state(), warning()]).toEqual(['Installed', null])
+    expect(server.payload!.integrations).toEqual({ alpha: true })
+    expect(localStorage.getItem(UNSAVED)).toBeNull()
+  })
+
+  it('a server read that arrives after a click does not overwrite it, even once the click is saved', async () => {
+    const server = dashboardServer()
+    await load()
+    await click('pack-install-alpha')
+    await click('pack-install-alpha') // the server holds alpha: false
+    let release!: () => void
+    server.holdGet = new Promise<void>((r) => { release = r })
+    await load()
+    await click('pack-install-alpha')
+    await act(async () => release())
+    await settle()
+    expect([state(), localStorage.getItem(UNSAVED)]).toEqual(['Installed', null])
+    expect(JSON.parse(localStorage.getItem(STORE)!).integrations).toEqual({ alpha: true })
+  })
+
+  it('a server copy saved after the unsaved change wins, and says so', async () => {
+    const server = dashboardServer()
+    await load()
+    await click('pack-install-alpha') // the server holds alpha: true
+    server.putStatus = 503
+    await click('pack-install-alpha') // uninstall, not saved
+    server.updatedAt = '2999-01-01T00:00:00Z'
+    const puts = server.puts
+    await load()
+    expect(state()).toBe('Installed')
+    expect(warning()).toContain('A newer copy saved on the server replaced')
+    expect(server.puts).toBe(puts)
   })
 })

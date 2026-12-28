@@ -122,10 +122,17 @@ Integrations** and **Available Integrations (Install to Unlock)**; adding a
 widget from the second group, or from an uninstalled card, installs it first
 (**Install & Add Widget**). Uninstalling keeps widgets already placed on a page.
 
+When the server does not accept a save, a dismissible warning says so and the
+change stays in this browser, marked unsaved. On the next load it is sent again,
+unless the server copy was saved later (by this browser's clock against the
+server's), in which case the server copy wins and the warning says it replaced
+the unsaved changes. A server read that arrives after a change made on the page
+is ignored.
+
 ### Home and top bar status
 
 The badge reads **Live** only when the health route and all four data routes
-(ops brief, speedrun, decision cards, pack probe status) answer healthy;
+(ops brief, run splits, decision cards, pack probe status) answer healthy;
 **Degraded** when only some do; **Offline** when none do or the app server is
 unreachable; **Signed out** when all four refuse the session
 (`services/web/src/lib/connection-status.ts`).
@@ -148,6 +155,9 @@ unreachable; **Signed out** when all four refuse the session
   to Home only, and that the rendered catalog shows all categories, a blocks
   badge, Add Block to Room and Inspect Live on every pack card.
 - `services/web/tests/wave-d-status-integrations.test.ts` proves the status badge
-  never reads Live on a 503, an unreachable route or a refused session, and that
-  install and uninstall survive a reload and move widgets between the drawer's
-  two groups.
+  never reads Live on a 503, an unreachable route or a refused session. In a
+  simulated DOM (jsdom) with a fake dashboard route it clicks Install, Uninstall
+  and Install & Add Widget (card and drawer), and proves the choice and the
+  appended widget survive a remount, a refused or unreachable save is reported,
+  and an older or late server read does not undo the change. It does not run a
+  real browser or loop-engine.

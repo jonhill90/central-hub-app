@@ -152,8 +152,8 @@ describe('Composable Agent Profile Builder & empirical benchmark matrix (spec 00
 describe('Native Workspace Studio document tree & sync indicator (spec 0081)', () => {
   it('supports block creation, recursive column insertion, update, move, duplicate, and delete', () => {
     expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(6)
-    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['build', 'knowledge', 'operate', 'system'])
-    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => i.href)).toEqual(['/', '/chat', '/runs', '/agents'])
+    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['integrations', 'knowledge', 'system'])
+    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => i.href)).toEqual(['/', '/chat', '/screens', '/studio', '/runs', '/operations/approvals'])
     expect(DEFAULT_PAGES.map((p) => p.id)).toEqual(['home', 'studio-overview', 'studio-whiteboard'])
     expect(BLOCK_CATALOG.some((b) => b.type === 'AgentProfileBuilder')).toBe(true)
 
@@ -181,7 +181,7 @@ describe('Native Workspace Studio document tree & sync indicator (spec 0081)', (
 })
 
 describe('TinkerChat split stage and action header (spec 0081)', () => {
-  it('renders Live Stage and Focus controls, honours initialAgent, and uses zero external split dependencies', () => {
+  it('renders Stage and Focus controls, honours initialAgent, and uses zero external split dependencies', () => {
     const h = html(
       createElement(TinkerChat, {
         agents: [
@@ -194,7 +194,7 @@ describe('TinkerChat split stage and action header (spec 0081)', () => {
     )
     const code0 = src('src/components/TinkerChat.tsx')
     expect(h).toContain('tkr-chat-shell')
-    expect(h).toContain('Live Stage')
+    expect(h).toContain('Stage')
     expect(h).toContain('Focus')
     expect(h).toContain('Message Verifier…')
     // Default is Focus (full chat): no stage pane, no splitter, no noVNC placeholder; Live Stage is a 1-click toggle.

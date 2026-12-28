@@ -26,6 +26,8 @@ import {
 } from '@/lib/design-spec'
 import {
   DEFAULT_NAV_GROUPS,
+  LEGACY_V6_NAV_GROUPS,
+  LEGACY_V6_NAV_ITEMS,
   DEFAULT_NAV_ITEMS,
   DEFAULT_WORKSPACE_DOC,
   LEGACY_V5_NAV_GROUPS,
@@ -142,7 +144,7 @@ describe('10A: community theme presets with Hill90 Dark default', () => {
 
   it('paints live status dots with var(--live)', () => {
     const renderer = src('src/components/studio/HubBlockRenderer.tsx')
-    expect(renderer.match(/rounded-full bg-\[var\(--live\)\]/g)?.length).toBeGreaterThanOrEqual(2)
+    expect(renderer.match(/rounded-full bg-\[var\(--live\)\]/g)?.length).toBeGreaterThanOrEqual(1)
     expect(renderer).toContain("'bg-[var(--live)] animate-pulse'")
   })
 })
@@ -165,40 +167,26 @@ describe('2A: the 44px slim top bar', () => {
   })
 })
 
-describe('1A: four pins and the Build, Knowledge, Operate and System drawers (schemaVersion 6)', () => {
+// The 2026 overnight UX audit replaced decision 1A (four pins) with six; design-spec.json keeps the original answers.
+describe('IA v7: six pins and the Integrations, Knowledge and System drawers (schemaVersion 6)', () => {
   const group = (g: string) => DEFAULT_NAV_ITEMS.filter((i) => i.group === g).map((i) => [i.label, i.href])
 
-  it('pins Home, Chat, Runs and Agents, and fills the four drawers exactly', () => {
+  it('pins six destinations and fills the three drawers', () => {
     expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(6)
-    expect(group('core')).toEqual([['Home', '/'], ['Chat', '/chat'], ['Runs', '/runs'], ['Agents', '/agents']])
-    expect(DEFAULT_NAV_GROUPS.map((g) => [g.id, g.label, g.defaultOpen])).toEqual([['build', 'Build', false], ['knowledge', 'Knowledge', false], ['operate', 'Operate', false], ['system', 'System', false]])
-    expect(group('build')).toEqual([
-      ['Work', '/work'], ['Workflows', '/loops'], ['Studio', '/studio'], ['API & Developer', '/developer/api'],
-    ])
-    expect(group('knowledge')).toEqual([
-      ['Notebook', '/notebook'], ['Library & Context', '/knowledge/library'], ['Memories', '/knowledge/memories'], ['Dictionary', '/dictionary'], ['Fact Graph', '/facts'], ['Graphs', '/graphs'], ['Signals', '/signals'],
-    ])
-    expect(group('operate')).toEqual([
-      ['Approvals', '/operations/approvals'], ['AI Models', '/connect'], ['Agent Harnesses', '/connect/harnesses'], ['Skills & MCP', '/connect/extensions'], ['Guardrails & Vault', '/connect/guardrails'],
-    ])
-    expect(group('system')).toEqual([
-      ['Systems & Fleet', '/systems'], ['Sandboxes', '/systems/sandboxes'], ['Service Integrations', '/connect/systems'], ['Identity & SSO', '/connect/identity'], ['System Architecture', '/harness'],
-    ])
-    // W25 added Knowledge to the design spec's three drawers.
-    expect(DEFAULT_NAV_GROUPS.map((g) => g.label).filter((l) => l !== 'Knowledge')).toEqual(designShell().drawers)
-    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => i.label)).toEqual(designShell().pinned)
-    // every v5 item survives with its id and pathname (W46 added Graphs -> /loops in Knowledge)
-    expect(DEFAULT_NAV_ITEMS.filter((i) => i.id !== 'graphs').map((i) => `${i.id} ${i.href}`).sort()).toEqual(LEGACY_V5_NAV_ITEMS.map((i) => `${i.id} ${i.href}`).sort())
+    expect(group('core').map(([, href]) => href)).toEqual(['/', '/chat', '/screens', '/studio', '/runs', '/operations/approvals'])
+    expect(DEFAULT_NAV_GROUPS.map((g) => [g.id, g.defaultOpen])).toEqual([['integrations', false], ['knowledge', false], ['system', false]])
+    // every v5 item survives with its id and pathname; Graphs and Screens are the additions
+    expect(DEFAULT_NAV_ITEMS.filter((i) => i.id !== 'graphs' && i.id !== 'screens').map((i) => `${i.id} ${i.href}`).sort()).toEqual(LEGACY_V5_NAV_ITEMS.map((i) => `${i.id} ${i.href}`).sort())
   })
 
-  it('renders only the four pins open on SSR, and CI counts four', () => {
+  it('renders only the six pins open on SSR, and CI counts six', () => {
     pathname = '/'
     const shell = html(createElement(Shell, { nav: buildNav({ areas: [], rooms: [] }), children: createElement('p', null, 'ok') }))
     const side = shell.match(/<nav id="side"[\s\S]*?<\/nav>/)?.[0] ?? ''
-    expect((side.match(/<a /g) ?? []).length).toBe(4)
-    for (const label of ['Build', 'Operate', 'System']) expect(side).toContain(`>${label}</span>`)
+    expect((side.match(/<a /g) ?? []).length).toBe(6)
+    for (const label of ['Integrations', 'Knowledge', 'System']) expect(side).toContain(`>${label}</span>`)
     const ci = src('../../.github/workflows/ci.yml')
-    expect(ci).toContain('test "$n" -eq 4')
+    expect(ci).toContain('test "$n" -eq 6')
     expect(ci).toContain('Design Speedrun fnv1a-7e19f85e 1A')
   })
 
@@ -208,13 +196,13 @@ describe('1A: four pins and the Build, Knowledge, Operate and System drawers (sc
   it('upgradeV5ToV6: an untouched v5 nav becomes the v6 defaults; theme, density and pages stay', () => {
     const out = upgradeV5ToV6(v5())
     expect(out.schemaVersion).toBe(6)
-    expect(out.navGroups).toEqual(DEFAULT_NAV_GROUPS)
-    expect(out.navItems).toEqual(DEFAULT_NAV_ITEMS)
+    expect(out.navGroups).toEqual(LEGACY_V6_NAV_GROUPS)
+    expect(out.navItems).toEqual(LEGACY_V6_NAV_ITEMS)
     expect(out.theme).toBe('github-dark')
     expect(out.density).toBe('compact')
     expect(out.pages).toBe(pages)
-    expect(migrateWorkspaceDoc(v5())).toEqual(out)
-    expect(migrateWorkspaceDoc(out)).toBe(out)
+    expect(migrateWorkspaceDoc(v5())).toEqual({ ...out, navGroups: DEFAULT_NAV_GROUPS, navItems: DEFAULT_NAV_ITEMS })
+    expect(upgradeV5ToV6(out)).toEqual(out)
   })
 
   it('upgradeV5ToV6: keeps edited, custom and deleted items in place, promotes untouched defaults, and is idempotent', () => {

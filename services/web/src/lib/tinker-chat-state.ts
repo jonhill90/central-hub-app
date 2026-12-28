@@ -336,7 +336,7 @@ export function makeWelcomeMessage(agentName: string, text?: string): TinkerChat
     sender: agentName,
     text:
       text ??
-      'Ready. You are in **Focus** (full chat). Turn on **Live Stage** (VNC / Terminal watch) with one click anytime, then drag the divider to size your workspace.',
+      'You are in **Focus** (full chat). Open **Stage** to see agent activity and loop runs beside the conversation.',
     ts: 'now',
     status: 'ok',
     synthetic: true,

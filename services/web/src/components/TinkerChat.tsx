@@ -12,23 +12,18 @@ import {
   ChevronUp,
   ClipboardCheck,
   Copy,
-  FileCode2,
   FolderKanban,
   GitFork,
-  Hand,
   Hash,
   MessageSquare,
   Monitor,
   PanelLeft,
-  Pause,
   Pencil,
   Pin,
   PinOff,
-  Play,
   Plus,
   Search,
   Send,
-  Terminal,
   Trash2,
   Users,
   Workflow,
@@ -55,6 +50,7 @@ import {
   JOB_POLL_MAX,
   JOB_POLL_MS,
   harnessJobPath,
+  heartbeatAge,
   pendingText,
   type JobStatus,
   type WbHarnessJob,
@@ -115,6 +111,8 @@ import { RichMessage } from './ChatWorkspace'
 import { useHubWorkspace } from './studio/HubWorkspaceProvider'
 import { TutorialHud } from './studio/TutorialHud'
 import { LiveLoopOverlay } from './LiveLoopOverlay'
+import { useHarnessWorkers } from './useHarnessWorkers'
+import { computeLiveStatus } from '@/lib/live-status'
 
 export interface ChatAgentItem {
   id: string
@@ -135,16 +133,6 @@ interface PendingHarnessJob {
   threadId: string | null
 }
 
-const DEFAULT_AGENTS: ChatAgentItem[] = [
-  { id: 'builder', name: 'Builder', role: 'Code & PR execution', model: 'claude-subscription', status: 'online' },
-  { id: 'coordinator', name: 'Coordinator', role: 'Project coordinator & room orchestration', model: 'claude-subscription', status: 'online' },
-  { id: 'operator', name: 'Operator', role: 'c1, VPS & Proxmox ops', model: 'claude-subscription', status: 'idle' },
-  { id: 'planner', name: 'Planner', role: 'Specs & task breakdown', model: 'claude-subscription', status: 'idle' },
-  { id: 'researcher', name: 'Researcher', role: 'Docs & evidence audit', model: 'claude-subscription', status: 'idle' },
-  { id: 'reviewer', name: 'Reviewer', role: 'Diff & security check', model: 'codex-plus', status: 'idle' },
-  { id: 'synthesizer', name: 'Synthesizer', role: 'Summaries & notebook', model: 'claude-subscription', status: 'idle' },
-]
-
 const FALLBACK_MODELS: Array<{ id: string; label: string }> = [
   { id: 'claude-subscription', label: 'Claude (acpx)' },
   { id: 'codex-plus', label: 'Codex Plus' },
@@ -156,28 +144,7 @@ const WRITE_HEADERS: Record<string, string> = {
   'X-Central-Hub-Action': '1',
 }
 
-function makeOfflineSandboxReply(agentName: string, modelChoice: string, text: string): string {
-  const safePrompt = text.replace(/`/g, "'").slice(0, 140)
-  return [
-    `**Local Sandbox Preview** · \`${agentName}\` (\`${modelChoice}\`)`,
-    '',
-    `Received: \`${safePrompt}${text.length > 140 ? '…' : ''}\``,
-    '',
-    '- Live turns route through `POST /api/v1/workbench/chat` on `loop-engine`.',
-    '- Multi-thread history in sandbox mode is persisted in this browser per workspace.',
-  ].join('\n')
-}
-
-export function TinkerChat({
-  agents,
-  initialAgent,
-  initialThread,
-  availableModels = [],
-  initialMessages,
-  initialPendingApprovals,
-  workspaceId,
-  liveControl,
-}: {
+interface TinkerChatProps {
   agents: ChatAgentItem[]
   initialAgent?: string
   initialThread?: string
@@ -186,9 +153,40 @@ export function TinkerChat({
   initialPendingApprovals?: readonly (PendingApprovalItem | Approval)[]
   workspaceId?: string
   liveControl: boolean
-}) {
+}
+
+function NoAgentsChat() {
+  return (
+    <div className="tkr-chat-shell" data-testid="chat-no-agents">
+      <div className="m-auto flex max-w-md flex-col items-center gap-3 p-6 text-center">
+        <strong className="text-sm">No agents connected</strong>
+        <p className="m-0 text-xs text-[var(--muted)]">Chat needs a configured agent. None were reported by the workbench.</p>
+        <div className="flex flex-wrap justify-center gap-2">
+          <Link href="/connect/systems" className="tkr-btn tkr-btn-primary">Connect an Agent</Link>
+          <Link href="/screens" className="tkr-btn">Open Live Screens</Link>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** With no real agent there is nothing to chat with, so none is invented. */
+export function TinkerChat(props: TinkerChatProps) {
+  return props.agents.length === 0 ? <NoAgentsChat /> : <TinkerChatWorkspace {...props} />
+}
+
+function TinkerChatWorkspace({
+  agents,
+  initialAgent,
+  initialThread,
+  availableModels = [],
+  initialMessages,
+  initialPendingApprovals,
+  workspaceId,
+  liveControl,
+}: TinkerChatProps) {
   const { doc } = useHubWorkspace()
-  const roster = agents.length > 0 ? agents : DEFAULT_AGENTS
+  const roster = agents
   const initialSelectedAgent =
     roster.find((a) => a.id === initialAgent) ?? roster[0]
 
@@ -196,7 +194,7 @@ export function TinkerChat({
   const [modelChoice, setModelChoice] = useState(initialSelectedAgent.model)
   const [mode, setMode] = useState<'focus' | 'stage'>('focus')
   const [mobilePane, setMobilePane] = useState<'chat' | 'stage' | 'channels'>('chat')
-  const [stageTab, setStageTab] = useState<'vnc' | 'terminal' | 'diff' | 'loop'>('vnc')
+  const [stageTab, setStageTab] = useState<'activity' | 'loop'>('activity')
   const [showThreads, setShowThreads] = useState(true)
   const [dmPickerOpen, setDmPickerOpen] = useState(false)
   const [stagePct, setStagePct] = useState(56)
@@ -207,8 +205,6 @@ export function TinkerChat({
 
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
-  const [paused, setPaused] = useState(false)
-  const [takingControl, setTakingControl] = useState(false)
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null)
 
   // Shared thread rail search / archive / inline rename / project & room modal state
@@ -1104,6 +1100,10 @@ export function TinkerChat({
     }
   }
 
+  const workers = useHarnessWorkers(liveControl)
+  const liveStatus = computeLiveStatus(workers, pendingJob !== null)
+  const noLiveAgent = liveStatus.tone === 'offline' || liveStatus.label === 'Not connected'
+
   const sendMessage = async () => {
     const text = input.trim()
     if (!text || sendInFlightRef.current || hasPendingJobRef.current || sending || pendingJob !== null || isActiveArchived) return
@@ -1328,16 +1328,15 @@ export function TinkerChat({
       return
     }
 
-    // Offline / local sandbox mode — persist full turn in workspace localStorage threads
+    // Live control is off: keep the message in this browser and say plainly that no agent received it.
     const replyMsg: TinkerChatMsg = {
-      id: `a-${Date.now()}`,
-      who: 'agent',
-      sender: originAgentName,
-      text: makeOfflineSandboxReply(originAgentName, dispatchModel, text),
+      id: `sys-${Date.now()}`,
+      who: 'system',
+      sender: 'Not connected',
+      text: 'Saved in this browser only. No agent received this message.',
       ts: nowLabel,
-      status: 'ok',
-      senderAgentId: originAgentId,
-      surface: 'agent',
+      status: 'blocked',
+      surface: 'system',
     }
     const targetId = activeLocalThread?.id ?? localThreads[0]?.id
     if (targetId) {
@@ -1404,31 +1403,14 @@ export function TinkerChat({
   const renderStage = () => (
     <div className="tkr-stage">
       <div className="tkr-stage-bar">
-        <div className="tkr-segmented tkr-stage-tabs" role="tablist" aria-label="Live stage view">
+        <div className="tkr-segmented tkr-stage-tabs" role="tablist" aria-label="Stage view">
           <button
             type="button"
-            className={`tkr-seg-btn${stageTab === 'vnc' ? ' active' : ''}`}
-            title="Desktop (VNC)"
-            aria-label="Desktop (VNC)"
-            onClick={() => setStageTab('vnc')}
+            className={`tkr-seg-btn${stageTab === 'activity' ? ' active' : ''}`}
+            title="Activity"
+            onClick={() => setStageTab('activity')}
           >
-            <Monitor size={12} /> VNC
-          </button>
-          <button
-            type="button"
-            className={`tkr-seg-btn${stageTab === 'terminal' ? ' active' : ''}`}
-            title="Terminal"
-            onClick={() => setStageTab('terminal')}
-          >
-            <Terminal size={12} /> Terminal
-          </button>
-          <button
-            type="button"
-            className={`tkr-seg-btn${stageTab === 'diff' ? ' active' : ''}`}
-            title="Diff"
-            onClick={() => setStageTab('diff')}
-          >
-            <FileCode2 size={12} /> Diff
+            <Monitor size={12} /> Activity
           </button>
           <button
             type="button"
@@ -1441,81 +1423,46 @@ export function TinkerChat({
         </div>
 
         <div className="tkr-stage-actions">
-          <span className="tkr-badge ok tkr-stage-status">
-            <span className="tkr-dot live" />
-            {paused ? 'Paused' : 'Live'}
+          <span className={`tkr-badge tkr-stage-status${liveStatus.tone === 'live' ? ' ok' : ''}`} data-testid="stage-live-status">
+            {liveStatus.tone === 'live' && <span className="tkr-dot live" />}
+            {liveStatus.label}
           </span>
-          <button type="button" className="tkr-btn tkr-stage-btn" onClick={() => setPaused(!paused)}>
-            {paused ? <Play size={12} /> : <Pause size={12} />}
-            {paused ? 'Resume' : 'Pause'}
-          </button>
-          <button
-            type="button"
-            className={`tkr-btn tkr-stage-btn${takingControl ? ' tkr-btn-primary' : ''}`}
-            onClick={() => setTakingControl(!takingControl)}
-          >
-            <Hand size={12} />
-            {takingControl ? 'Controlling' : 'Take Control'}
-          </button>
+          <Link href="/screens" className="tkr-btn tkr-stage-btn">
+            Open Live Screens
+          </Link>
         </div>
       </div>
 
       <div className="tkr-stage-viewport">
-        {stageTab === 'vnc' && (
+        {stageTab === 'activity' && (
           <div className="tkr-vnc-frame">
             <div className="tkr-vnc-chrome">
-              <span>{agent.name} · agent-box-1 · 1920×1080 · noVNC viewport</span>
-              <span>{takingControl ? 'Mouse & keyboard interactive' : 'Watch-only (sandbox preview)'}</span>
+              <span>{agent.name}</span>
+              <span>{liveStatus.label}</span>
             </div>
-            <div className="tkr-vnc-screen">
-              <div className="tkr-vnc-win">
-                <div className="tkr-vnc-win-bar">
-                  <Monitor size={12} /> Chromium — Central Hub
-                </div>
-                <div className="tkr-vnc-win-body">
-                  {`GET /api/v1/health -> 200 OK\nViewport: 1920x1080 (Central Hub Dark)\nActive surface: Desktop VNC Stage\n\n[not tested live] Wire noVNC WebSocket from\nagent-box (Xvfb + x11vnc + websockify) to\nwatch real clicks & typing here.`}
-                </div>
-              </div>
-              <div className="tkr-vnc-win">
-                <div className="tkr-vnc-win-bar">
-                  <Terminal size={12} /> zsh — {agent.id}@agent-box-1
-                </div>
-                <div className="tkr-vnc-win-body">
-                  {`$ loop-worker status\nagent-box-1: registered (claude-acpx)\npoll: HTTP 204 (idle)\n\n$ ready for task or steer from chat →`}
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {stageTab === 'terminal' && (
-          <div className="tkr-vnc-frame">
-            <div className="tkr-vnc-chrome">
-              <span>xterm.js stream · {agent.name}</span>
-              <span>connected: sandbox preview</span>
-            </div>
-            <div style={{ padding: 16, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12.5, color: 'var(--text)', lineHeight: 1.65 }}>
-              <div><span style={{ color: 'var(--accent)' }}>agent@c1</span>:~$ kubectl get pods -n central-hub-app</div>
-              <div>central-hub-app-ready   2/2   Running   0</div>
-              <div style={{ marginTop: 8 }}><span style={{ color: 'var(--accent)' }}>agent@c1</span>:~$ hub-mcp smoke</div>
-              <div>PASS healthz · PASS oauth_metadata · PASS 401 unauth · verdict: PASS</div>
-            </div>
-          </div>
-        )}
-
-        {stageTab === 'diff' && (
-          <div className="tkr-vnc-frame">
-            <div className="tkr-vnc-chrome">
-              <span>
-                Working tree diff · {pendingApprovals.length} pending approval{pendingApprovals.length === 1 ? '' : 's'}
-              </span>
-              <span>Workspace config view</span>
-            </div>
-            <div style={{ padding: 16, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12.5, lineHeight: 1.65 }}>
-              <div style={{ color: 'var(--muted)' }}>central-hub-workspace-v1.json</div>
-              <div style={{ color: 'var(--accent)' }}>+ &quot;theme&quot;: &quot;{doc.theme}&quot;,</div>
-              <div style={{ color: 'var(--accent)' }}>+ &quot;density&quot;: &quot;{doc.density}&quot;,</div>
-              <div style={{ color: 'var(--accent)' }}>+ &quot;chat&quot;: {'{'} &quot;mode&quot;: &quot;{mode}&quot;, &quot;stageTab&quot;: &quot;{stageTab}&quot; {'}'}</div>
+            <div style={{ padding: 16, fontSize: 12.5, lineHeight: 1.65 }} data-testid="stage-activity">
+              {pendingJob ? (
+                <>
+                  <div>{pendingText(pendingJob.harness, pendingJob.status, pendingJob.worker)}</div>
+                  <code>
+                    {pendingJob.jobId} · {pendingJob.status}
+                    {pendingJob.note ? ` · ${pendingJob.note}` : ''}
+                  </code>
+                </>
+              ) : workers && workers.workers.length > 0 ? (
+                <ul className="m-0 list-none p-0">
+                  {workers.workers.map((w) => (
+                    <li key={w.worker_id}>
+                      {w.display_name}: {w.state}, heartbeat {heartbeatAge(w.heartbeat_age_seconds)}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <>
+                  <div>No agent activity to show.</div>
+                  <Link href="/connect/systems">Connect an Agent</Link>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -1551,6 +1498,16 @@ export function TinkerChat({
           >
             <ArchiveRestore size={12} /> Restore
           </button>
+        </div>
+      )}
+
+      {noLiveAgent && (
+        <div className="tkr-chat-banner" role="status" data-testid="chat-no-live-agent">
+          <span>{liveStatus.label}. No agent is online.</span>
+          <span className="flex flex-wrap gap-2">
+            <Link href="/connect/systems" className="tkr-approvals-link">Connect an Agent</Link>
+            <Link href="/screens" className="tkr-approvals-link">Open Live Screens</Link>
+          </span>
         </div>
       )}
 
@@ -2062,7 +2019,7 @@ export function TinkerChat({
           </span>
           <div className="tkr-segmented tkr-chat-desktop-only" role="group" aria-label="Chat layout mode">
             <button type="button" className={`tkr-seg-btn${mode === 'stage' ? ' active' : ''}`} onClick={() => setMode('stage')}>
-              <Monitor size={13} /> Live Stage
+              <Monitor size={13} /> Stage
             </button>
             <button type="button" className={`tkr-seg-btn${mode === 'focus' ? ' active' : ''}`} onClick={() => setMode('focus')}>
               <MessageSquare size={13} /> Focus
@@ -2302,7 +2259,7 @@ export function TinkerChat({
             <div
               role="separator"
               aria-orientation="vertical"
-              aria-label="Resize live stage and chat"
+              aria-label="Resize stage and chat"
               className="tkr-splitter"
               onPointerDown={(e) => {
                 draggingRef.current = true

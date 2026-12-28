@@ -284,7 +284,7 @@ export const BLOCK_CATALOG: BlockCatalogEntry[] = [
       title: 'Workspace Overview',
       subtitle: 'Live platform status and agent coordination',
       badge: 'Command',
-      ctaLabel: 'Open Live Stage',
+      ctaLabel: 'Open Chat',
       ctaHref: '/chat',
     },
   },
@@ -311,7 +311,7 @@ export const BLOCK_CATALOG: BlockCatalogEntry[] = [
     defaultProps: {
       label: 'Platform Health',
       binding: 'systemStatus',
-      customValue: '99.9%',
+      customValue: '',
       subtitle: '',
       href: '/systems',
       style: 'card',
@@ -345,9 +345,9 @@ export const BLOCK_CATALOG: BlockCatalogEntry[] = [
     category: 'Data & BI',
     desc: 'Vertical bars or horizontal progress bars reactive to slicers',
     defaultProps: {
-      title: 'Active Services by Platform',
+      title: 'Recent Runs by Status',
       chartType: 'bars',
-      seriesCsv: 'c1:14, VPS:7, Proxmox:5, Edge:3',
+      seriesCsv: '',
     },
   },
   {
@@ -382,19 +382,19 @@ export const BLOCK_CATALOG: BlockCatalogEntry[] = [
     type: 'EscalationMeter',
     label: 'Escalation Bar',
     category: 'X-Motion & Agents',
-    desc: 'Cheap deterministic vs frontier model routing confidence bars',
+    desc: 'Which work goes to code and which to a model (unmeasured)',
     defaultProps: {
       title: 'Model Routing & Escalation',
     },
   },
   {
     type: 'LiveAgentStage',
-    label: 'Live Agent Stage',
+    label: 'Agent Watch',
     category: 'X-Motion & Agents',
-    desc: 'VNC / Terminal / Diff stream viewer',
+    desc: 'Harness worker heartbeats, with links to live screens',
     defaultProps: {
-      title: 'Live Agent Watch',
-      agentName: 'agent-box-1',
+      title: 'Agent Watch',
+      agentName: '',
     },
   },
   {
@@ -441,7 +441,7 @@ export const BLOCK_CATALOG: BlockCatalogEntry[] = [
     desc: 'Clean decision note or scratchpad card',
     defaultProps: {
       title: 'Workspace Note',
-      body: 'Every block, column, and sidebar drawer on this page is owned by Central Hub JSON — zero vendor lock-in.',
+      body: 'Every widget, column, and sidebar drawer on this page is owned by Central Hub JSON — zero vendor lock-in.',
       tone: 'neutral',
     },
   },
@@ -454,17 +454,17 @@ export const BLOCK_CATALOG: BlockCatalogEntry[] = [
   },
   {
     type: 'Speedrun',
-    label: 'Speedrun',
+    label: 'Work Progress',
     category: 'Live Features',
     desc: 'Active splits and needs-you counts from /api/v1/speedrun',
-    defaultProps: { title: 'Speedrun', colSpan: 6 },
+    defaultProps: { title: 'Work Progress', colSpan: 6 },
   },
   {
     type: 'TechTree',
-    label: 'Tech Tree',
+    label: 'Milestones',
     category: 'Live Features',
-    desc: 'Platform milestones and unlocks from /api/v1/tech-tree',
-    defaultProps: { title: 'Tech Tree', colSpan: 6 },
+    desc: 'Platform milestones from /api/v1/tech-tree',
+    defaultProps: { title: 'Milestones', colSpan: 6 },
   },
   {
     type: 'NowStrip',
@@ -867,19 +867,57 @@ export const LEGACY_V5_NAV_ITEMS: HubNavItem[] = [
 ]
 
 /**
- * IA v6 (schemaVersion 6, design spec fnv1a-7e19f85e 1A): four pinned core links (Home, Chat, Runs, Agents) that render
- * open on SSR, and four collapsible drawers, Build, Knowledge, Operate and System (W25 gave the knowledge pages their
- * own drawer again). Every item keeps its v5 id and unique pathname.
+ * IA v7 (still schemaVersion 6): six pinned destinations that render open on SSR, and three drawers, Integrations,
+ * Knowledge and System. Every route keeps its v6 id and unique pathname; `/screens` is new.
  * `Preferences` (`/profile`) stays in the top-right avatar menu.
  */
 export const DEFAULT_NAV_GROUPS: HubNavGroup[] = [
+  { id: 'integrations', label: 'Integrations', icon: 'plug', defaultOpen: false },
+  { id: 'knowledge', label: 'Knowledge', icon: 'book', defaultOpen: false },
+  { id: 'system', label: 'System', icon: 'server', defaultOpen: false },
+]
+
+export const DEFAULT_NAV_ITEMS: HubNavItem[] = [
+  { id: 'home', label: 'Home', href: '/', icon: 'home', group: 'core', pageId: 'home' },
+  { id: 'chat', label: 'Chat', href: '/chat', icon: 'chat', group: 'core' },
+  { id: 'screens', label: 'Screens', href: '/screens', icon: 'monitor', group: 'core' },
+  { id: 'dashboards', label: 'Studio', href: '/studio', icon: 'dashboard', group: 'core', pageId: 'studio-overview' },
+  { id: 'runs', label: 'Runs', href: '/runs', icon: 'activity', group: 'core' },
+  { id: 'approvals', label: 'Approvals', href: '/operations/approvals', icon: 'bell', group: 'core' },
+
+  { id: 'connect-sys', label: 'Service Integrations', href: '/connect/systems', icon: 'plug', group: 'integrations' },
+  { id: 'connect-harnesses', label: 'Agent Harnesses', href: '/connect/harnesses', icon: 'terminal', group: 'integrations' },
+  { id: 'connect-ai', label: 'AI Models', href: '/connect', icon: 'cpu', group: 'integrations' },
+  { id: 'connect-ext', label: 'Skills & MCP', href: '/connect/extensions', icon: 'sparkles', group: 'integrations' },
+  { id: 'connect-grd', label: 'Guardrails & Vault', href: '/connect/guardrails', icon: 'lock', group: 'integrations' },
+
+  { id: 'notebook', label: 'Notebook', href: '/notebook', icon: 'book', group: 'knowledge' },
+  { id: 'library', label: 'Library & Context', href: '/knowledge/library', icon: 'database', group: 'knowledge' },
+  { id: 'memories', label: 'Memories', href: '/knowledge/memories', icon: 'sparkles', group: 'knowledge' },
+  { id: 'dictionary', label: 'Dictionary', href: '/dictionary', icon: 'booka', group: 'knowledge' },
+  { id: 'facts', label: 'Fact Graph', href: '/facts', icon: 'waypoints', group: 'knowledge' },
+  { id: 'graphs', label: 'Graphs', href: '/graphs', icon: 'workflow', group: 'knowledge' },
+  { id: 'signals', label: 'Signals', href: '/signals', icon: 'radar', group: 'knowledge' },
+
+  { id: 'systems', label: 'Systems & Fleet', href: '/systems', icon: 'server', group: 'system' },
+  { id: 'sandboxes', label: 'Sandboxes', href: '/systems/sandboxes', icon: 'monitor', group: 'system' },
+  { id: 'agents', label: 'Agents', href: '/agents', icon: 'bot', group: 'system' },
+  { id: 'tasks', label: 'Work', href: '/work', icon: 'tasks', group: 'system' },
+  { id: 'loops', label: 'Workflows', href: '/loops', icon: 'workflow', group: 'system' },
+  { id: 'developer-api', label: 'API & Developer', href: '/developer/api', icon: 'code', group: 'system' },
+  { id: 'connect-id', label: 'Identity & SSO', href: '/connect/identity', icon: 'shield', group: 'system' },
+  { id: 'architecture', label: 'System Architecture', href: '/harness', icon: 'layers', group: 'system' },
+]
+
+/** The first schemaVersion 6 defaults, frozen: used only to tell an untouched nav from a customized one. */
+export const LEGACY_V6_NAV_GROUPS: HubNavGroup[] = [
   { id: 'build', label: 'Build', icon: 'hammer', defaultOpen: false },
   { id: 'knowledge', label: 'Knowledge', icon: 'book', defaultOpen: false },
   { id: 'operate', label: 'Operate', icon: 'activity', defaultOpen: false },
   { id: 'system', label: 'System', icon: 'server', defaultOpen: false },
 ]
 
-export const DEFAULT_NAV_ITEMS: HubNavItem[] = [
+export const LEGACY_V6_NAV_ITEMS: HubNavItem[] = [
   { id: 'home', label: 'Home', href: '/', icon: 'home', group: 'core', pageId: 'home' },
   { id: 'chat', label: 'Chat', href: '/chat', icon: 'chat', group: 'core' },
   { id: 'runs', label: 'Runs', href: '/runs', icon: 'activity', group: 'core' },
@@ -1031,7 +1069,7 @@ export const DEFAULT_PAGES: HubPageDoc[] = [
           title: 'Home',
           subtitle: 'Central Hub Control Plane · c1 · VPS · Lab',
           badge: 'Command',
-          ctaLabel: 'Open Live Stage',
+          ctaLabel: 'Open Chat',
           ctaHref: '/chat',
         },
       },
@@ -1092,10 +1130,10 @@ export const DEFAULT_PAGES: HubPageDoc[] = [
         slots: [
           [
             { id: 'so-tbl', type: 'DataTable', props: { title: 'Infrastructure Inventory', source: 'infra', showSearch: 'yes' } },
-            { id: 'so-stage', type: 'LiveAgentStage', props: { title: 'Live Agent Watch', agentName: 'agent-box-1' } },
+            { id: 'so-stage', type: 'LiveAgentStage', props: { title: 'Agent Watch', agentName: '' } },
           ],
           [
-            { id: 'so-chart', type: 'MetricChart', props: { title: 'Active Services by Platform', chartType: 'bars', seriesCsv: 'c1:14, VPS:7, Proxmox:5, Edge:3' } },
+            { id: 'so-chart', type: 'MetricChart', props: { title: 'Recent Runs by Status', chartType: 'bars', seriesCsv: '' } },
             { id: 'so-verify', type: 'VerifiedStamp', props: { title: 'Done Gate & Proof Checks' } },
             { id: 'so-esc', type: 'EscalationMeter', props: { title: 'Model Routing & Escalation' } },
           ],
@@ -1130,7 +1168,7 @@ export const DEFAULT_PAGES: HubPageDoc[] = [
         type: 'MarkdownNote',
         props: {
           title: 'Self-Editable Platform (Zero Lock-In)',
-          body: 'Click "Studio" in the top bar on any page to rearrange blocks, nest columns, add widgets, or reshape your entire sidebar navigation — all stored as clean Central Hub JSON.',
+          body: 'Click "Studio" in the top bar on any page to rearrange widgets, nest columns, add widgets, or reshape your entire sidebar navigation — all stored as clean Central Hub JSON.',
           tone: 'info',
         },
       },
@@ -1820,16 +1858,16 @@ export function upgradeV5ToV6(raw: Omit<Partial<HubWorkspaceDoc>, 'schemaVersion
   const base = { ...raw, schemaVersion: 6 as const } as HubWorkspaceDoc
 
   if (sameJson(groups, LEGACY_V5_NAV_GROUPS) && sameJson(items, LEGACY_V5_NAV_ITEMS)) {
-    return { ...base, navGroups: DEFAULT_NAV_GROUPS, navItems: DEFAULT_NAV_ITEMS }
+    return { ...base, navGroups: LEGACY_V6_NAV_GROUPS, navItems: LEGACY_V6_NAV_ITEMS }
   }
 
   const legacyById = new Map(LEGACY_V5_NAV_ITEMS.map((i) => [i.id, i]))
-  const v6Order = new Map(DEFAULT_NAV_ITEMS.map((i, n) => [i.id, n]))
+  const v6Order = new Map(LEGACY_V6_NAV_ITEMS.map((i, n) => [i.id, n]))
   const promotedSlots: number[] = []
   const promoted: HubNavItem[] = []
   const kept: HubNavItem[] = items.map((item, n) => {
     const legacy = legacyById.get(item.id)
-    const next = legacy && sameJson(item, legacy) ? DEFAULT_NAV_ITEMS[v6Order.get(item.id) ?? -1] : undefined
+    const next = legacy && sameJson(item, legacy) ? LEGACY_V6_NAV_ITEMS[v6Order.get(item.id) ?? -1] : undefined
     if (!next) return item
     promotedSlots.push(n)
     promoted.push(next)
@@ -1846,11 +1884,11 @@ export function upgradeV5ToV6(raw: Omit<Partial<HubWorkspaceDoc>, 'schemaVersion
     const legacy = legacyGroupById.get(g.id)
     return !(legacy && sameJson(g, legacy) && !usedGroups.has(g.id))
   })
-  const added = DEFAULT_NAV_GROUPS.filter((g) => usedGroups.has(g.id) && !retained.some((r) => r.id === g.id))
+  const added = LEGACY_V6_NAV_GROUPS.filter((g) => usedGroups.has(g.id) && !retained.some((r) => r.id === g.id))
   // The v6 drawers lead in their default order; every other drawer keeps its stored order after them (the sort is stable).
   const rank = (id: string) => {
-    const n = DEFAULT_NAV_GROUPS.findIndex((g) => g.id === id)
-    return n === -1 ? DEFAULT_NAV_GROUPS.length : n
+    const n = LEGACY_V6_NAV_GROUPS.findIndex((g) => g.id === id)
+    return n === -1 ? LEGACY_V6_NAV_GROUPS.length : n
   }
   const navGroups = [...retained, ...added].sort((a, b) => rank(a.id) - rank(b.id))
   return { ...base, navGroups, navItems: kept }
@@ -1866,7 +1904,7 @@ function addKnowledgeDrawer(doc: HubWorkspaceDoc): HubWorkspaceDoc {
   if (doc.navGroups.some((g) => g.id === 'knowledge')) return doc
   let moved = false
   const navItems = doc.navItems.map((item) => {
-    const next = DEFAULT_NAV_ITEMS.find((d) => d.id === item.id && d.group === 'knowledge')
+    const next = LEGACY_V6_NAV_ITEMS.find((d) => d.id === item.id && d.group === 'knowledge')
     if (!next || !sameJson(item, { ...next, group: 'build' })) return item
     moved = true
     return next
@@ -1874,7 +1912,7 @@ function addKnowledgeDrawer(doc: HubWorkspaceDoc): HubWorkspaceDoc {
   if (!moved) return doc
   const navGroups = [...doc.navGroups]
   const buildAt = navGroups.findIndex((g) => g.id === 'build')
-  navGroups.splice(buildAt < 0 ? navGroups.length : buildAt + 1, 0, DEFAULT_NAV_GROUPS.find((g) => g.id === 'knowledge')!)
+  navGroups.splice(buildAt < 0 ? navGroups.length : buildAt + 1, 0, LEGACY_V6_NAV_GROUPS.find((g) => g.id === 'knowledge')!)
   return { ...doc, navGroups, navItems }
 }
 
@@ -1891,6 +1929,12 @@ function addKnowledgeDrawer(doc: HubWorkspaceDoc): HubWorkspaceDoc {
  *   and adds `developer-api`; customized items are never changed. Pages, theme, and density are never touched.
  *   Returns null when the input is not a v1..v6 doc with pages.
  */
+/** An untouched v6 nav moves to the current tree; a nav the user changed is returned as stored. */
+function refreshUntouchedNav(doc: HubWorkspaceDoc): HubWorkspaceDoc {
+  if (!sameJson(doc.navGroups, LEGACY_V6_NAV_GROUPS) || !sameJson(doc.navItems, LEGACY_V6_NAV_ITEMS)) return doc
+  return { ...doc, navGroups: DEFAULT_NAV_GROUPS, navItems: DEFAULT_NAV_ITEMS }
+}
+
 export function migrateWorkspaceDoc(input: unknown): HubWorkspaceDoc | null {
   if (!input || typeof input !== 'object') return null
   let raw = input as Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { schemaVersion?: number }
@@ -1898,7 +1942,7 @@ export function migrateWorkspaceDoc(input: unknown): HubWorkspaceDoc | null {
   const v = raw.schemaVersion
   if (v !== 1 && v !== 2 && v !== 3 && v !== 4 && v !== 5 && v !== 6) return null
   if (!Array.isArray(raw.pages) || raw.pages.length === 0) return null
-  if (v === 6) return addKnowledgeDrawer(raw as HubWorkspaceDoc)
+  if (v === 6) return refreshUntouchedNav(addKnowledgeDrawer(raw as HubWorkspaceDoc))
 
   type WithPages = Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { pages: HubPageDoc[] }
   let doc = raw as WithPages
@@ -1906,7 +1950,7 @@ export function migrateWorkspaceDoc(input: unknown): HubWorkspaceDoc | null {
   if (v <= 2) doc = upgradeV2ToV3(doc) as WithPages
   if (v <= 3) doc = upgradeV3ToV4(doc) as WithPages
   if (v <= 4) doc = upgradeV4ToV5(doc) as WithPages
-  return upgradeV5ToV6(doc)
+  return refreshUntouchedNav(upgradeV5ToV6(doc))
 }
 
 /* ============================================================================

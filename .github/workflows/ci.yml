@@ -411,7 +411,9 @@ jobs:
           # Studio; Knowledge moved into its own collapsed Knowledge drawer), so <nav id="side">...</nav> holds five links.
           # Design Speedrun fnv1a-7e19f85e 1A (schemaVersion 6): four pinned core links open on SSR (Home, Chat, Runs,
           # Agents); Work and Studio moved into the collapsed Build drawer, so <nav id="side">...</nav> holds four links.
-          test "$n" -eq 4
+          # IA v7: six pinned links open on SSR (Home, Chat, Screens, Studio, Runs, Approvals); Agents moved into the
+          # collapsed System drawer, so <nav id="side">...</nav> holds six links.
+          test "$n" -eq 6
   image:
     needs: changes
     if: needs.changes.outputs.web == 'true'

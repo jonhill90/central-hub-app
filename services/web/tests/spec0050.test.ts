@@ -164,8 +164,8 @@ describe('the visual dictionary (spec 0050)', () => {
     const nav = buildNav(loadCatalog('catalog'))
     expect(nav.sections.find((s) => s.id === 'knowledge')!.links.map((l) => l.href)).toContain('/dictionary')
     expect(filterLinks(flattenNav(nav), 'dict').map((l) => l.href)).toEqual(['/dictionary'])
-    // Design spec fnv1a-7e19f85e 1A: CleanSidebarNav renders the four pinned core links open on SSR (drawers collapsed).
-    expect(readFileSync('../../.github/workflows/ci.yml', 'utf8')).toContain('test "$n" -eq 4')
+    // Design spec fnv1a-7e19f85e 1A: CleanSidebarNav renders the six pinned core links open on SSR (drawers collapsed).
+    expect(readFileSync('../../.github/workflows/ci.yml', 'utf8')).toContain('test "$n" -eq 6')
   })
 })
 

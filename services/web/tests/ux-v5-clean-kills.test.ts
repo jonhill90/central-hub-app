@@ -47,9 +47,9 @@ describe('the avatar menu holds Preferences, a theme switch and sign out', () =>
 })
 
 describe('IA v5 -> v6 navigation: Preferences stays out of the drawers, API & Developer keeps its own home', () => {
-  it('has no profile item; API & Developer lives in Build and System Architecture in System', () => {
+  it('has no profile item; API & Developer and System Architecture in System', () => {
     expect(DEFAULT_NAV_ITEMS.some((i) => i.id === 'profile')).toBe(false)
-    expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'developer-api')).toMatchObject({ href: '/developer/api', group: 'build' })
+    expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'developer-api')).toMatchObject({ href: '/developer/api', group: 'system' })
     expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'architecture')).toMatchObject({ href: '/harness', group: 'system' })
     expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'loops')?.label).toBe('Workflows')
     expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(6)

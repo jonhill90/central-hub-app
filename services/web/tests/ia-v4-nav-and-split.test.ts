@@ -156,28 +156,29 @@ const LIVE_HARNESS: HarnessView = {
   },
 }
 
-describe('IA v6 schemaVersion 6 sidebar, SSR_SIDE_LINKS=4, and 1:1 nav.ts sync', () => {
-  it('defines 4 pinned core links, 4 default-closed drawers, and 24 unique pathnames with zero query strings', () => {
+describe('IA v6 schemaVersion 6 sidebar, SSR_SIDE_LINKS=6, and 1:1 nav.ts sync', () => {
+  it('defines 6 pinned core links, 3 default-closed drawers, and 26 unique pathnames with zero query strings', () => {
     expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(6)
 
     const core = DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core')
     expect(core.map((i) => [i.label, i.href])).toEqual([
       ['Home', '/'],
       ['Chat', '/chat'],
+      ['Screens', '/screens'],
+      ['Studio', '/studio'],
       ['Runs', '/runs'],
-      ['Agents', '/agents'],
+      ['Approvals', '/operations/approvals'],
     ])
 
     expect(DEFAULT_NAV_GROUPS).toEqual([
-      { id: 'build', label: 'Build', icon: 'hammer', defaultOpen: false },
+      { id: 'integrations', label: 'Integrations', icon: 'plug', defaultOpen: false },
       { id: 'knowledge', label: 'Knowledge', icon: 'book', defaultOpen: false },
-      { id: 'operate', label: 'Operate', icon: 'activity', defaultOpen: false },
       { id: 'system', label: 'System', icon: 'server', defaultOpen: false },
     ])
 
-    expect(DEFAULT_NAV_ITEMS).toHaveLength(25)
+    expect(DEFAULT_NAV_ITEMS).toHaveLength(26)
     const hrefs = DEFAULT_NAV_ITEMS.map((i) => i.href)
-    expect(new Set(hrefs).size).toBe(25)
+    expect(new Set(hrefs).size).toBe(26)
     for (const h of hrefs) {
       expect(h, `${h} must be a pure pathname`).not.toContain('?')
       expect(h, `${h} must not contain a hash`).not.toContain('#')
@@ -188,20 +189,19 @@ describe('IA v6 schemaVersion 6 sidebar, SSR_SIDE_LINKS=4, and 1:1 nav.ts sync',
       expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, item.href)?.id).toBe(item.id)
     }
 
-    // SSR <nav id="side"> keeps exact 4 pinned core links when drawers are closed (CI SSR_SIDE_LINKS=4 gate)
+    // SSR <nav id="side"> keeps the 6 pinned core links when drawers are closed (CI gate)
     pathname = '/'
     const shellHtml = html(createElement(Shell, { nav: buildNav(loadCatalog('catalog')), children: createElement('p', null, 'ok') }))
     const sideHtml = shellHtml.match(/<nav id="side"[\s\S]*?<\/nav>/)?.[0] ?? ''
-    expect((sideHtml.match(/<a /g) ?? []).length).toBe(4)
+    expect((sideHtml.match(/<a /g) ?? []).length).toBe(6)
   })
 
   it('syncs src/lib/nav.ts labels, groups, and longest-prefix currentLink 1:1 with v6 DEFAULT_NAV_ITEMS', () => {
     const nav = buildNav(loadCatalog('catalog'))
     expect(nav.sections.map((s) => [s.id, s.label])).toEqual([
       ['core', 'Core'],
-      ['build', 'Build'],
+      ['integrations', 'Integrations'],
       ['knowledge', 'Knowledge'],
-      ['operate', 'Operate'],
       ['system', 'System'],
     ])
 

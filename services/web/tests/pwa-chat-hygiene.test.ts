@@ -329,22 +329,16 @@ describe('TinkerChat SSR surface badges and honest inline pending approvals', ()
 })
 
 describe('Audit #9 UI hygiene: Connect nav completeness, neutral badges, Studio route target & guardrails', () => {
-  it('includes AI tooling and Approvals in the Operate drawer, and Service Integrations and Identity & SSO in System, with unique pathnames (IA v6)', () => {
-    const operateItems = DEFAULT_NAV_ITEMS.filter((i) => i.group === 'operate')
-    expect(operateItems.map((i) => i.href)).toEqual([
-      '/operations/approvals',
-      '/connect',
+  it('includes AI tooling in Integrations, pins Approvals, and keeps Identity & SSO in System (IA v7)', () => {
+    const integrations = DEFAULT_NAV_ITEMS.filter((i) => i.group === 'integrations')
+    expect(integrations.map((i) => i.href)).toEqual([
+      '/connect/systems',
       '/connect/harnesses',
+      '/connect',
       '/connect/extensions',
       '/connect/guardrails',
     ])
-    expect(operateItems.find((i) => i.href === '/connect')?.label).toBe('AI Models')
-    expect(operateItems.find((i) => i.href === '/connect/harnesses')?.label).toBe('Agent Harnesses')
-    expect(operateItems.find((i) => i.href === '/connect/extensions')?.label).toBe('Skills & MCP')
-    expect(operateItems.find((i) => i.href === '/connect/guardrails')?.label).toBe('Guardrails & Vault')
-    expect(operateItems.find((i) => i.href === '/operations/approvals')?.label).toBe('Approvals')
-    expect(DEFAULT_NAV_ITEMS.find((i) => i.href === '/systems/sandboxes' && i.group === 'system')?.label).toBe('Sandboxes')
-    expect(DEFAULT_NAV_ITEMS.find((i) => i.href === '/connect/systems' && i.group === 'system')?.label).toBe('Service Integrations')
+    expect(DEFAULT_NAV_ITEMS.find((i) => i.href === '/operations/approvals')).toMatchObject({ label: 'Approvals', group: 'core' })
     expect(DEFAULT_NAV_ITEMS.find((i) => i.href === '/connect/identity' && i.group === 'system')?.label).toBe('Identity & SSO')
 
     for (const item of DEFAULT_NAV_ITEMS) {
@@ -363,11 +357,11 @@ describe('Audit #9 UI hygiene: Connect nav completeness, neutral badges, Studio 
     expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/runs/run-99')?.href).toBe('/runs')
   })
 
-  it('IA v6: the Build and Knowledge drawer items carry valid icons and the core is the four pins', () => {
-    const build = DEFAULT_NAV_ITEMS.filter((i) => i.group === 'build' || i.group === 'knowledge')
-    expect(build.map((i) => i.href)).toEqual(['/work', '/loops', '/studio', '/developer/api', '/notebook', '/knowledge/library', '/knowledge/memories', '/dictionary', '/facts', '/graphs', '/signals'])
+  it('IA v7: the Knowledge drawer items carry valid icons and the core is the six pins', () => {
+    const build = DEFAULT_NAV_ITEMS.filter((i) => i.group === 'knowledge')
+    expect(build.map((i) => i.href)).toEqual(['/notebook', '/knowledge/library', '/knowledge/memories', '/dictionary', '/facts', '/graphs', '/signals'])
     for (const item of build) expect(HUB_ICONS[item.icon], item.icon).toBeDefined()
-    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => i.href)).toEqual(['/', '/chat', '/runs', '/agents'])
+    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => i.href)).toEqual(['/', '/chat', '/screens', '/studio', '/runs', '/operations/approvals'])
     expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/knowledge/memories')?.label).toBe('Memories')
   })
 

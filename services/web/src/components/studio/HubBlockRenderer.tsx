@@ -14,13 +14,11 @@ import {
   Download,
   Eraser,
   Filter,
-  GitCompare,
   GripVertical,
   Layers,
   ListChecks,
   MessageSquare,
   Minus,
-  Monitor,
   MoveUpRight,
   PenTool,
   Plus,
@@ -68,6 +66,9 @@ import {
   type DrawTool,
   type StrokeSize,
 } from '@/lib/studio-widget-helpers'
+import { heartbeatAge } from '@/lib/acpx'
+import { computeLiveStatus } from '@/lib/live-status'
+import { useHarnessWorkers } from '../useHarnessWorkers'
 import { useHubWorkspace } from './HubWorkspaceProvider'
 import { AgentSheetForge } from './AgentSheetForge'
 import { PackWidgetBlock } from './PackWidgetBlock'
@@ -823,15 +824,6 @@ function NightShiftGridWidget({
                   </span>
                 )}
                 <div className="truncate font-mono text-[11px] font-medium text-[var(--text)]">{slot.name}</div>
-                <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-[var(--border)]">
-                  <div
-                    className="h-full rounded-full transition-all duration-500"
-                    style={{
-                      width: slot.done || slot.failed ? '100%' : slot.running ? '62%' : '0%',
-                      background: slot.failed ? 'var(--danger)' : slot.running ? 'var(--info)' : 'var(--accent)',
-                    }}
-                  />
-                </div>
                 <div className="mt-1 text-[10px] font-mono text-[var(--muted)]">{slot.status}</div>
               </div>
             )
@@ -1321,9 +1313,24 @@ function DataTableWidget({
   )
 }
 
-function MetricChartWidget({ title, chartType, seriesCsv }: { title: string; chartType: string; seriesCsv: string }) {
+/** The typed series old workspaces shipped with. It was never measured, so it is read as "no series". */
+const LEGACY_FAKE_SERIES = 'c1:14, VPS:7, Proxmox:5, Edge:3'
+
+function MetricChartWidget({ title: rawTitle, chartType, seriesCsv: rawCsv, liveData }: { title: string; chartType: string; seriesCsv: string; liveData: TinkerLiveData }) {
   const { filters } = useHubWorkspace()
   const active = useMemo(() => hasActiveFilters(filters), [filters])
+
+  const fromRuns = !rawCsv.trim() || rawCsv === LEGACY_FAKE_SERIES
+  const title = rawCsv === LEGACY_FAKE_SERIES && rawTitle === 'Active Services by Platform' ? 'Recent Runs by Status' : rawTitle
+  const seriesCsv = useMemo(() => {
+    if (!fromRuns) return rawCsv
+    const counts = new Map<string, number>()
+    for (const run of liveData.recentRuns) {
+      const key = run.status.replace(/[,:]/g, ' ')
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+    }
+    return [...counts].map(([label, n]) => `${label}:${n}`).join(',')
+  }, [fromRuns, rawCsv, liveData.recentRuns])
 
   const items = useMemo(() => {
     const parsed = seriesCsv
@@ -1347,12 +1354,19 @@ function MetricChartWidget({ title, chartType, seriesCsv }: { title: string; cha
           <BarChart3 size={14} className="text-[var(--accent)]" />
           {title}
         </span>
-        <span className="text-[11px] text-[var(--muted)]">{items.length} series</span>
+        <span className="text-[11px] text-[var(--muted)]">{fromRuns ? 'From recent runs' : 'Typed values'}</span>
       </div>
       <div className="p-4">
         {items.length === 0 ? (
           <div className="text-xs text-[var(--muted)]">
-            {active ? 'No series match active slicer filters.' : 'Unmeasured — no live series configured.'}
+            {active ? (
+              'No series match active slicer filters.'
+            ) : (
+              <>
+                Waiting for live probe. No recent runs.{' '}
+                <Link href="/connect/systems" className="text-[var(--accent)]">Connect a system</Link>
+              </>
+            )}
           </div>
         ) : chartType === 'progress' ? (
           <div className="flex flex-col gap-3">
@@ -1390,53 +1404,34 @@ function MetricChartWidget({ title, chartType, seriesCsv }: { title: string; cha
 }
 
 function LiveStageWidget({ title, agentName }: { title: string; agentName: string }) {
-  const [tab, setTab] = useState<'vnc' | 'terminal' | 'diff'>('vnc')
+  const workers = useHarnessWorkers(true)
+  const status = computeLiveStatus(workers)
   return (
     <div className="hub-card overflow-hidden">
       <div className="hub-card-head">
         <span className="hub-card-title">
-          <span className="h-2 w-2 rounded-full bg-[var(--live)]" />
+          <span className={`h-2 w-2 rounded-full ${status.tone === 'live' ? 'bg-[var(--live)]' : 'bg-[var(--muted)]'}`} />
           {title}
-          <span className="hub-count-badge">{agentName}</span>
+          {agentName && <span className="hub-count-badge">{agentName}</span>}
         </span>
-        <div className="flex flex-wrap items-center gap-1">
-          {(
-            [
-              { id: 'vnc', label: 'VNC', Icon: Monitor },
-              { id: 'terminal', label: 'Terminal', Icon: Terminal },
-              { id: 'diff', label: 'Diff', Icon: GitCompare },
-            ] as const
-          ).map(({ id, label, Icon }) => (
-            <button key={id} type="button" onClick={() => setTab(id)} className={`hub-chip-btn ${tab === id ? 'active' : ''}`}>
-              <Icon size={12} /> {label}
-            </button>
-          ))}
-          <Link href="/chat" className="ml-1.5 text-[11px] font-medium text-[var(--accent)] no-underline hover:underline">
-            Full stage →
-          </Link>
-        </div>
+        <span className="font-mono text-[11px] text-[var(--muted)]" data-testid="live-stage-status">{status.label}</span>
       </div>
-      <div className="bg-[var(--bg-subtle)] p-4 font-mono text-xs leading-relaxed text-[var(--muted)]">
-        {tab === 'vnc' && (
-          <>
-            <div className="text-[var(--accent)]">● STREAM READY · {agentName} · Desktop VNC Stage</div>
-            <div className="mt-1">$ waiting for active sandbox desktop or live agent session…</div>
-            <div>$ open Chat &amp; Live Stage to watch and steer side-by-side</div>
-          </>
+      <div className="flex flex-col gap-2 p-4 text-xs text-[var(--muted)]">
+        {workers && workers.workers.length > 0 ? (
+          <ul className="m-0 list-none p-0">
+            {workers.workers.map((w) => (
+              <li key={w.worker_id}>
+                {w.display_name}: {w.state}, heartbeat {heartbeatAge(w.heartbeat_age_seconds)}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <div>{workers === undefined ? 'Waiting for live probe…' : 'Not connected. No worker has reported.'}</div>
         )}
-        {tab === 'terminal' && (
-          <>
-            <div className="text-[var(--info)]">● PTY STANDBY · {agentName}</div>
-            <div className="mt-1">Live host and service status load from /api/v1/trust/ledger and /systems.</div>
-            <div>Open /screens to attach a live terminal session.</div>
-          </>
-        )}
-        {tab === 'diff' && (
-          <>
-            <div className="text-[var(--warn)]">● DIFF STREAM · no unreviewed hunks</div>
-            <div className="mt-1">Active PR diffs and verifier receipts stream here during loop runs.</div>
-          </>
-        )}
+        <div className="flex flex-wrap gap-3">
+          <Link href="/connect/systems" className="text-[var(--accent)] no-underline hover:underline">Connect an Agent</Link>
+          <Link href="/screens" className="text-[var(--accent)] no-underline hover:underline">Open Live Screens</Link>
+        </div>
       </div>
     </div>
   )
@@ -1480,12 +1475,12 @@ function ColumnBlockPicker({
         onClick={() => setOpen((prev) => !prev)}
         className="hub-slot-add"
       >
-        <Plus size={12} /> Add block to Col {colIndex + 1}
+        <Plus size={12} /> Add widget to Col {colIndex + 1}
       </button>
       {open && (
         <div
           role="menu"
-          aria-label={`Choose block for column ${colIndex + 1}`}
+          aria-label={`Choose widget for column ${colIndex + 1}`}
           data-testid={`col-block-picker-${colIndex}`}
           className="hub-col-picker"
         >
@@ -1493,7 +1488,7 @@ function ColumnBlockPicker({
             <span>Add to Col {colIndex + 1}</span>
             <button
               type="button"
-              aria-label="Close block picker"
+              aria-label="Close widget picker"
               onClick={() => setOpen(false)}
               className="hub-icon-btn"
             >
@@ -1614,8 +1609,8 @@ export function HubBlockRenderer({
           tabIndex={0}
           draggable
           data-studio-drag-handle={block.id}
-          title={`Drag ${block.type} block`}
-          aria-label={`Drag ${block.type} block (or use ArrowUp and ArrowDown to reorder)`}
+          title={`Drag ${block.type} widget`}
+          aria-label={`Drag ${block.type} widget (or use ArrowUp and ArrowDown to reorder)`}
           onClick={(e) => {
             e.stopPropagation()
             edit.onSelect(block.id)
@@ -1882,7 +1877,7 @@ export function HubBlockRenderer({
                     : '—'
                   : binding === 'loopCount'
                     ? String(liveData.loopCount)
-                    : String(p.customValue || '0')
+                    : String(p.customValue || 'Not measured')
 
       const sub =
         String(p.subtitle || '') ||
@@ -1955,6 +1950,7 @@ export function HubBlockRenderer({
           title={String(p.title || 'Metrics')}
           chartType={String(p.chartType || 'bars')}
           seriesCsv={String(p.seriesCsv || '')}
+          liveData={liveData}
         />,
       )
 
@@ -1977,7 +1973,7 @@ export function HubBlockRenderer({
       return wrap(<EscalationMeterWidget title={String(p.title || 'Model Routing & Escalation')} />)
 
     case 'LiveAgentStage':
-      return wrap(<LiveStageWidget title={String(p.title || 'Live Agent Watch')} agentName={String(p.agentName || 'agent-box-1')} />)
+      return wrap(<LiveStageWidget title={String(p.title || 'Agent Watch')} agentName={p.agentName === 'agent-box-1' ? '' : String(p.agentName || '')} />)
 
     case 'AgentRoster':
       return wrap(
@@ -2127,10 +2123,10 @@ export function HubBlockRenderer({
       return wrap(<OpsBriefWidget title={String(p.title || 'Ops Brief')} />)
 
     case 'Speedrun':
-      return wrap(<SpeedrunWidget title={String(p.title || 'Speedrun')} />)
+      return wrap(<SpeedrunWidget title={String(p.title || 'Work Progress')} />)
 
     case 'TechTree':
-      return wrap(<TechTreeWidget title={String(p.title || 'Tech Tree')} />)
+      return wrap(<TechTreeWidget title={String(p.title || 'Milestones')} />)
 
     case 'NowStrip':
       return wrap(<NowStripWidget />)

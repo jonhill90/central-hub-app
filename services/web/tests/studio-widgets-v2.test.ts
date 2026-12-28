@@ -333,8 +333,8 @@ describe('Studio widgets SSR rendering, ColumnBlockPicker & Studio ergonomics', 
       }),
     )
     expect(colsHtml).toContain('aria-haspopup="menu"')
-    expect(colsHtml).toContain('Add block to Col 1')
-    expect(colsHtml).toContain('Add block to Col 2')
+    expect(colsHtml).toContain('Add widget to Col 1')
+    expect(colsHtml).toContain('Add widget to Col 2')
 
     const addable = getColumnAddableBlocks().map((b) => b.type)
     expect(addable.slice(0, 6)).toEqual(['KpiStat', 'DataTable', 'SlicerBar', 'MetricChart', 'DrawingCanvas', 'MarkdownNote'])

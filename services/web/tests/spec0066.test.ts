@@ -240,14 +240,14 @@ describe('the Systems × Agents map (spec 0066)', () => {
 })
 
 describe('the /studio page (spec 0066 / spec 0081)', () => {
-  it('the page reads the hub on the server and is in the side menu under Build (IA v6; native Studio since spec 0081)', async () => {
+  it('the page reads the hub on the server and is pinned in the side menu (IA v7; native Studio since spec 0081)', async () => {
     const h = html(await Studio({}))
     expect(h).toContain('>Dashboards</h1>')
     expect(h).toContain('data-testid="studio-sync"')
     expect(h).toContain('data-testid="studio-canvas"')
     expect(h).toContain('Edit in Studio')
-    const build = buildNav({ areas: [], rooms: [] }).sections.find((s) => s.id === 'build')!
-    expect(build.links.map((l) => l.href)).toContain('/studio')
+    const core = buildNav({ areas: [], rooms: [] }).sections.find((s) => s.id === 'core')!
+    expect(core.links.map((l) => l.href)).toContain('/studio')
     expect(widePage('/studio')).toBe(true)
   })
 })

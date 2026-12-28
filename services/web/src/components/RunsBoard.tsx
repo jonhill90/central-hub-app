@@ -55,14 +55,14 @@ export function RunsBoard({ runs, asOf, filtered = false, canStart = false }: { 
             </button>
           ))}
         </div>
-        <Link href="/loops" className="runs-board-link" data-testid="runs-workflows-link"><Workflow size={14} aria-hidden="true" />Workflows →</Link>
+        <Link href="/loops" className="runs-board-link" data-testid="runs-workflows-link"><Workflow size={14} aria-hidden="true" />Loops →</Link>
       </div>
       {runs.length === 0 ? (
         <div className="runs-empty" data-testid="runs-empty">
-          <p><strong>{filtered ? 'No run matches this filter.' : 'No runs yet — start a workflow from Workflows or Chat'}</strong></p>
+          <p><strong>{filtered ? 'No run matches this filter.' : 'No runs yet — start a loop from Loops or Chat'}</strong></p>
           <p className="muted small">
             {filtered ? <Link href="/runs">Show every run</Link> : <>
-              <Link href="/loops">Workflows</Link> hold the reusable automations{canStart ? ' (start one with Start a run above)' : ''}; <Link href="/chat">Chat</Link> sends an agent a task.
+              <Link href="/loops">Loops</Link> hold the reusable automations{canStart ? ' (start one with Start a run above)' : ''}; <Link href="/chat">Chat</Link> sends an agent a task.
             </>}
           </p>
         </div>

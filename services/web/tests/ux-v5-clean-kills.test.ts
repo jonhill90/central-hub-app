@@ -51,7 +51,7 @@ describe('IA v5 -> v6 navigation: Preferences stays out of the drawers, API & De
     expect(DEFAULT_NAV_ITEMS.some((i) => i.id === 'profile')).toBe(false)
     expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'developer-api')).toMatchObject({ href: '/developer/api', group: 'system' })
     expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'architecture')).toMatchObject({ href: '/harness', group: 'system' })
-    expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'loops')?.label).toBe('Workflows')
+    expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'loops')?.label).toBe('Loops')
     expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(6)
     const nav = buildNav(loadCatalog('catalog'))
     expect(nav.account.map((l) => l.href)).toEqual(['/profile'])

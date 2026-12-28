@@ -64,7 +64,7 @@ export default async function Harness({ searchParams }: { searchParams: Promise<
           <Link href="/architecture">LikeC4 Architecture Map</Link>; REST API and hub-mcp tools live on{' '}
           <Link href="/developer/api">API &amp; Developer</Link>; agent harnesses live on{' '}
           <Link href="/connect/harnesses">/connect/harnesses</Link>; workflows live on{' '}
-          <Link href="/loops">Workflows</Link>.
+          <Link href="/loops">Loops</Link>.
         </p>
       </div>
       <SystemArchitectureClient

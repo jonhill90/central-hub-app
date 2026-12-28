@@ -10,7 +10,7 @@ updated: 2026-12-23
 
 What the web app reads, its settings, its image and its API contract (`105` OpenAPI operations as of `2026-12-23`). Paths in this page are relative to `services/web/`, and every command runs there.
 
-The app is the Central Hub operator cockpit and workbench: Home (`/`), `/chat` (direct threads and project rooms), `/runs`, `/loops`, `/agents`, `/work`, `/facts` (3D knowledge graph), `/signals` (signal radar and `?view=graph` Plain-English Execution Graph DAG), `/systems` (infrastructure command center and `?view=capabilities` ASK-25 capability registry), `/connect` (AI/platform connectors and `/connect/guardrails?view=vault` human-only Vault UI), `/studio`, `/notebook`, `/dictionary`, `/harness` and `/developer/api`. Legacy catalog routes (`/areas/<id>`, `/rooms/<id>`) from `catalog/` remain served by direct link. It is a plain web UI from standard FOSS parts.
+The app is the Central Hub operator cockpit and workbench: Home (`/`), `/chat` (direct threads and project rooms), `/runs`, `/loops`, `/graphs`, `/agents`, `/work`, `/facts` (3D knowledge graph), `/signals` (signal radar and `?view=graph` Plain-English Execution Graph DAG), `/systems` (infrastructure command center and `?view=capabilities` ASK-25 capability registry), `/connect` (AI/platform connectors and `/connect/guardrails?view=vault` human-only Vault UI), `/studio`, `/notebook`, `/dictionary`, `/harness` and `/developer/api`. Legacy catalog routes (`/areas/<id>`, `/rooms/<id>`) from `catalog/` remain served by direct link. It is a plain web UI from standard FOSS parts.
 
 ## What it reads and does (disclosure)
 
@@ -803,3 +803,12 @@ A JSON entry with an internal `probeUrl` (loopback, a single-label or `*.svc[.cl
 A pane is view-only until **Take Control** (the takeover lease) or **Interact**. This is a guard in the page: it does not stop anyone who opens the feed's URL directly. A full URL on the hub's own host is never framed; only the proxy's own paths are.
 
 In the Studio dock, a remote edit shows its stage, elapsed time, claiming worker, diff, and the pull request when there is one.
+
+## Loops, Graphs and the live Kanban (spec 0132)
+
+[Spec 0132](../specs/0132-live-kanban-speed-graph-and-graphs-loops-split.md). This section supersedes the earlier names above: the `/loops` page and its menu link are **Loops**, not Workflows.
+
+- **`/loops`:** `Blueprints` (topologies with a retry loop, plus any named by `?graph=`), `Governance` (`?view=governance`: round limits, judging steps and exits as each topology declares them) and `Schedules`.
+- **`/graphs`:** its own page. `Execution DAGs` (default; filtered by `All`, `Pure DAGs` or `DAGs with bounded loops`), `Pipeline Speed Graph` (`?view=speed`) and `Knowledge Graphs` (`?view=knowledge`).
+- **The speed graph's data** is written by hand in `services/web/src/lib/speed-pipeline-graph.ts`. To change a step, edit it there; a time stays `not measured` unless something measured or configures it.
+- **`/work`:** columns `Queued`, `Running`, `Verifying`, `Needs Decision`, `Done`. With the task board live, `Live Sync` (on by default) reads the board, the last 20 runs, the active runs by status and the harness status every 10 seconds, each read aborted after 8 seconds; `Refresh` replaces a sync in flight. `Last synced` moves only when all of them were read; otherwise the strip says `Partial sync` or `Sync failed` and what is unavailable.

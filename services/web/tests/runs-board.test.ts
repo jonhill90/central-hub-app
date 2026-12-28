@@ -67,7 +67,7 @@ describe('RunsBoard empty state', () => {
   it('says nothing has run and where a run starts (Workflows, Chat)', () => {
     const h = board({ runs: [] })
     expect(h).toContain('data-testid="runs-empty"')
-    expect(h).toContain('No runs yet — start a workflow from Workflows or Chat')
+    expect(h).toContain('No runs yet — start a loop from Loops or Chat')
     expect(h).toContain('href="/loops"')
     expect(h).toContain('href="/chat"')
     expect(h).not.toContain('<table')

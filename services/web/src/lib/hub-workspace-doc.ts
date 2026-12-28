@@ -906,7 +906,7 @@ export const DEFAULT_NAV_ITEMS: HubNavItem[] = [
   { id: 'sandboxes', label: 'Sandboxes', href: '/systems/sandboxes', icon: 'monitor', group: 'system' },
   { id: 'agents', label: 'Agents', href: '/agents', icon: 'bot', group: 'system' },
   { id: 'tasks', label: 'Work', href: '/work', icon: 'tasks', group: 'system' },
-  { id: 'loops', label: 'Workflows', href: '/loops', icon: 'workflow', group: 'system' },
+  { id: 'loops', label: 'Loops', href: '/loops', icon: 'workflow', group: 'system' },
   { id: 'developer-api', label: 'API & Developer', href: '/developer/api', icon: 'code', group: 'system' },
   { id: 'connect-id', label: 'Identity & SSO', href: '/connect/identity', icon: 'shield', group: 'system' },
   { id: 'architecture', label: 'System Architecture', href: '/harness', icon: 'layers', group: 'system' },
@@ -1932,6 +1932,19 @@ function addKnowledgeDrawer(doc: HubWorkspaceDoc): HubWorkspaceDoc {
  *   and adds `developer-api`; customized items are never changed. Pages, theme, and density are never touched.
  *   Returns null when the input is not a v1..v6 doc with pages.
  */
+/** A stored item still exactly as the current tree last shipped it (`Workflows`, under System) takes the label `Loops`. */
+function renameShippedLoops(doc: HubWorkspaceDoc): HubWorkspaceDoc {
+  if (!Array.isArray(doc.navItems)) return doc
+  const shipped = DEFAULT_NAV_ITEMS.find((d) => d.id === 'loops')!
+  let renamed = false
+  const navItems = doc.navItems.map((item) => {
+    if (!sameJson(item, { ...shipped, label: 'Workflows' })) return item
+    renamed = true
+    return { ...item, label: shipped.label }
+  })
+  return renamed ? { ...doc, navItems } : doc
+}
+
 /** An untouched v6 nav moves to the current tree; a nav the user changed is returned as stored. */
 function refreshUntouchedNav(doc: HubWorkspaceDoc): HubWorkspaceDoc {
   if (!sameJson(doc.navGroups, LEGACY_V6_NAV_GROUPS) || !sameJson(doc.navItems, LEGACY_V6_NAV_ITEMS)) return doc
@@ -1945,7 +1958,7 @@ export function migrateWorkspaceDoc(input: unknown): HubWorkspaceDoc | null {
   const v = raw.schemaVersion
   if (v !== 1 && v !== 2 && v !== 3 && v !== 4 && v !== 5 && v !== 6) return null
   if (!Array.isArray(raw.pages) || raw.pages.length === 0) return null
-  if (v === 6) return refreshUntouchedNav(addKnowledgeDrawer(raw as HubWorkspaceDoc))
+  if (v === 6) return renameShippedLoops(refreshUntouchedNav(addKnowledgeDrawer(raw as HubWorkspaceDoc)))
 
   type WithPages = Omit<Partial<HubWorkspaceDoc>, 'schemaVersion'> & { pages: HubPageDoc[] }
   let doc = raw as WithPages
@@ -1953,7 +1966,7 @@ export function migrateWorkspaceDoc(input: unknown): HubWorkspaceDoc | null {
   if (v <= 2) doc = upgradeV2ToV3(doc) as WithPages
   if (v <= 3) doc = upgradeV3ToV4(doc) as WithPages
   if (v <= 4) doc = upgradeV4ToV5(doc) as WithPages
-  return refreshUntouchedNav(upgradeV5ToV6(doc))
+  return renameShippedLoops(refreshUntouchedNav(upgradeV5ToV6(doc)))
 }
 
 /* ============================================================================

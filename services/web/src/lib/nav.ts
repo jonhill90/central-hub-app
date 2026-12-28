@@ -16,7 +16,8 @@ export interface Crumb { label: string; href?: string }
 const LINK_META: Record<string, { hint?: string; keywords?: string }> = {
   screens: { hint: 'Live agent screens', keywords: 'screens desktop terminal watch wall' },
   approvals: { hint: 'Queued connector writes & paused asks', keywords: 'approval queue paused_ask human gates' },
-  loops: { hint: 'Reusable automation workflows & scheduled triggers', keywords: 'workflows blueprints loops graphs loop definitions nested sub-loops schedules' },
+  loops: { hint: 'Bounded iterative cycles & schedules', keywords: 'workflows blueprints loops loop definitions nested sub-loops schedules' },
+  graphs: { hint: 'Deterministic DAGs, speed graph & knowledge graphs', keywords: 'dag topology pipeline speed knowledge' },
   'connect-ai': { hint: 'Model providers, lanes & c1 egress', keywords: 'models providers llm anthropic openai omniroute' },
   'connect-harnesses': { hint: 'Subscription & CLI harnesses', keywords: 'acpx claude codex gemini hermes openclaw workers' },
   'connect-ext': { hint: 'Skills, sources & MCP gateway', keywords: 'skills marketplace mcp plugins hub-mcp' },

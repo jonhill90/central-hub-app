@@ -64,7 +64,7 @@ export const TRIGGER_CONTRACT: readonly { step: string; rule: string; refusal: s
 const CONTROL_PLANE: readonly { name: string; role: string; href: string; link: string }[] = [
   { name: 'Web app', role: 'This Next.js app: the pages, and the /api/v1 REST surface listed under REST API. Reads the catalog through one module.', href: '/developer/api?view=rest', link: 'REST API' },
   { name: 'hub-mcp', role: 'The MCP server agents call: read-only tools, and admin-gated write tools that act only when loop control is on.', href: '/developer/api?view=mcp', link: 'MCP Tools' },
-  { name: 'loop-engine', role: 'The agents\' declarative loop graphs, their validator and runner; runs, schedules, the workbench and approvals live here.', href: '/loops', link: 'Workflows' },
+  { name: 'loop-engine', role: 'The agents\' declarative loop graphs, their validator and runner; runs, schedules, the workbench and approvals live here.', href: '/loops', link: 'Loops' },
   { name: 'agent-box', role: 'The image an agent\'s box runs in, with its watch sidecar; launched as a hardened Job with a default-deny NetworkPolicy.', href: '/systems/sandboxes', link: 'Sandboxes' },
 ]
 

@@ -149,14 +149,15 @@ function components(ids: string[], links: Link[]): string[][] {
 
 export interface LoopBody { id: string; members: string[]; maxRounds: number | null }
 function bodiesOf(vertices: Vertex[], links: Link[]): LoopBody[] {
-  return components(vertices.map((v) => v.id), links).filter((c) => c.length > 1).map((members) => {
+  return components(vertices.map((v) => v.id), links).filter((c) => c.length > 1 || links.some((l) => l.from === c[0] && l.to === c[0])).map((members) => {
     const inside = new Set(members)
     const caps = links.filter((l) => inside.has(l.from) && inside.has(l.to) && l.maxRounds).map((l) => l.maxRounds!)
     return { id: `loop-${members[0]}`, members, maxRounds: caps.length ? Math.max(...caps) : null }
   })
 }
 
-/** The retry loops of a graph: each strongly connected set of two or more steps, with its round cap. */
+/** The retry loops of a graph: each strongly connected set of two or more steps, or one step with an edge to itself,
+ * with its round cap. */
 export function loopBodies(t: Topology): LoopBody[] {
   const g = baseGraph(t)
   return bodiesOf(g.vertices, g.links)
@@ -175,7 +176,7 @@ export function graphClass(t: Pick<GraphTopology, 'name' | 'entry' | 'nodes' | '
 
 export type LoopFilter = 'all' | 'operational' | 'nested'
 export const LOOP_FILTERS: readonly LoopFilter[] = ['all', 'operational', 'nested']
-export const LOOP_FILTER_LABELS: Readonly<Record<LoopFilter, string>> = { all: 'All Workflows', operational: 'Operational', nested: 'Nested & multi-round' }
+export const LOOP_FILTER_LABELS: Readonly<Record<LoopFilter, string>> = { all: 'All', operational: 'Operational', nested: 'Nested & multi-round' }
 export function filterLoops<T extends Pick<GraphTopology, 'name' | 'entry' | 'nodes' | 'panels' | 'edges' | 'max_rounds'>>(graphs: readonly T[], f: LoopFilter): T[] {
   if (f === 'all') return [...graphs]
   return graphs.filter((g) => { const c = graphClass(g); return f === 'operational' ? c.operational : c.nested || c.multiRound })
@@ -185,7 +186,7 @@ export function filterLoops<T extends Pick<GraphTopology, 'name' | 'entry' | 'no
 
 const clipPill = (s: string) => (s.length > 24 ? s.slice(0, 23) + '…' : s)
 function pillOf(v: Vertex, entry: boolean): string | null {
-  if (v.sub) return v.sub.maxRounds ? `≤${v.sub.maxRounds} rounds` : `${v.sub.members.length} steps`
+  if (v.sub) return v.sub.maxRounds ? `≤${v.sub.maxRounds} rounds` : `${v.sub.members.length} step${v.sub.members.length === 1 ? '' : 's'}`
   if (v.panel) return v.panel.join === 'quorum' ? `quorum ${v.panel.quorum ?? '?'}/${v.panel.judges.length}` : `all ${v.panel.judges.length} pass`
   const n = v.node!
   if (n.kind === 'deliver') return 'delivers'
@@ -450,7 +451,7 @@ function untangle(t: Topology, o: { collapsed?: readonly string[] }): LoopLayout
   const size = new Map<string, { w: number; h: number; text: string; badge: string; pill: string | null }>()
   for (const v of vertices) {
     const isEntry = v.id === entry
-    const text = v.sub ? `${v.sub.members[0]} ↻ ${v.sub.members.length} steps` : v.id
+    const text = v.sub ? `${v.sub.members[0]} ↻ ${v.sub.members.length} step${v.sub.members.length === 1 ? '' : 's'}` : v.id
     const badge = (isEntry ? '▶ ' : '') + (v.kind === 'subloop' ? 'SUB-LOOP' : KIND_LABEL[v.kind as VertexKind].toUpperCase())
     const pill = pillOf(v, isEntry)
     let w = Math.max(MIN_W, idWidth(text) + ID_PAD, 12 + pillWidth(badge) + 10 + (pill ? pillWidth(pill) : 0) + 12)

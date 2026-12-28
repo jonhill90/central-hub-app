@@ -65,7 +65,7 @@ describe('/runs pages (spec 0022)', () => {
     expect(empty).not.toContain('No run matches yet.')
     expect(empty).toContain('<nav class="view-switch" aria-label="Views">')
     expect(empty).toContain('data-testid="runs-empty"')
-    expect(empty).toContain('No runs yet — start a workflow from Workflows or Chat')
+    expect(empty).toContain('No runs yet — start a loop from Loops or Chat')
     expect(empty).toContain('href="/loops"')
     expect(empty).toContain('href="/chat"')
     expect(empty).not.toContain('<table')

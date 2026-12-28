@@ -792,3 +792,53 @@ main:has(.chw) .ch-page-head p { min-width: 0; margin: 0; font-size: 13px; white
 
 /* A save the server did not accept: shown until dismissed or a later save succeeds; never blocks the page. */
 .hub-save-warning { position: fixed; left: 12px; bottom: 12px; z-index: 1000; display: flex; align-items: center; gap: 8px; max-width: min(420px, calc(100vw - 24px)); padding: 8px 10px; border: 1px solid var(--accent); border-radius: 6px; background: var(--surface-subtle); color: var(--text); font-size: 12px; }
+
+/* SPEC-0132: the delivery pipeline speed graph, /graphs' knowledge cards and /work's parallel strip. Theme tokens only. */
+.spg { display: grid; gap: 10px; min-width: 0; }
+.spg-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; }
+.spg-filters { display: flex; flex-wrap: wrap; gap: 4px; }
+.spg-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--muted); }
+.spg-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.spg-legend span { width: 14px; height: 10px; border: 2px solid var(--spg-tone); border-radius: 3px; }
+.spg [data-status="observed"] { --spg-tone: var(--live); }
+.spg [data-status="slow"] { --spg-tone: var(--warn); }
+.spg [data-status="missing"] { --spg-tone: var(--danger); }
+.spg [data-status="unmeasured"] { --spg-tone: var(--muted); }
+.spg-critical { margin: 0; padding: 8px 12px; font-size: 13px; }
+.spg-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
+.spg-canvas { padding: 8px; }
+.spg-canvas svg { display: block; width: 100%; max-width: 640px; height: auto; margin: 0 auto; }
+.spg-node, .spg-edge { cursor: pointer; outline: none; }
+.spg-node rect { fill: var(--bg-subtle); stroke: var(--spg-tone); stroke-width: 1.8; }
+.spg-node[data-status="unmeasured"] rect, .spg-edge[data-status="unmeasured"] .spg-line { stroke-dasharray: 5 4; }
+.spg-node text { fill: var(--text); font-size: 12px; font-weight: 600; }
+.spg-node text.spg-sub { fill: var(--muted); font-size: 10.5px; font-weight: 400; }
+.spg-line { fill: none; stroke: var(--spg-tone); stroke-width: 1.8; }
+.spg-hit { fill: none; stroke: transparent; stroke-width: 16; }
+.spg-edge text { fill: var(--muted); font-size: 9.5px; }
+.spg-node[aria-pressed="true"] rect, .spg-node:focus-visible rect { stroke: var(--accent); stroke-width: 3; }
+.spg-edge[aria-pressed="true"] .spg-line, .spg-edge:focus-visible .spg-line { stroke: var(--accent); stroke-width: 4; }
+.spg [data-dim="true"] { opacity: 0.22; }
+.spg-inspector { padding: 12px 14px; font-size: 13px; }
+.spg-inspector h3 { margin: 0 0 8px; font-size: 14px; }
+.spg-inspector dl { margin: 0; }
+.spg-inspector dt { margin-top: 8px; font-size: 11.5px; color: var(--muted); }
+.spg-inspector dd { margin: 0; overflow-wrap: anywhere; }
+.spg-badge { display: inline-block; margin-left: 6px; padding: 0 7px; font-size: 11px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); }
+@media (min-width: 900px) {
+  .spg-body { grid-template-columns: minmax(0, 3fr) minmax(240px, 2fr); }
+  .spg-inspector { position: sticky; top: 8px; }
+}
+.graphs-knowledge { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.graphs-knowledge-card { display: block; padding: 14px 16px; color: var(--text); }
+.graphs-knowledge-card h3 { margin: 0 0 6px; }
+.graphs-table { width: 100%; border-collapse: collapse; font-size: 12.5px; text-align: left; }
+.graphs-table th, .graphs-table td { padding: 6px 8px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border-subtle); }
+.work-parallel-strip { display: grid; gap: 8px; padding: 10px 12px; font-size: 12px; }
+.work-parallel-head, .work-parallel-controls, .work-parallel-row, .work-parallel-row ul { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.work-parallel-head { justify-content: space-between; }
+.work-parallel-row ul { margin: 0; padding: 0; list-style: none; }
+.work-parallel-label { min-width: 52px; color: var(--muted); }
+.work-parallel-toggle { display: inline-flex; align-items: center; gap: 5px; }
+.work-parallel-dot { width: 8px; height: 8px; border-radius: 999px; background: var(--live); }
+.work-parallel-errors { margin: 0; color: var(--danger); }

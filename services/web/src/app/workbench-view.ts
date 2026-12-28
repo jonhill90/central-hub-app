@@ -67,6 +67,12 @@ export async function skillSourcesView(canWrite: boolean): Promise<SkillSourcesV
   return loadSkillSources(() => c, canWrite)
 }
 
+export async function harnessWorkersView(): Promise<WbHarnessWorkers | null> {
+  if (!configured()) return null
+  const c = (await cookies()).get(SESSION_COOKIE)?.value
+  return (await loadHarness(() => c)).workers
+}
+
 /** Paperclip status read for /connect/systems. With loop control off no cookie is read and nothing is called. */
 export async function paperclipView(): Promise<PaperclipView> {
   if (!configured()) return loadPaperclip(() => undefined)

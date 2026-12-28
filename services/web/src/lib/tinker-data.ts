@@ -1,12 +1,15 @@
 import { hub, type FactStats, type RunList } from '@/lib/hub'
 import { graphsOrBundled } from '@/lib/bundled-graphs'
-import { workbenchView } from '@/app/workbench-view'
+import { WORKER_LABELS } from './acpx'
+import { workerOnline } from './live-status'
+import { harnessWorkersView, workbenchView } from '@/app/workbench-view'
 import { viewGraphs } from '@/app/runs/control'
 
 export type InfraNodeStatus = 'live' | 'standby' | 'unverified'
 export type SystemHealthStatus = 'Healthy' | 'Degraded' | 'Unverified'
 
 export interface TinkerLiveData {
+  onlineWorkers?: number
   runningAgents: number
   configuredAgents: number
   openTasks: number
@@ -19,7 +22,7 @@ export interface TinkerLiveData {
   noteCount: number | null
   loopCount: number
   loopSource?: 'live' | 'bundled'
-  agents: Array<{ id: string; name: string; role: string; status: string }>
+  agents: Array<{ id: string; name: string; role: string; status: string; harnessWorker?: boolean }>
   recentRuns: Array<{ id: string; graph: string; status: string; updatedAt: string }>
   infraNodes: Array<{ name: string; kind: string; status: InfraNodeStatus; detail: string; href: string }>
 }
@@ -120,7 +123,7 @@ const settle = async <T,>(p: Promise<T>): Promise<T | null> => {
 
 export async function loadTinkerLiveData(): Promise<TinkerLiveData> {
   const api = hub()
-  const [agents, list, asked, stats, view, graphs, notebook] = await Promise.all([
+  const [agents, list, asked, stats, view, graphs, notebook, harness] = await Promise.all([
     settle(api.getAgents()),
     settle<RunList>(api.runs.list({ status: null, limit: 20 })),
     settle<RunList>(api.runs.list({ status: 'PAUSED_ASK', limit: 20 })),
@@ -128,6 +131,7 @@ export async function loadTinkerLiveData(): Promise<TinkerLiveData> {
     settle(workbenchView()),
     settle(viewGraphs()),
     settle(api.notebook.state()),
+    settle(harnessWorkersView()),
   ])
 
   const loops = graphsOrBundled(graphs?.graphs)
@@ -136,7 +140,7 @@ export async function loadTinkerLiveData(): Promise<TinkerLiveData> {
   const pendingApprovals = asked && asked.available ? asked.runs.length : 0
 
   const wbAgents = view && 'agents' in view && Array.isArray(view.agents) ? view.agents : []
-  const mappedAgents =
+  const mappedAgents: TinkerLiveData['agents'] =
     wbAgents.length > 0
       ? wbAgents.map((a) => ({
           id: a.agent_id,
@@ -151,6 +155,22 @@ export async function loadTinkerLiveData(): Promise<TinkerLiveData> {
           status: 'idle',
         }))
 
+  const online = new Map(harness?.workers.filter(workerOnline).map((w) => [w.worker_id, w]))
+  for (const [id, worker] of online) {
+    const existing = mappedAgents.find((a) => a.id === id)
+    if (existing) {
+      existing.status = 'online'
+      continue
+    }
+    mappedAgents.push({
+      id,
+      name: worker.display_name,
+      harnessWorker: true,
+      role: ['Harness worker', ...worker.harnesses.map((h) => WORKER_LABELS[h])].join(' · '),
+      status: 'online',
+    })
+  }
+
   const honesty = summarizeSystemHonesty({
     runsAvailable: Boolean(list && list.available),
     factsAvailable: Boolean(stats && stats.available),
@@ -160,6 +180,7 @@ export async function loadTinkerLiveData(): Promise<TinkerLiveData> {
   })
 
   return {
+    onlineWorkers: online.size,
     runningAgents: runningRuns,
     configuredAgents: honesty.configuredAgents,
     openTasks: runs.filter((r) => r.status === 'RUNNING' || r.status === 'PAUSED_ASK').length,

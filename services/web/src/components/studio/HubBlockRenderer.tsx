@@ -66,8 +66,8 @@ import {
   type DrawTool,
   type StrokeSize,
 } from '@/lib/studio-widget-helpers'
-import { heartbeatAge } from '@/lib/acpx'
-import { computeLiveStatus } from '@/lib/live-status'
+import { WorkerList } from '@/components/WorkerList'
+import { computeLiveStatus, connected } from '@/lib/live-status'
 import { useHarnessWorkers } from '../useHarnessWorkers'
 import { useHubWorkspace } from './HubWorkspaceProvider'
 import { AgentSheetForge } from './AgentSheetForge'
@@ -1298,7 +1298,7 @@ function DataTableWidget({
                   <td className="min-w-[96px] whitespace-nowrap px-3.5 py-2.5 text-[var(--muted)]">{r.col2}</td>
                   <td className="min-w-[96px] whitespace-nowrap px-3.5 py-2.5">
                     <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] text-[var(--text)]">
-                      <span className={`h-1.5 w-1.5 rounded-full ${r.status === 'live' || r.status === 'running' ? 'bg-[var(--accent)]' : 'bg-[var(--muted)]'}`} />
+                      <span className={`h-1.5 w-1.5 rounded-full ${r.status === 'online' ? 'bg-[var(--live)]' : r.status === 'live' || r.status === 'running' ? 'bg-[var(--accent)]' : 'bg-[var(--muted)]'}`} />
                       {r.status}
                     </span>
                   </td>
@@ -1412,7 +1412,7 @@ function LiveStageWidget({ title, agentName }: { title: string; agentName: strin
     <div className="hub-card overflow-hidden">
       <div className="hub-card-head">
         <span className="hub-card-title">
-          <span className={`h-2 w-2 rounded-full ${status.tone === 'live' ? 'bg-[var(--live)]' : 'bg-[var(--muted)]'}`} />
+          <span className={`h-2 w-2 rounded-full ${connected(status) ? 'bg-[var(--live)]' : 'bg-[var(--muted)]'}`} />
           {title}
           {agentName && <span className="hub-count-badge">{agentName}</span>}
         </span>
@@ -1420,13 +1420,7 @@ function LiveStageWidget({ title, agentName }: { title: string; agentName: strin
       </div>
       <div className="flex flex-col gap-2 p-4 text-xs text-[var(--muted)]">
         {workers && workers.workers.length > 0 ? (
-          <ul className="m-0 list-none p-0">
-            {workers.workers.map((w) => (
-              <li key={w.worker_id}>
-                {w.display_name}: {w.state}, heartbeat {heartbeatAge(w.heartbeat_age_seconds)}
-              </li>
-            ))}
-          </ul>
+          <WorkerList workers={workers.workers} />
         ) : (
           <div>{workers === undefined ? 'Waiting for live probe…' : 'Not connected. No worker has reported.'}</div>
         )}
@@ -1866,7 +1860,7 @@ export function HubBlockRenderer({
       const binding = String(p.binding || 'custom')
       const val =
         binding === 'runningAgents'
-          ? String(liveData.runningAgents)
+          ? String(liveData.onlineWorkers ?? liveData.runningAgents)
           : binding === 'openTasks'
             ? String(liveData.openTasks)
             : binding === 'chatThreads'
@@ -1884,7 +1878,9 @@ export function HubBlockRenderer({
       const sub =
         String(p.subtitle || '') ||
         (binding === 'runningAgents'
-          ? `${liveData.configuredAgents} configured`
+          ? liveData.onlineWorkers !== undefined
+            ? `workers online · ${liveData.configuredAgents} configured`
+            : `${liveData.configuredAgents} configured`
           : binding === 'openTasks'
             ? `${liveData.recentRuns.length} recent runs`
             : binding === 'systemStatus'
@@ -2003,7 +1999,7 @@ export function HubBlockRenderer({
               liveData.agents.map((a) => (
                 <div key={a.id} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--surface-subtle)]">
                   <div className="flex min-w-0 items-center gap-2.5">
-                    <span className={`h-2 w-2 shrink-0 rounded-full ${a.status === 'running' ? 'bg-[var(--accent)]' : 'bg-[var(--muted)] opacity-60'}`} />
+                    <span className={`h-2 w-2 shrink-0 rounded-full ${a.status === 'running' || a.status === 'online' ? 'bg-[var(--live)]' : 'bg-[var(--muted)] opacity-60'}`} />
                     <div className="min-w-0">
                       <div className="truncate text-[13px] font-medium text-[var(--text)]">{a.name}</div>
                       <div className="truncate text-xs text-[var(--muted)]">{a.role}</div>
@@ -2013,7 +2009,7 @@ export function HubBlockRenderer({
                     <span className="rounded-full border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] text-[var(--muted)]">
                       {a.status}
                     </span>
-                    <Link href={`/chat?agent=${encodeURIComponent(a.id)}`} className="hub-chip-btn no-underline">
+                    <Link href={a.harnessWorker ? '/connect/harnesses?view=workers' : `/chat?agent=${encodeURIComponent(a.id)}`} className="hub-chip-btn no-underline">
                       Watch <ArrowUpRight size={11} />
                     </Link>
                   </div>

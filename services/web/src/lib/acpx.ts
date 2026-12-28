@@ -7,18 +7,24 @@ import type { AcpxHarness, WbChatContext } from './workbench-catalog'
 export const LEASE_STATES = ['active', 'expired', 'released', 'ended', 'none'] as const
 export interface RunLease { owner: string | null; expires_at: string | null; heartbeat_at: string | null; state: (typeof LEASE_STATES)[number] }
 
+export type WorkerHarness = (typeof import('./workbench-control').WORKER_HARNESSES)[number]
+export const WORKER_LABELS: Record<WorkerHarness, string> = {
+  'claude-acpx': 'Claude ACPX', 'codex-acpx': 'Codex ACPX', 'gemini-acpx': 'Gemini ACPX',
+  antigravity: 'Antigravity', hermes: 'Hermes', openclaw: 'OpenClaw', 'claude-code': 'Claude Code', codex: 'Codex',
+}
+
 export type WorkerState = 'online' | 'busy' | 'stale' | 'offline'
 export interface WbHarnessWorker {
-  worker_id: string; display_name: string; host_label: string; harnesses: AcpxHarness[]; status: 'online' | 'busy' | 'offline'
+  worker_id: string; display_name: string; host_label: string; harnesses: WorkerHarness[]; status: 'online' | 'busy' | 'offline'
   state: WorkerState; active_job_id: string | null; last_heartbeat_at: string; heartbeat_age_seconds: number | null; created_at: string; updated_at: string
 }
-export interface WbHarnessQueue { queued: number; claimed: number; running: number; by_harness: Partial<Record<AcpxHarness, number>> }
+export interface WbHarnessQueue { queued: number; claimed: number; running: number; by_harness: Partial<Record<WorkerHarness, number>> }
 export interface WbHarnessWorkers { workers: WbHarnessWorker[]; count: number; online: number; stale_after_seconds: number; queue: WbHarnessQueue }
 export const JOB_STATUSES = ['queued', 'claimed', 'running', 'completed', 'failed', 'cancelled', 'expired'] as const
 export type JobStatus = (typeof JOB_STATUSES)[number]
 export const JOB_DONE: readonly JobStatus[] = ['completed', 'failed', 'cancelled', 'expired']
 export interface WbHarnessJob {
-  job_id: string; job_kind: 'chat' | 'loop_step'; harness: AcpxHarness; agent_id: string; thread_id: string | null; run_id: string | null; step_id: string | null
+  job_id: string; job_kind: 'chat' | 'loop_step'; harness: WorkerHarness; agent_id: string; thread_id: string | null; run_id: string | null; step_id: string | null
   status: JobStatus; prompt_chars: number; context: WbChatContext & { model_hint: string | null }; result_text: string | null; error_text: string | null
   tokens_in: number; tokens_out: number; duration_ms: number; claimed_by: string | null; progress_note: string | null
   lease_expires_at: string | null; heartbeat_at: string | null; created_at: string; updated_at: string; completed_at: string | null

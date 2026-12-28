@@ -18,6 +18,7 @@ import { RunsError, type RunDetail, type RunList, type RunQuery, type RunsUnavai
 import type { WorkTaskList } from './work-board-catalog'
 import { buildNotebookGraph, type NotebookGraphRead } from './notebook-graph'
 import { parseBacklog, type BacklogRead } from './backlog'
+import { browseNotes, browseParams, type BrowseOptions, type BrowseResult } from './knowledge-taxonomy'
 
 /** Spec 0039: the task board read straight from schema loop (read-only), or why not. */
 export type TaskBoardRead = RunsUnavailable | { available: true; board: WorkTaskList }
@@ -50,6 +51,7 @@ export interface HubApi {
     folder(path: string): Promise<FolderView>
     note(path: string): Promise<NoteView>
     search(q: string): Promise<NoteMeta[]>
+    browse(opts: BrowseOptions): Promise<BrowseResult>
     /** Spec 0066: every note and the links between them (notebook-graph.ts), or why the notebook cannot be read. */
     graph(): Promise<NotebookGraphRead>
     /** Spec 0067: the program backlog (backlog.ts) from the notebook's JSON file, or why there is none. */
@@ -69,6 +71,7 @@ export const localHub: HubApi = {
     folder: async (p) => nb.getFolder(p),
     note: async (p) => nb.getNote(p),
     search: async (q) => nb.search(q),
+    browse: async (opts) => browseNotes(nb.index().notes, opts),
     graph: async () => {
       try { const v = nb.vaultFiles(); return { connected: true, ...buildNotebookGraph(v.files, v.truncated) } } catch (e) {
         if (e instanceof nb.NotebookError) return { connected: false, reason: e.message }
@@ -141,6 +144,7 @@ export function httpHub(baseUrl: string, fetchFn: typeof fetch = fetch): HubApi 
       folder: (p) => get<FolderView>('/api/v1/notebook/folder?path=' + encodeURIComponent(p)),
       note: (p) => get<NoteView>('/api/v1/notebook/note?path=' + encodeURIComponent(p)),
       search: async (q) => (await get<{ notes: NoteMeta[] }>('/api/v1/notebook/search?q=' + encodeURIComponent(q))).notes,
+      browse: (opts) => get<BrowseResult>('/api/v1/notebook/browse?' + browseParams(opts)),
       // A closed or unconnected notebook answers 503 with its reason, as the local reader says it.
       graph: async () => {
         const res = await fetchFn(base + '/api/v1/notebook/graph', { cache: 'no-store' })

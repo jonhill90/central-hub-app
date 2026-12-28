@@ -91,6 +91,25 @@ paths:
               schema:
                 $ref: '#/components/schemas/NotebookSearch'
         '503': {description: No notebook is connected}
+  /api/v1/notebook/browse:
+    get:
+      operationId: browseNotebook
+      summary: Notes by taxonomy category, words and tag, with real per-category counts (spec 0134)
+      parameters:
+        - {name: category, in: query, required: false, schema: {enum: [all, research, handbooks, areas, atomic, repos, other]}}
+        - {name: q, in: query, required: false, schema: {type: string}}
+        - {name: tag, in: query, required: false, schema: {type: string}}
+        - {name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 40}}
+        - {name: offset, in: query, required: false, schema: {type: integer, minimum: 0, default: 0}}
+      responses:
+        '200':
+          description: The page of matching notes, the counts and the commonest tags
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotebookBrowse'
+        '400': {description: An unknown category}
+        '503': {description: No notebook is connected}
   /api/v1/notebook/graph:
     get:
       operationId: getNotebookGraph
@@ -3104,6 +3123,48 @@ components:
         notes:
           type: array
           items: {$ref: '#/components/schemas/NoteMeta'}
+    NotebookBrowse:
+      type: object
+      additionalProperties: false
+      required: [total, matched, counts, topTags, items, hasMore]
+      properties:
+        total: {type: integer, minimum: 0}
+        matched: {type: integer, minimum: 0}
+        counts:
+          type: object
+          additionalProperties: false
+          required: [research, handbooks, areas, atomic, repos, other]
+          properties:
+            research: {type: integer, minimum: 0}
+            handbooks: {type: integer, minimum: 0}
+            areas: {type: integer, minimum: 0}
+            atomic: {type: integer, minimum: 0}
+            repos: {type: integer, minimum: 0}
+            other: {type: integer, minimum: 0}
+        topTags:
+          type: array
+          maxItems: 15
+          items:
+            type: object
+            additionalProperties: false
+            required: [tag, count]
+            properties:
+              tag: {type: string}
+              count: {type: integer, minimum: 1}
+        items:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [path, title, description, tags, category]
+            properties:
+              path: {type: string, minLength: 1}
+              title: {type: string, minLength: 1}
+              description: {type: string}
+              tags: {type: array, items: {type: string}}
+              category: {enum: [research, handbooks, areas, atomic, repos, other]}
+        hasMore: {type: boolean}
     NotebookGraph:
       type: object
       additionalProperties: false

@@ -655,18 +655,37 @@ interface ScreenFeed {
   url: string
   label: string
   mode: string
+  id?: string
+  lane?: string
+  provider?: string
+  /** Server-only reachability target. Never copied onto a tile, which is what the browser receives. */
+  probeUrl?: string
 }
 
-/** HUB_LIVE_SCREENS_JSON is a JSON array of {url, label, mode}, or CSV entries "url,label,mode" split by ';' or lines. */
+/**
+ * HUB_LIVE_SCREENS_JSON is a JSON array of {embedUrl|url|embed_url, agentName|label|name, laneLabel|lane, mode, id,
+ * provider, probeUrl|probe_url}, or CSV entries "url,label,mode" split by ';' or lines.
+ */
 function parseFeedList(raw: string): ScreenFeed[] {
-  const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
+  const first = (...values: unknown[]) => {
+    for (const v of values) if (typeof v === 'string' && v.trim()) return v.trim()
+    return ''
+  }
   if (raw.startsWith('[') || raw.startsWith('{')) {
     try {
       const parsed = JSON.parse(raw) as unknown
       if (!Array.isArray(parsed)) return []
       return parsed
         .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object'))
-        .map((e) => ({ url: text(e.url), label: text(e.label), mode: text(e.mode) }))
+        .map((e) => ({
+          url: first(e.embedUrl, e.url, e.embed_url),
+          label: first(e.agentName, e.label, e.name),
+          mode: first(e.mode),
+          id: first(e.id),
+          lane: first(e.laneLabel, e.lane),
+          provider: first(e.provider),
+          probeUrl: first(e.probeUrl, e.probe_url),
+        }))
     } catch {
       return []
     }
@@ -677,11 +696,48 @@ function parseFeedList(raw: string): ScreenFeed[] {
   })
 }
 
+/** Tile ids built by the adapters carry meaning (tile-box- opens a box terminal), so a feed may not claim one. */
+function configuredTileId(raw: string | undefined, slot: number, taken: Set<string>): string {
+  const ok = raw && /^[A-Za-z0-9._-]{1,64}$/.test(raw) && !/^tile-(box|env|agy)-/.test(raw) && scrubSecrets(raw) === raw
+  const id = ok && !taken.has(raw) ? raw : `tile-env-${slot}`
+  taken.add(id)
+  return id
+}
+
+/**
+ * A URL only this server fetches: https anywhere, or http to loopback, a single-label or *.svc[.cluster.local] service
+ * name, or a private IPv4 (ClusterIP) address. No credentials, no link-local or cloud metadata address.
+ */
+export function isSafeProbeUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  try {
+    const parsed = new URL(raw.trim())
+    if (parsed.username || parsed.password) return null
+    const host = parsed.hostname.toLowerCase()
+    if (!host || host.startsWith('169.254.') || host.startsWith('[fe80:') || host === 'metadata' || host === 'metadata.google.internal') {
+      return null
+    }
+    if (parsed.protocol === 'https:') return parsed.toString()
+    if (parsed.protocol !== 'http:') return null
+    const internal =
+      LOOPBACK_HOSTS.has(host) ||
+      /^[a-z]([a-z0-9-]*[a-z0-9])?$/.test(host) ||
+      CLUSTER_SUFFIXES.some((suffix) => host.endsWith(suffix)) ||
+      /^(10\.\d+|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+$/.test(host)
+    return internal ? parsed.toString() : null
+  } catch {
+    return null
+  }
+}
+
 /**
  * The operator's own screen feeds: HUB_LIVE_SCREENS_JSON first, then HUB_SCREEN_1..4_URL/_LABEL/_MODE, at most four.
  * Empty by default. An unsafe URL keeps its tile, offline and without the URL, so the mistake can be seen.
+ * probeUrls maps a tile's embed URL to its server-only probe target.
  */
-export function readConfiguredScreens(env: Record<string, string | undefined> = process.env): ScreenTile[] {
+function configuredScreens(env: Record<string, string | undefined>): { tiles: ScreenTile[]; probeUrls: Map<string, string> } {
+  const probeUrls = new Map<string, string>()
+  const takenIds = new Set<string>()
   const feeds = parseFeedList(env.HUB_LIVE_SCREENS_JSON?.trim() ?? '')
   for (let n = 1; n <= MAX_CONFIGURED_SCREENS; n++) {
     feeds.push({
@@ -690,21 +746,26 @@ export function readConfiguredScreens(env: Record<string, string | undefined> = 
       mode: env[`HUB_SCREEN_${n}_MODE`]?.trim() ?? '',
     })
   }
-  return feeds
+  const tiles = feeds
     .filter((feed) => feed.url)
     .slice(0, MAX_CONFIGURED_SCREENS)
     .map((feed, index) => {
       const slot = index + 1
       const rawMode = feed.mode.toLowerCase()
       const mode: ScreenMode = isScreenMode(rawMode) ? rawMode : 'desktop'
-      const safe = isSafeEmbedUrl(feed.url)
+      const embed = isSafeEmbedUrl(feed.url)
+      const probe = isSafeProbeUrl(feed.probeUrl)
+      const badProbe = Boolean(feed.probeUrl) && !probe
+      const safe = badProbe ? null : embed
+      if (safe && probe) probeUrls.set(safe, probe)
+      const provider = feed.provider ? scrubSecrets(feed.provider).slice(0, 40) : ''
       const label = scrubSecrets(feed.label || `Screen ${slot}`).slice(0, 80)
       return normalizeScreenTile({
-        id: `tile-env-${slot}`,
+        id: configuredTileId(feed.id, slot, takenIds),
         agentId: `screen-${slot}`,
         agentName: label,
         role: 'Configured screen',
-        laneLabel: `screen-${slot}`,
+        laneLabel: feed.lane ? scrubSecrets(feed.lane).slice(0, 80) : `screen-${slot}`,
         sourceKind: MODE_SOURCE[mode],
         mode,
         session_active: Boolean(safe),
@@ -714,23 +775,41 @@ export function readConfiguredScreens(env: Record<string, string | undefined> = 
         host: 'configured',
         target: `screen/${slot}`,
         contextFillPct: null,
-        previewLines: safe ? [] : ['URL rejected: use https, or http on loopback, with no user name or password.'],
+        previewLines: safe
+          ? []
+          : [
+              badProbe
+                ? 'Probe URL rejected: use https, or http to loopback or a cluster address, with no user name or password.'
+                : 'URL rejected: use https, or http on loopback, with no user name or password.',
+            ],
         lastUpdated: null,
-        providerPack: 'configured',
+        providerPack: provider || 'configured',
+        ...(provider ? { provider } : {}),
         trustZone: 'unassigned',
         embedUrl: safe,
-        ...(safe ? {} : { reason: 'unsafe_embed_url' }),
+        ...(safe ? {} : { reason: badProbe ? 'unsafe_probe_url' : 'unsafe_embed_url' }),
       })
     })
+  return { tiles, probeUrls }
+}
+
+export function readConfiguredScreens(env: Record<string, string | undefined> = process.env): ScreenTile[] {
+  return configuredScreens(env).tiles
 }
 
 /**
- * One GET of the embed URL from this server. 2xx, 3xx, 401 and 403 mean something answered there; anything else, an
- * error or 3 s without an answer is offline. It does not prove that the page inside is drawing frames.
+ * One GET from this server of probeUrl when the feed has one, else of the embed URL. Only 2xx and 3xx (not followed)
+ * are live; any other status, an error or 3 s without an answer is offline. It does not prove that the page inside is
+ * drawing frames.
  */
-export async function probeEmbedReachability(tile: ScreenTile, fetcher: typeof fetch = fetch): Promise<ScreenTile> {
-  const url = isSafeEmbedUrl(tile.embedUrl ?? tile.embed_url)
-  if (!url || tile.session_active === false) return tile
+export async function probeEmbedReachability(
+  tile: ScreenTile,
+  fetcher: typeof fetch = fetch,
+  probeUrl?: string,
+): Promise<ScreenTile> {
+  const embed = isSafeEmbedUrl(tile.embedUrl ?? tile.embed_url)
+  if (!embed || tile.session_active === false) return tile
+  const url = isSafeProbeUrl(probeUrl) ?? embed
   const started = Date.now()
   let reason = 'embed_unreachable'
   try {
@@ -742,7 +821,7 @@ export async function probeEmbedReachability(tile: ScreenTile, fetcher: typeof f
     })
     // A stream never ends, so drop the body once the status is known.
     await res.body?.cancel().catch(() => {})
-    if (res.status < 400 || res.status === 401 || res.status === 403) {
+    if (res.status >= 200 && res.status < 400) {
       const { reason: _cleared, ...rest } = tile
       return {
         ...rest,
@@ -774,7 +853,7 @@ export async function probeScreenWall(options?: {
   const adapters = options?.adapters ?? [defaultAgyStatusAdapter, defaultScreenPacksAdapter, defaultAgentBoxesAdapter]
   const measured_at = new Date().toISOString()
 
-  const configured = readConfiguredScreens(env)
+  const { tiles: configured, probeUrls } = configuredScreens(env)
 
   if (!baseUrl && !options?.adapters && configured.length === 0) {
     return {
@@ -822,7 +901,7 @@ export async function probeScreenWall(options?: {
     tiles = tiles.filter((t) => t.agentId.toLowerCase() === q || t.agentName.toLowerCase().includes(q))
   }
 
-  tiles = await Promise.all(tiles.map((t) => probeEmbedReachability(t, fetcher)))
+  tiles = await Promise.all(tiles.map((t) => probeEmbedReachability(t, fetcher, probeUrls.get(t.embedUrl ?? ''))))
 
   const provenance_summary = summarizeProvenance(tiles)
   const status: ScreenWallResponse['status'] =

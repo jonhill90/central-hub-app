@@ -69,7 +69,7 @@ describe('provenance comes from the probe', () => {
         const host = new URL(String(url)).hostname
         if (host.startsWith('web.')) throw new TypeError('connect refused')
         if (host.startsWith('t1.')) return new Response('', { status: 502 })
-        return new Response('', { status: host.startsWith('t2.') ? 401 : 200 })
+        return new Response('', { status: host.startsWith('t2.') ? 302 : 200 })
       }) as typeof fetch,
     })
     expect(wall.tiles.map((t) => t.provenance)).toEqual(['measured_live', 'offline', 'offline', 'measured_live'])

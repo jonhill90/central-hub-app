@@ -103,6 +103,7 @@ export function ScreenWallClient({ initialData, initialFilter = 'all', hubHost =
   const [takeoverError, setTakeoverError] = useState<string | null>(null)
   const [chosenLayout, setChosenLayout] = useState<WallLayout | null>(null)
   const [chatOpen, setChatOpen] = useState(false)
+  const [matrixLayout, setMatrixLayout] = useState<'matrix' | 'spotlight' | null>(null)
   const [host, setHost] = useState<string | null>(hubHost)
 
   useEffect(() => {
@@ -189,7 +190,10 @@ export function ScreenWallClient({ initialData, initialFilter = 'all', hubHost =
   const expandedEmbedUrl = expandedTile ? getVerifiedEmbedUrl(expandedTile) : null
   const embeddable = activeTiles.filter((t) => paneEmbedUrl(t, host)).length
   const layout: WallLayout = chosenLayout ?? (embeddable >= 2 ? 'matrix' : 'cards')
-  const ordered = layout === 'cards' ? [] : orderForMatrix(visibleTiles)
+  // Once shown, the matrix stays mounted (hidden under Cards) so its iframes keep their sessions.
+  if (layout !== 'cards' && layout !== matrixLayout) setMatrixLayout(layout)
+  const shownMatrix = layout === 'cards' ? matrixLayout : layout
+  const ordered = orderForMatrix(visibleTiles)
   const paneTiles = ordered.slice(0, MATRIX_PANES)
   const cardTiles = layout === 'cards' ? visibleTiles : ordered.slice(MATRIX_PANES)
 
@@ -338,16 +342,18 @@ export function ScreenWallClient({ initialData, initialFilter = 'all', hubHost =
 
       <div className="hub-screens-body">
       <div className="hub-screens-main">
-      {layout !== 'cards' && visibleTiles.length > 0 && (
-        <ScreenMatrix
-          layout={layout}
-          tiles={paneTiles}
-          measuredAt={devMock ? '' : data.measured_at}
-          hubHost={host}
-          takeovers={takeovers}
-          takeoverBusy={takeoverBusy}
-          onToggleTakeover={toggleTakeover}
-        />
+      {shownMatrix && visibleTiles.length > 0 && (
+        <div data-testid="screen-matrix-keep" style={{ display: layout === 'cards' ? 'none' : 'contents' }}>
+          <ScreenMatrix
+            layout={shownMatrix}
+            tiles={paneTiles}
+            measuredAt={devMock ? '' : data.measured_at}
+            hubHost={host}
+            takeovers={takeovers}
+            takeoverBusy={takeoverBusy}
+            onToggleTakeover={toggleTakeover}
+          />
+        </div>
       )}
 
       {cardTiles.length > 0 && (

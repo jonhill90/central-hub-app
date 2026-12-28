@@ -775,12 +775,14 @@ Each part has an exit path; see the [PRD](../PRD.md) and the [component register
 
 | Variable | Value |
 |---|---|
-| `HUB_LIVE_SCREENS_JSON` | a JSON array of `{"url","label","mode"}`, or CSV entries `url,label,mode` split by `;` or new lines |
+| `HUB_LIVE_SCREENS_JSON` | a JSON array of `{"embedUrl","agentName","mode"}` objects (fields below), or CSV entries `url,label,mode` split by `;` or new lines |
 | `HUB_SCREEN_1_URL` … `HUB_SCREEN_4_URL` | one feed each, with `HUB_SCREEN_n_LABEL` and `HUB_SCREEN_n_MODE` |
 
 `mode` is `desktop` (the default), `browser`, `terminal` or `app`. At most four configured feeds are read. A URL must be `https`, or `http` on loopback, with no user name or password in it, and every signed-in user's browser receives it.
 
-The web server asks each URL once per wall load, with a 3 s limit: 2xx, 3xx, 401 and 403 read as live, anything else as offline. That shows the address answers, not that the screen is drawing. A loopback URL is probed from the web server but opened by the viewer's browser, so it is only meaningful when both are one machine. A page that forbids framing shows an empty pane.
+A JSON entry also takes `url` or `embed_url` for `embedUrl`, `label` or `name` for `agentName`, `laneLabel` or `lane`, `id`, `provider`, and `probeUrl` or `probe_url`. `probeUrl` is what the web server fetches in place of the display URL, and the browser never receives it. It may be `https`, or `http` to loopback, a single-label or `*.svc[.cluster.local]` service name, or a private IPv4 address; an unsafe one leaves the tile offline.
+
+The web server asks each feed once per wall load, with a 3 s limit: 2xx and 3xx read as live, anything else (401 and 403 included) as offline, so give a feed behind a login a `probeUrl` that answers without one. That shows the address answers, not that the screen is drawing. A loopback URL is probed from the web server but opened by the viewer's browser, so it is only meaningful when both are one machine. A page that forbids framing shows an empty pane.
 
 A pane is view-only until **Take Control** (the takeover lease) or **Interact**. This is a guard in the page: it does not stop anyone who opens the feed's URL directly. A URL on the hub's own host is never framed.
 

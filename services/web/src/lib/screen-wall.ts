@@ -730,6 +730,24 @@ export function isSafeProbeUrl(raw: string | null | undefined): string | null {
   }
 }
 
+/** A probe target inside the cluster or on this machine, which the front door may proxy to. */
+function isInternalProbeUrl(url: string): boolean {
+  const host = new URL(url).hostname.toLowerCase()
+  return (
+    LOOPBACK_HOSTS.has(host) ||
+    /^[a-z]([a-z0-9-]*[a-z0-9])?$/.test(host) ||
+    CLUSTER_SUFFIXES.some((suffix) => host.endsWith(suffix)) ||
+    /^(10\.\d+|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+$/.test(host)
+  )
+}
+
+/** The same-origin address a browser frames for a proxied feed; null for modes the proxy does not serve. */
+function proxiedEmbedUrl(id: string, mode: ScreenMode): string | null {
+  if (mode === 'terminal') return `/live-screens/${id}/`
+  if (mode === 'app') return null
+  return `/live-screens/${id}/vnc.html?autoconnect=true&resize=scale&path=live-screens/${id}/websockify`
+}
+
 /**
  * The operator's own screen feeds: HUB_LIVE_SCREENS_JSON first, then HUB_SCREEN_1..4_URL/_LABEL/_MODE, at most four.
  * Empty by default. An unsafe URL keeps its tile, offline and without the URL, so the mistake can be seen.
@@ -747,7 +765,7 @@ function configuredScreens(env: Record<string, string | undefined>): { tiles: Sc
     })
   }
   const tiles = feeds
-    .filter((feed) => feed.url)
+    .filter((feed) => feed.url || feed.probeUrl)
     .slice(0, MAX_CONFIGURED_SCREENS)
     .map((feed, index) => {
       const slot = index + 1
@@ -756,10 +774,16 @@ function configuredScreens(env: Record<string, string | undefined>): { tiles: Sc
       const embed = isSafeEmbedUrl(feed.url)
       const probe = isSafeProbeUrl(feed.probeUrl)
       const badProbe = Boolean(feed.probeUrl) && !probe
-      const safe = badProbe ? null : embed
       const provider = feed.provider ? scrubSecrets(feed.provider).slice(0, 40) : ''
       const label = scrubSecrets(feed.label || `Screen ${slot}`).slice(0, 80)
       const id = configuredTileId(feed.id, slot, takenIds)
+      // With an internal probeUrl and its own id, the browser frames the hub's proxy. A display URL that is present
+      // must still be safe, so that a mistake in it stays visible.
+      const proxied =
+        probe && isInternalProbeUrl(probe) && id === feed.id && /^[a-z0-9-]{1,32}$/.test(id) && (!feed.url || embed)
+          ? proxiedEmbedUrl(id, mode)
+          : null
+      const safe = badProbe ? null : (proxied ?? embed)
       if (safe && probe) probeUrls.set(id, probe)
       return normalizeScreenTile({
         id,

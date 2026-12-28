@@ -18,7 +18,7 @@ const feed = {
 }
 
 describe('HUB_LIVE_SCREENS_JSON entries', () => {
-  it('fetches probeUrl, returns embedUrl and never sends probeUrl to the browser', async () => {
+  it('fetches probeUrl, returns the proxy path and never sends probeUrl to the browser', async () => {
     const asked: string[] = []
     const wall = await probeScreenWall({ env: feeds(feed), fetcher: recorder(asked) })
     expect(asked).toEqual([feed.probeUrl])
@@ -26,7 +26,7 @@ describe('HUB_LIVE_SCREENS_JSON entries', () => {
     expect(wall.tiles[0]).toMatchObject({
       id: 'neko-1',
       agentName: 'Neko',
-      embedUrl: feed.embedUrl,
+      embedUrl: '/live-screens/neko-1/vnc.html?autoconnect=true&resize=scale&path=live-screens/neko-1/websockify',
       mode: 'browser',
       provider: 'neko',
       provenance: 'measured_live',

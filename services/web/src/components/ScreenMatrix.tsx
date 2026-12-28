@@ -13,11 +13,14 @@ export const MATRIX_PANES = 4
 const STALE_MS = 90_000
 const PANE_MODE_LABELS = { desktop: 'Desktop', browser: 'Browser', terminal: 'Terminal', app: 'App' } as const
 
-/** The URL a pane may frame. The hub's own host is refused: with allow-same-origin it would escape its sandbox. */
+/** The URL a pane may frame. The hub's own host is refused: with allow-same-origin it would escape its sandbox. The
+ *  one exception is the authenticated screen proxy's own path, which only operator-configured feeds are served on. */
 export function paneEmbedUrl(tile: ScreenTile, hubHost: string | null): string | null {
   if (tile.provenance !== 'measured_live' || tile.session_active === false) return null
   const url = isSafeEmbedUrl(tile.embedUrl ?? tile.embed_url)
-  if (!url || (hubHost && new URL(url).host === hubHost.toLowerCase())) return null
+  if (!url) return null
+  if (url.startsWith('/')) return url
+  if (hubHost && new URL(url).host === hubHost.toLowerCase()) return null
   return url
 }
 

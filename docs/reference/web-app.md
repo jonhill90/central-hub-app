@@ -778,12 +778,28 @@ Each part has an exit path; see the [PRD](../PRD.md) and the [component register
 | `HUB_LIVE_SCREENS_JSON` | a JSON array of `{"embedUrl","agentName","mode"}` objects (fields below), or CSV entries `url,label,mode` split by `;` or new lines |
 | `HUB_SCREEN_1_URL` … `HUB_SCREEN_4_URL` | one feed each, with `HUB_SCREEN_n_LABEL` and `HUB_SCREEN_n_MODE` |
 
-`mode` is `desktop` (the default), `browser`, `terminal` or `app`. At most four configured feeds are read. A URL must be `https`, or `http` on loopback, with no user name or password in it, and every signed-in user's browser receives it.
+`mode` is `desktop` (the default), `browser`, `terminal` or `app`. At most four configured feeds are read. A display URL must be `https`, or `http` on loopback, with no user name or password in it, and every signed-in user's browser receives it.
 
 A JSON entry also takes `url` or `embed_url` for `embedUrl`, `label` or `name` for `agentName`, `laneLabel` or `lane`, `id`, `provider`, and `probeUrl` or `probe_url`. `probeUrl` is what the web server fetches in place of the display URL, and the browser never receives it. It may be `https`, or `http` to loopback, a single-label or `*.svc[.cluster.local]` service name, or a private IPv4 address; an unsafe one leaves the tile offline.
 
 The web server asks each feed once per wall load, with a 3 s limit: 2xx and 3xx read as live, anything else (401 and 403 included) as offline, so give a feed behind a login a `probeUrl` that answers without one. That shows the address answers, not that the screen is drawing. A loopback URL is probed from the web server but opened by the viewer's browser, so it is only meaningful when both are one machine. A page that forbids framing shows an empty pane.
 
-A pane is view-only until **Take Control** (the takeover lease) or **Interact**. This is a guard in the page: it does not stop anyone who opens the feed's URL directly. A URL on the hub's own host is never framed.
+### The authenticated screen proxy
+
+A JSON entry with an internal `probeUrl` (loopback, a single-label or `*.svc[.cluster.local]` name, or a private IPv4 address) and its own `id` (`a-z`, `0-9`, `-`, at most 32) is served on the hub's own origin, and needs no `embedUrl` and no route of its own:
+
+| `mode` | The browser frames |
+|---|---|
+| `desktop`, `browser` (noVNC) | `/live-screens/<id>/vnc.html?autoconnect=true&resize=scale&path=live-screens/<id>/websockify` |
+| `terminal` (ttyd) | `/live-screens/<id>/` |
+
+`app` entries are not proxied. The built `server.js` is a front door (`scripts/live-screens-proxy.mjs`) that serves `/live-screens/` and passes everything else to Next.js on a free loopback port (`HUB_INNER_PORT` fixes it). `next dev` and `next start` do not serve `/live-screens/`.
+
+- With `HUB_AUTH=oidc` or local sign-in, every request and WebSocket needs a valid `hub_session` (`401`). A WebSocket or a write must also come from one of the hub's own origins (`403`). A socket is closed when its session expires. With sign-in off, only loopback is served.
+- Any signed-in user, of any admitted group, can use a proxied screen, input included.
+- The screen service never receives the cookie. It receives its own address as `Host` and `Origin`. It cannot set cookies or register a service worker.
+- The frame is same-origin, so **script served by a screen service runs as the signed-in viewer on the hub**. Proxy only services whose pages you trust.
+
+A pane is view-only until **Take Control** (the takeover lease) or **Interact**. This is a guard in the page: it does not stop anyone who opens the feed's URL directly. A full URL on the hub's own host is never framed; only the proxy's own paths are.
 
 In the Studio dock, a remote edit shows its stage, elapsed time, claiming worker, diff, and the pull request when there is one.

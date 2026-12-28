@@ -17,10 +17,18 @@ export function isScreenMode(value: unknown): value is ScreenMode {
   return value === 'terminal' || value === 'browser' || value === 'desktop' || value === 'app'
 }
 
+/** A path on the hub's own authenticated screen proxy (scripts/live-screens-proxy.mjs): no traversal, no `//`. */
+export function isSameOriginScreenPath(value: string): boolean {
+  if (!/^\/live-screens\/[a-z0-9-]{1,32}(\/[^\s<>"']*)?$/.test(value)) return false
+  const path = value.split(/[?#]/)[0]
+  return !/\.\.|\/\/|\\|%2e|%2f|%5c/i.test(path)
+}
+
 export function isSafeEmbedUrl(raw: string | null | undefined): string | null {
   if (!raw || typeof raw !== 'string') return null
   const trimmed = raw.trim()
   if (!trimmed) return null
+  if (trimmed.startsWith('/')) return isSameOriginScreenPath(trimmed) ? trimmed : null
   try {
     const parsed = new URL(trimmed)
     if (parsed.username || parsed.password) return null

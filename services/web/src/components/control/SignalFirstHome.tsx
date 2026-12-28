@@ -294,7 +294,7 @@ export function SignalFirstHome({
           )}
           <Link href="/studio" className="sfh-quick-link">Studio</Link>
           <Link href="/agents" className="sfh-quick-link">Agents</Link>
-          <Link href="/connect" className="sfh-quick-link">Packs</Link>
+          <Link href="/connect/systems" className="sfh-quick-link">Integrations</Link>
           <Link href="/chat" className="sfh-quick-link">Chat</Link>
           <button
             type="button"

@@ -15,6 +15,7 @@ import {
   extractWaveLabel,
   summarizeControlPipeline,
 } from '@/components/control/NowStrip'
+import { summarizeConnection } from '@/lib/connection-status'
 import {
   MAX_TOP_SIGNALS,
   SignalFirstHome,
@@ -34,22 +35,20 @@ describe('W43 Signal-First Cockpit & NowStrip', () => {
     expect(hubPageSrc).not.toContain('Wave 40')
 
     const healthy = summarizeControlPipeline({
-      healthOk: true,
-      healthStatus: 'ok',
+      connection: summarizeConnection(true, ['ok']),
       pendingDecisions: 0,
       decisionsAvailable: true,
     })
-    expect(healthy.waveLabel).toBe('Live')
+    expect(healthy.waveLabel).toBe('None reported')
     expect(healthy.liveLabel).toBe('Live')
 
     const standby = summarizeControlPipeline({
-      healthOk: false,
-      healthStatus: 'offline',
+      connection: summarizeConnection(false, []),
       pendingDecisions: 0,
       decisionsAvailable: false,
     })
-    expect(standby.waveLabel).toBe('Idle')
-    expect(standby.liveLabel).toBe('Standby')
+    expect(standby.waveLabel).toBe('None reported')
+    expect(standby.liveLabel).toBe('Offline')
   })
 
   it('extractWaveLabel pulls live wave labels without inventing stale defaults', () => {
@@ -99,7 +98,7 @@ describe('W43 DevMockContext defaults to Live', () => {
 
     const toggleHtml = html(createElement(DevMockProvider, null, createElement(DevMockToggle)))
     expect(toggleHtml).toContain('aria-pressed="false"')
-    expect(toggleHtml).toContain('>Live</span>')
+    expect(toggleHtml).toContain('>Checking…</span>')
     expect(toggleHtml).not.toContain('DEV MOCK')
 
     const badgeHtml = html(createElement(DevMockBadge))

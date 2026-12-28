@@ -118,3 +118,11 @@ def test_probe_status_includes_agent_box_worker(engine):
     assert row["latency_ms"] == 42
     assert isinstance(row["age_seconds"], int) and row["age_seconds"] >= 0
     assert isinstance(row["expires_at"], str) and row["expires_at"].endswith("Z")
+
+    # Expire the stored snapshot and verify probe-status drops it.
+    with _store._lock:
+        _ts, entry = _store._entries["antigravity"]
+        _store._entries["antigravity"] = (_ts - _store._ttl_seconds - 5.0, entry)
+    exp_status, exp_body = _http(port, "GET", "/api/v1/packs/probe-status", token=ADMIN_TOKEN)
+    assert exp_status == 200, exp_body
+    assert "antigravity" not in {r["pack_id"] for r in exp_body["probes"]}

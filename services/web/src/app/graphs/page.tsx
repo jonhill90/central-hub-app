@@ -35,7 +35,7 @@ export default async function Graphs({ searchParams }: { searchParams?: Promise<
     <div className="hub-sf-page" data-testid="screenfit-page">
       <div className="wb-page-head hub-sf-head">
         <h1><Network size={24} aria-hidden="true" /> Graphs</h1>
-        <p className="muted">Deterministic directed acyclic graphs (DAGs): task execution topologies, delivery pipeline speed graph, and knowledge graphs. Bounded iterative cycles are on <Link href="/loops">Loops</Link>; the fact graph is on <Link href="/facts">Facts</Link>.</p>
+        <p className="muted">Task execution topologies (pure acyclic DAGs, and DAGs with bounded retry loops), the delivery pipeline speed graph, and knowledge graphs. Bounded iterative cycles are on <Link href="/loops">Loops</Link>; the fact graph is on <Link href="/facts">Facts</Link>.</p>
       </div>
       <GraphsWorkspaceClient
         initialView={view}

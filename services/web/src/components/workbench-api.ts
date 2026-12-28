@@ -5,10 +5,10 @@ import type { ChatMessage, WbChatError, WbChatQueued, WbChatResult } from '@/lib
 
 export type Sent<T> = { ok: true; result: T } | { ok: false; status: number; error: string; reason: string | null; code?: string | null }
 
-export async function send<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: object): Promise<Sent<T>> {
+export async function send<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: object, signal?: AbortSignal): Promise<Sent<T>> {
   try {
     const res = await fetch(path, {
-      method, credentials: 'same-origin', cache: 'no-store',
+      method, credentials: 'same-origin', cache: 'no-store', signal,
       headers: { accept: 'application/json', ...(method === 'GET' ? {} : { 'x-central-hub-action': '1' }), ...(body ? { 'content-type': 'application/json' } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     })

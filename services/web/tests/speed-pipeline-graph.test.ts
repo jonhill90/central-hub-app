@@ -3,7 +3,7 @@ import { createElement, isValidElement, type ReactElement, type ReactNode } from
 import { renderToStaticMarkup } from 'react-dom/server'
 import { existsSync } from 'node:fs'
 import { SpeedPipelineGraph, SpeedPipelineView } from '@/components/SpeedPipelineGraph'
-import { GraphsWorkspaceClient } from '@/components/GraphsWorkspaceClient'
+import { GraphsWorkspaceClient, filterDags } from '@/components/GraphsWorkspaceClient'
 import { BUNDLED_GRAPHS } from '@/lib/bundled-graphs'
 import { parseGraphsView } from '@/lib/page-views'
 import {
@@ -109,5 +109,45 @@ describe('/graphs tabs', () => {
     expect(k).toContain('Count unavailable: no notebook')
     expect(parseGraphsView('speed')).toBe('speed')
     expect(parseGraphsView('nope')).toBe('dags')
+  })
+})
+
+describe('/graphs separates pure DAGs from bounded loops', () => {
+  // Cycle detection independent of the layout's: a depth-first walk that meets a step already on its own path.
+  const cyclic = (g: (typeof BUNDLED_GRAPHS)[number]) => {
+    const onPath = new Set<string>(), done = new Set<string>()
+    const walk = (id: string): boolean => {
+      if (onPath.has(id)) return true
+      if (done.has(id)) return false
+      onPath.add(id)
+      const found = g.edges.some((e) => e.from === id && walk(e.to))
+      onPath.delete(id)
+      done.add(id)
+      return found
+    }
+    return g.edges.some((e) => walk(e.from))
+  }
+  const names = (gs: readonly { name: string }[]) => gs.map((g) => g.name)
+
+  it('puts every acyclic topology under Pure DAGs and every retry topology under bounded loops', () => {
+    const pure = BUNDLED_GRAPHS.filter((g) => !cyclic(g)), loops = BUNDLED_GRAPHS.filter(cyclic)
+    expect(pure.length).toBeGreaterThan(0)
+    expect(loops.length).toBeGreaterThan(0)
+    expect(names(filterDags(BUNDLED_GRAPHS, 'pure'))).toEqual(names(pure))
+    expect(names(filterDags(BUNDLED_GRAPHS, 'loops'))).toEqual(names(loops))
+    expect(filterDags(BUNDLED_GRAPHS, 'all')).toHaveLength(BUNDLED_GRAPHS.length)
+  })
+
+  it('draws only the filtered topologies, with a link to /loops', () => {
+    for (const filter of ['pure', 'loops'] as const) {
+      const h = renderToStaticMarkup(createElement(GraphsWorkspaceClient, {
+        graphs: [...BUNDLED_GRAPHS], source: 'bundled', initialDagFilter: filter,
+        factGraph: { ok: false, reason: 'x' }, vaultGraph: { ok: false, reason: 'x' },
+      }))
+      const listed = [...h.matchAll(/data-loop-graph="([^"]+)"/g)].map((m) => m[1])
+      expect(listed).toEqual(filterDags(BUNDLED_GRAPHS, filter).map((g) => g.id))
+      expect(h).toContain(`data-dag-filter="${filter}" aria-pressed="true"`)
+      expect(h).toContain('href="/loops"')
+    }
   })
 })

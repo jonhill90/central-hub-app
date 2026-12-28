@@ -4,12 +4,16 @@ import Link from 'next/link'
 import { RefreshCw } from 'lucide-react'
 import type { HarnessRead, RunsRead, StripRun } from '@/lib/work-live-sync'
 
+/** The latest sync, when not every source answered. */
+export interface PartialSync { at: string; failed: string[] }
+
 export interface ParallelStripProps {
   liveSync: boolean
   onToggle: (on: boolean) => void
   onRefresh: () => void
   syncing: boolean
   lastSynced: string | null
+  partialSync?: PartialSync | null
   errors: string[]
   harnesses: HarnessRead
   runs: RunsRead
@@ -29,7 +33,15 @@ function runLink(r: StripRun) {
   )
 }
 
-export function ParallelExecutionStrip({ liveSync, onToggle, onRefresh, syncing, lastSynced, errors, harnesses, runs, boardLive }: ParallelStripProps) {
+function syncLabel(lastSynced: string | null, partial: PartialSync | null | undefined, boardLive: boolean) {
+  if (partial) {
+    const what = partial.failed.length === 3 ? 'Sync failed' : 'Partial sync'
+    return `${what} · ${clock(partial.at)} (${partial.failed.join(', ')} unavailable)`
+  }
+  return lastSynced ? `Last synced ${clock(lastSynced)}` : boardLive ? 'Not synced yet' : 'Task board is not live'
+}
+
+export function ParallelExecutionStrip({ liveSync, onToggle, onRefresh, syncing, lastSynced, partialSync, errors, harnesses, runs, boardLive }: ParallelStripProps) {
   return (
     <div className="hub-card work-parallel-strip" data-testid="work-parallel-strip" aria-label="Active parallel execution">
       <div className="work-parallel-head">
@@ -40,9 +52,9 @@ export function ParallelExecutionStrip({ liveSync, onToggle, onRefresh, syncing,
             Live Sync
           </label>
           <span className="text-[var(--muted)]" data-testid="work-last-synced">
-            {lastSynced ? `Last synced ${clock(lastSynced)}` : boardLive ? 'Not synced yet' : 'Task board is not live'}
+            {syncLabel(lastSynced, partialSync, boardLive)}
           </span>
-          <button type="button" className="hub-chip-btn" data-testid="work-refresh" onClick={onRefresh} disabled={syncing}>
+          <button type="button" className="hub-chip-btn" data-testid="work-refresh" onClick={onRefresh} aria-busy={syncing}>
             <RefreshCw size={12} aria-hidden="true" /> Refresh
           </button>
         </span>
@@ -77,6 +89,7 @@ export function ParallelExecutionStrip({ liveSync, onToggle, onRefresh, syncing,
         ) : (
           <>
             {runs.active.length === 0 ? <span className="text-[var(--muted)]">0 runs active.</span> : <ul>{runs.active.map(runLink)}</ul>}
+            {runs.truncated && <span className="text-[var(--muted)]">More runs are active than listed.</span>}
             {runs.recent.length > 0 && (
               <>
                 <span className="work-parallel-label">Recent</span>

@@ -3,9 +3,13 @@
 import type { ManagedTask } from './work-board-helpers'
 
 export const LIVE_SYNC_MS = 10_000
+/** One read's limit, under the poll interval, so a stalled request is over before the next tick. */
+export const SYNC_TIMEOUT_MS = 8_000
 export const RUNS_URL = '/api/v1/runs?limit=20'
 export const HARNESS_URL = '/api/v1/harnesses/status'
 const ACTIVE = ['RUNNING', 'PAUSED_ASK', 'WAITING_CHILDREN']
+/** Each active status is asked for by name: an older run still going is not among the latest 20 of every status. */
+export const ACTIVE_RUNS_URLS = ACTIVE.map((s) => `/api/v1/runs?status=${s}&limit=200`)
 const RECENT_MAX = 5
 
 export interface StripRun { runId: string; graphId: string; status: string }
@@ -13,7 +17,7 @@ export interface StripHarness { id: string; label: string; workers: number }
 export type RunsRead =
   | { state: 'pending' }
   | { state: 'unavailable'; reason: string }
-  | { state: 'ready'; active: StripRun[]; recent: StripRun[] }
+  | { state: 'ready'; active: StripRun[]; recent: StripRun[]; truncated?: boolean }
 export type HarnessRead =
   | { state: 'pending' }
   | { state: 'unavailable'; reason: string }
@@ -35,6 +39,7 @@ export function parseRuns(body: unknown): RunsRead {
     state: 'ready',
     active: runs.filter((r) => ACTIVE.includes(r.status)),
     recent: runs.filter((r) => !ACTIVE.includes(r.status)).slice(0, RECENT_MAX),
+    truncated: body.truncated === true,
   }
 }
 
@@ -50,24 +55,58 @@ export function parseHarnesses(body: unknown): HarnessRead {
   return { state: 'ready', online }
 }
 
-async function readJson(url: string): Promise<{ body: unknown } | { failed: string }> {
+/** Runs one request under a signal that aborts after SYNC_TIMEOUT_MS or when the caller's does. */
+export async function withTimeout<T>(outer: AbortSignal | undefined, request: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const ctrl = new AbortController()
+  const abort = () => ctrl.abort()
+  if (outer?.aborted) abort()
+  else outer?.addEventListener('abort', abort, { once: true })
+  const timer = setTimeout(abort, SYNC_TIMEOUT_MS)
   try {
-    const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store' })
-    const body: unknown = await res.json().catch(() => null)
-    if (res.ok) return { body }
-    return { failed: isObj(body) ? text(body.error, `HTTP ${res.status}`) : `HTTP ${res.status}` }
-  } catch {
-    return { failed: 'the app could not be reached' }
+    return await request(ctrl.signal)
+  } finally {
+    clearTimeout(timer)
+    outer?.removeEventListener('abort', abort)
   }
 }
 
-export async function readRuns(): Promise<RunsRead> {
-  const r = await readJson(RUNS_URL)
+async function readJson(url: string, outer?: AbortSignal): Promise<{ body: unknown } | { failed: string }> {
+  return withTimeout(outer, async (signal) => {
+    const stopped = { failed: 'the read timed out or was stopped' }
+    try {
+      const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store', signal })
+      const body: unknown = await res.json().catch(() => null)
+      if (signal.aborted) return stopped
+      if (res.ok) return { body }
+      return { failed: isObj(body) ? text(body.error, `HTTP ${res.status}`) : `HTTP ${res.status}` }
+    } catch {
+      return signal.aborted ? stopped : { failed: 'the app could not be reached' }
+    }
+  })
+}
+
+async function readRunList(url: string, signal?: AbortSignal): Promise<RunsRead> {
+  const r = await readJson(url, signal)
   return 'failed' in r ? { state: 'unavailable', reason: r.failed } : parseRuns(r.body)
 }
 
-export async function readHarnesses(): Promise<HarnessRead> {
-  const r = await readJson(HARNESS_URL)
+/** Recent runs from the latest 20, active ones from a read per active status; any failed read makes runs unavailable. */
+export async function readRuns(signal?: AbortSignal): Promise<RunsRead> {
+  const reads = await Promise.all([RUNS_URL, ...ACTIVE_RUNS_URLS].map((url) => readRunList(url, signal)))
+  const active = new Map<string, StripRun>()
+  let truncated = false
+  for (const [i, read] of reads.entries()) {
+    if (read.state !== 'ready') return read
+    for (const r of read.active) active.set(r.runId, r)
+    // The first read is the latest 20 of every status, so it is always cut short on a busy hub.
+    if (i > 0 && read.truncated) truncated = true
+  }
+  const latest = reads[0] as Extract<RunsRead, { state: 'ready' }>
+  return { state: 'ready', active: [...active.values()], recent: latest.recent.filter((r) => !active.has(r.runId)), truncated }
+}
+
+export async function readHarnesses(signal?: AbortSignal): Promise<HarnessRead> {
+  const r = await readJson(HARNESS_URL, signal)
   return 'failed' in r ? { state: 'unavailable', reason: r.failed } : parseHarnesses(r.body)
 }
 

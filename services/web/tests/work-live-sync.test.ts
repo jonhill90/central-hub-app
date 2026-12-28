@@ -9,7 +9,7 @@ import { ParallelExecutionStrip, type ParallelStripProps } from '@/components/st
 import { BUNDLED_GRAPHS } from '@/lib/bundled-graphs'
 import { DEFAULT_WORKSPACE_DOC, migrateWorkspaceDoc } from '@/lib/hub-workspace-doc'
 import { loopRules } from '@/lib/loop-governance'
-import { HARNESS_URL, LIVE_SYNC_MS, RUNS_URL, mergeFreshTasks, parseHarnesses, parseRuns } from '@/lib/work-live-sync'
+import { ACTIVE_RUNS_URLS, HARNESS_URL, LIVE_SYNC_MS, RUNS_URL, SYNC_TIMEOUT_MS, mergeFreshTasks, parseHarnesses, parseRuns, readRuns } from '@/lib/work-live-sync'
 import type { ManagedTask } from '@/lib/work-board-helpers'
 
 // SPEC-0132: the live parallel Kanban and the loop governance rows.
@@ -72,7 +72,7 @@ describe('HubWorkManager live sync', () => {
     calls = []
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       calls.push(url)
-      const body = url === RUNS_URL ? { available: true, runs: [] }
+      const body = url.startsWith('/api/v1/runs') ? { available: true, runs: [] }
         : url === HARNESS_URL ? { measured: true, harnesses: [] }
           : { ok: true, result: { tasks: [] } }
       return new Response(JSON.stringify(body), { status: 200 })
@@ -138,5 +138,124 @@ describe('a saved sidebar', () => {
   it('takes the Loops label unless the user renamed it', () => {
     expect(label('Workflows')).toBe('Loops')
     expect(label('My cycles')).toBe('My cycles')
+  })
+})
+
+describe('a stalled or partial sync', () => {
+  let host: HTMLDivElement
+  let root: Root
+  let mounted: boolean
+  let stall: (url: string) => boolean
+  let fail: (url: string) => boolean
+  let signals: { url: string; signal: AbortSignal }[]
+  const q = (id: string) => host.querySelector(`[data-testid="${id}"]`) as HTMLElement
+  const label = () => q('work-last-synced').textContent
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  const refresh = () => act(async () => { q('work-refresh').click(); await vi.advanceTimersByTimeAsync(0) })
+  const taskSignals = () => signals.filter((s) => s.url.startsWith('/api/v1/workbench/tasks'))
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+    signals = []
+    stall = () => false
+    fail = () => false
+    vi.stubGlobal('fetch', vi.fn((url: string, init: RequestInit) => {
+      signals.push({ url, signal: init.signal! })
+      // A stalled request settles only when its signal aborts, as fetch does.
+      if (stall(url)) return new Promise((_, reject) => init.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))
+      if (fail(url)) return Promise.resolve(new Response('{"error":"down"}', { status: 500 }))
+      const body = url.startsWith('/api/v1/runs') ? { available: true, runs: [] }
+        : url === HARNESS_URL ? { measured: true, harnesses: [] }
+          : { ok: true, result: { tasks: [] } }
+      return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }))
+    }))
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    mounted = false
+  })
+  afterEach(() => {
+    if (mounted) act(() => root.unmount())
+    host.remove()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+  const mount = async () => {
+    mounted = true
+    await act(async () => { root.render(createElement(HubWorkManager, { initialTasks: [], liveApi: true, canWrite: true })) })
+    await advance(0)
+  }
+
+  it.each(['/api/v1/workbench/tasks', '/api/v1/runs', '/api/v1/harnesses'])('times out a stalled %s read and syncs again', async (prefix) => {
+    stall = (url) => url.startsWith(prefix)
+    await mount()
+    expect(label()).toBe('Not synced yet')
+    await advance(SYNC_TIMEOUT_MS)
+    expect(signals.filter((s) => s.url.startsWith(prefix)).every((s) => s.signal.aborted)).toBe(true)
+    expect(label()).toContain('Partial sync')
+    stall = () => false
+    await refresh()
+    expect(label()).toBe('Last synced 00:00:08 UTC')
+  })
+
+  it('lets a manual refresh replace a sync in flight', async () => {
+    stall = () => true
+    await mount()
+    const first = taskSignals()[0].signal
+    stall = () => false
+    await refresh()
+    expect(first.aborted).toBe(true)
+    expect(label()).toBe('Last synced 00:00:00 UTC')
+    expect(q('work-refresh').getAttribute('aria-busy')).toBe('false')
+    await advance(LIVE_SYNC_MS)
+    expect(taskSignals()).toHaveLength(3)
+  })
+
+  it('aborts every read in flight on unmount', async () => {
+    stall = () => true
+    await mount()
+    expect(signals).toHaveLength(3 + ACTIVE_RUNS_URLS.length)
+    expect(signals.some((s) => s.signal.aborted)).toBe(false)
+    act(() => root.unmount())
+    mounted = false
+    expect(signals.every((s) => s.signal.aborted)).toBe(true)
+  })
+
+  it('does not move "Last synced" on a partial sync, and says what failed', async () => {
+    await mount()
+    expect(label()).toBe('Last synced 00:00:00 UTC')
+    fail = (url) => url === HARNESS_URL
+    await advance(LIVE_SYNC_MS)
+    expect(label()).toBe('Partial sync · 00:00:10 UTC (harnesses unavailable)')
+    fail = () => true
+    await advance(LIVE_SYNC_MS)
+    expect(label()).toBe('Sync failed · 00:00:20 UTC (tasks, runs, harnesses unavailable)')
+    fail = () => false
+    await advance(LIVE_SYNC_MS)
+    expect(label()).toBe('Last synced 00:00:30 UTC')
+  })
+})
+
+describe('the active-run count', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+  const run = (run_id: string, status: string) => ({ run_id, graph_id: 'g/v1', status })
+  const answer = (by: (url: string) => object) => vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(by(url)), { status: 200 })))
+
+  it('finds an active run that is older than the latest 20', async () => {
+    answer((url) => ({
+      available: true,
+      truncated: url === RUNS_URL,
+      runs: url === RUNS_URL ? [run('new', 'DELIVERED')] : url.includes('status=RUNNING') ? [run('old', 'RUNNING')] : [],
+    }))
+    const read = await readRuns()
+    expect(read).toEqual({ state: 'ready', active: [{ runId: 'old', graphId: 'g/v1', status: 'RUNNING' }], recent: [{ runId: 'new', graphId: 'g/v1', status: 'DELIVERED' }], truncated: false })
+  })
+
+  it('says when more are active than it lists, and is unavailable if one active read fails', async () => {
+    answer((url) => ({ available: true, truncated: url.includes('status=RUNNING'), runs: [] }))
+    expect(await readRuns()).toMatchObject({ truncated: true })
+    answer((url) => (url.includes('status=PAUSED_ASK') ? { available: false, detail: 'no database' } : { available: true, runs: [] }))
+    expect(await readRuns()).toEqual({ state: 'unavailable', reason: 'no database' })
   })
 })

@@ -55,8 +55,8 @@ import {
   type WorkTaskStatus,
 } from '@/lib/work-board-helpers'
 import { send, sentence } from '@/components/workbench-api'
-import { LIVE_SYNC_MS, mergeFreshTasks, readHarnesses, readRuns, type HarnessRead, type RunsRead } from '@/lib/work-live-sync'
-import { ParallelExecutionStrip } from './ParallelExecutionStrip'
+import { LIVE_SYNC_MS, mergeFreshTasks, readHarnesses, readRuns, withTimeout, type HarnessRead, type RunsRead } from '@/lib/work-live-sync'
+import { ParallelExecutionStrip, type PartialSync } from './ParallelExecutionStrip'
 import { LiveLoopOverlay, LiveLoopPill } from '@/components/LiveLoopOverlay'
 
 export type { ManagedTask }
@@ -222,9 +222,11 @@ export function HubWorkManager({
   const [syncing, setSyncing] = useState(false)
   const [lastSynced, setLastSynced] = useState<string | null>(null)
   const [syncErrors, setSyncErrors] = useState<string[]>([])
+  const [partialSync, setPartialSync] = useState<PartialSync | null>(null)
   const [harnessRead, setHarnessRead] = useState<HarnessRead>({ state: 'pending' })
   const [runsRead, setRunsRead] = useState<RunsRead>({ state: 'pending' })
-  const pollingRef = useRef(false)
+  // The sync in flight, so a manual refresh or an unmount can abort it.
+  const syncRef = useRef<AbortController | null>(null)
   // Counts local changes; a task read that one overtook is dropped.
   const mutationEpochRef = useRef(0)
 
@@ -311,19 +313,25 @@ export function HubWorkManager({
     return true
   }
 
-  const syncNow = useCallback(async () => {
-    if (pollingRef.current) return
-    pollingRef.current = true
+  const syncNow = useCallback(async (manual = false) => {
+    // A poll waits its turn; a manual refresh replaces whatever is in flight.
+    if (syncRef.current && !manual) return
+    syncRef.current?.abort()
+    const ctrl = new AbortController()
+    syncRef.current = ctrl
     setSyncing(true)
     try {
       const epoch = mutationEpochRef.current
       const [taskRes, runs, harnesses] = await Promise.all([
-        liveApi ? send<WorkTaskList>('GET', `${API}?limit=200`) : Promise.resolve(null),
-        readRuns(),
-        readHarnesses(),
+        liveApi ? withTimeout(ctrl.signal, (signal) => send<WorkTaskList>('GET', `${API}?limit=200`, undefined, signal)) : Promise.resolve(null),
+        readRuns(ctrl.signal),
+        readHarnesses(ctrl.signal),
       ])
+      // Replaced or unmounted: this answer is nobody's.
+      if (ctrl.signal.aborted) return
       const errors: string[] = []
-      if (taskRes && !taskRes.ok) errors.push(`tasks: ${taskRes.error}`)
+      const failed: string[] = []
+      if (taskRes && !taskRes.ok) { failed.push('tasks'); errors.push(`tasks: ${taskRes.error}`) }
       const overtaken = epoch !== mutationEpochRef.current || inFlightTasksRef.current.size > 0 || inFlightCreateRef.current
       if (taskRes?.ok && !overtaken) {
         const fresh = taskRes.result.tasks.map(mapServerTask)
@@ -331,16 +339,25 @@ export function HubWorkManager({
       }
       setRunsRead(runs)
       setHarnessRead(harnesses)
-      if (runs.state === 'unavailable') errors.push(`runs: ${runs.reason}`)
-      if (harnesses.state === 'unavailable') errors.push(`harnesses: ${harnesses.reason}`)
+      if (runs.state === 'unavailable') { failed.push('runs'); errors.push(`runs: ${runs.reason}`) }
+      if (harnesses.state === 'unavailable') { failed.push('harnesses'); errors.push(`harnesses: ${harnesses.reason}`) }
       setSyncErrors(errors)
-      // "Last synced" moves only when the board itself was read and applied.
-      if (taskRes?.ok && !overtaken) setLastSynced(new Date().toISOString())
+      // "Last synced" moves only when all three were read and the board was applied.
+      const at = new Date().toISOString()
+      if (liveApi && failed.length) setPartialSync({ at, failed })
+      else if (taskRes?.ok && !overtaken) { setPartialSync(null); setLastSynced(at) }
     } finally {
-      pollingRef.current = false
-      setSyncing(false)
+      if (syncRef.current === ctrl) {
+        syncRef.current = null
+        setSyncing(false)
+      }
     }
   }, [liveApi])
+
+  useEffect(() => () => {
+    syncRef.current?.abort()
+    syncRef.current = null
+  }, [])
 
   useEffect(() => {
     if (!liveSync) return
@@ -775,9 +792,10 @@ export function HubWorkManager({
       <ParallelExecutionStrip
         liveSync={liveSync}
         onToggle={setLiveSync}
-        onRefresh={() => void syncNow()}
+        onRefresh={() => void syncNow(true)}
         syncing={syncing}
         lastSynced={lastSynced}
+        partialSync={partialSync}
         errors={syncErrors}
         harnesses={harnessRead}
         runs={runsRead}

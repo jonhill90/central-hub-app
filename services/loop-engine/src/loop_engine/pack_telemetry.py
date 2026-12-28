@@ -28,6 +28,7 @@ TELEMETRY_PATH_ENV = "HUB_PACK_TELEMETRY_PATH"
 TELEMETRY_TTL_ENV = "HUB_PACK_TELEMETRY_TTL_SECONDS"
 DEFAULT_TTL_SECONDS = 300.0
 ALLOWED_STATUSES = frozenset({
+    "auth_needed",
     "live",
     "degraded",
     "offline",
@@ -84,6 +85,8 @@ def _normalize_pack_entry(pack_id: str, raw: Any, *, worker_id: str, collected_a
     if not isinstance(raw, dict):
         raise PackTelemetryError(f"telemetry entry for {pack_id} must be an object")
     status_raw = raw.get("status", "unconfigured")
+    if status_raw == "ok":
+        status_raw = "live"
     unknown_status_note = ""
     if not isinstance(status_raw, str) or status_raw not in ALLOWED_STATUSES:
         unknown_status_note = f" (unknown status: {_clean_text(status_raw, 32)})"

@@ -1,3 +1,4 @@
+import { remoteAdmin, reply } from '@/lib/studio-queue'
 import { NextResponse } from 'next/server'
 import { getWorktreeDiff, resolveCodeEditWorktree, scrubSecrets } from '@/lib/studio-code-edit'
 
@@ -6,6 +7,7 @@ export const dynamic = 'force-dynamic'
 export async function GET(req: Request) {
   const gate = resolveCodeEditWorktree(req)
   if (!gate.enabled) {
+    if (remoteAdmin(req)) return reply(200, { enabled: true, remote: true, files: [], diff: '' })
     return NextResponse.json(
       {
         enabled: false,

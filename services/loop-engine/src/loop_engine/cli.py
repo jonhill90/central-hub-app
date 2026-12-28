@@ -1248,6 +1248,8 @@ def main(argv: list[str] | None = None) -> int:
 
     worker = commands.add_parser("worker", help="the subscription harness pull worker an agent box runs (spec 0044)")
     worker_arguments(worker)
+    from . import pack_probe_daemon
+    pack_probe_daemon.add_arguments(commands.add_parser("probe-packs", help="publish workstation probes"))
     rag_sync = commands.add_parser("rag-sync", help="idempotently sync Markdown corpora to POST /workbench/rag/ingest")
     rag_sync_arguments(rag_sync)
     args = parser.parse_args(argv)
@@ -1273,6 +1275,8 @@ def main(argv: list[str] | None = None) -> int:
         return _compose(args)
     if args.command == "ontology-versions":
         return _ontology_versions(args)
+    if args.command == "probe-packs":
+        return pack_probe_daemon.main(args)
     if args.command == "worker":
         from .harness_worker import main as worker_main
 

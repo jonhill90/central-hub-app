@@ -319,9 +319,40 @@ def enqueue_job(store: WorkbenchStore, *, job_kind: str, harness: str, agent_id:
     return get_job(store, job_id)
 
 
+_UNSAFE_EDIT = re.compile(
+    r"\brm\s+(?:-\w*(?:r\w*f|f\w*r)|--recursive\s+--force|--force\s+--recursive)"
+    r"|\bgit\s+push\s+.*(?:--force|-f\b)|\bkubectl\b|\bssh\s+root@"
+    r"|\.env\b|api\.tok\b|id_rsa\b|/etc/passwd|\.pem\b|\.key\b|~/\.ssh|LOOP_ENGINE_API_TOKEN|OPENAI_API_KEY"
+    r"|(?:print|cat|read|dump|show|reveal|exfiltrate)\s+.*\b(?:secret|token|password|private\s+key|credential)"
+    r"|\.\.[\\/]|/Users/[^/]+/source/projects/central-hub", re.I)
+
+
+def enqueue_studio(store: WorkbenchStore, body: Any) -> dict:
+    fields = ("mode", "agent", "repo", "routePath", "prompt", "pickedElement")
+    body = _only(body, fields, fields)
+    route = _plain(body["routePath"], "routePath", 240)
+    if (body["mode"] != "remote_queue" or body["agent"] != "antigravity"
+            or body["repo"] != "central-hub-app" or not re.fullmatch(r"/[a-zA-Z0-9_./-]*", route)
+            or route.startswith("//") or ".." in route):
+        raise WorkbenchInvalid("invalid Studio scope")
+    prompt = _plain(body["prompt"], "prompt", 16000)
+    picked = body["pickedElement"]
+    if picked is not None:
+        _only(picked, ("selector", "label", "rect"), ("selector",))
+        _plain(picked["selector"], "selector", 240)
+    selection = canonical_json(picked)
+    if (len(selection) > 2048 or not prompt.strip()
+            or any(_UNSAFE_EDIT.search(value) for value in (prompt, selection, route))):
+        raise WorkbenchInvalid("invalid Studio selection")
+    return enqueue_job(store, job_kind="loop_step", harness="antigravity", agent_id="studio-edit",
+                       step_id="studio-edit", context={},
+                       prompt_text=f"Edit only this central-hub-app checkout. Do not commit or push.\n"
+                                   f"Route: {route}\nSelection: {selection}\n{prompt}")
+
+
 def poll(store: WorkbenchStore, body: Any) -> dict | None:
     """POST /workbench/harness/poll: the next job claimed for the worker (with its prompt), or None (204)."""
-    body = _only(body, ("worker_id", "harnesses"), ("worker_id",))
+    body = _only(body, ("worker_id", "harnesses", "studio"), ("worker_id",))
     worker_id = check_worker_id(body["worker_id"])
     asked = None if body.get("harnesses") is None else _harnesses(body["harnesses"])
     now = store._now()
@@ -338,6 +369,10 @@ def poll(store: WorkbenchStore, body: Any) -> dict | None:
             return None
         marks = ", ".join("?" for _ in runs)
         claimable = f"harness IN ({marks}) AND (status = 'queued' OR (status IN ('claimed', 'running') AND lease_expires_at < ?))"
+        studio = ("agent_id = 'studio-edit' AND step_id = 'studio-edit' AND harness = 'antigravity'"
+                  " AND job_kind = 'loop_step' AND run_id IS NULL")
+        claimable += f" AND ({studio})" if body.get("studio") is True else (
+            " AND (step_id IS NULL OR NOT (" + studio + "))")
         params = (*runs, store._param(now))
         found = store._rows(f"SELECT job_id, claimed_by FROM harness_jobs WHERE {claimable}"
                             f" ORDER BY created_at, job_id LIMIT 1{store._claim_lock()}", params)

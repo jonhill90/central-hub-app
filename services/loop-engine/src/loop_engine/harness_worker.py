@@ -234,7 +234,7 @@ class HarnessWorker:
 
     def __init__(self, client: HubClient, worker_id: str, harnesses: list[str], *, display_name: str | None = None,
                  host_label: str = "agent-box", template: str = DEFAULT_TEMPLATE,
-                 workdir: str | None = None, job_timeout: float = 900.0, poll_interval: float = 2.0,
+                 studio: bool = False, workdir: str | None = None, job_timeout: float = 900.0, poll_interval: float = 2.0,
                  push_pack_telemetry: bool = False, telemetry_interval: float = DEFAULT_TELEMETRY_INTERVAL,
                  log: Callable[[str], None] | None = None) -> None:
         if not WORKER_ID.match(worker_id):
@@ -248,6 +248,9 @@ class HarnessWorker:
         self.client, self.worker_id, self.harnesses = client, worker_id, list(harnesses)
         self.display_name, self.host_label = display_name or worker_id, host_label
         self.template = template
+        self.studio = studio
+        if studio and (not workdir or harnesses != ["antigravity"]):
+            raise WorkerError("--studio requires --workdir and only the antigravity harness")
         self.workdir = workdir or tempfile.mkdtemp(prefix="acpx-worker-")
         self.job_timeout, self.poll_interval = job_timeout, poll_interval
         self.push_pack_telemetry = bool(push_pack_telemetry)
@@ -268,7 +271,10 @@ class HarnessWorker:
             raise WorkerError(f"loop-engine refused the registration (HTTP {answer.status})")
 
     def poll(self) -> dict | None:
-        answer = self.client.post("/workbench/harness/poll", {"worker_id": self.worker_id, "harnesses": self.harnesses})
+        request = {"worker_id": self.worker_id, "harnesses": self.harnesses}
+        if self.studio:
+            request["studio"] = True
+        answer = self.client.post("/workbench/harness/poll", request)
         if answer.status == 204:
             return None
         if answer.status != 200 or not answer.body or not isinstance(answer.body.get("job"), dict):
@@ -309,7 +315,51 @@ class HarnessWorker:
         self._log(f"job {job_id} {status} in {duration} ms")
         return status
 
+    def _studio_git(self, *args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=self.workdir, stderr=subprocess.DEVNULL,
+                                       timeout=10, text=True, errors="replace")
+
+    def _studio_base(self) -> str:
+        root = os.path.realpath(self.workdir)
+        if (not re.fullmatch(r"/(?:private/)?tmp/wt-[\w.-]+", root)
+                or self._studio_git("rev-parse", "--show-toplevel").strip() != root
+                or not os.path.isfile(os.path.join(root, ".git"))
+                or not self._studio_git("branch", "--show-current").strip().startswith("feat/")
+                or self._studio_git("status", "--porcelain")):
+            raise ValueError("expected a clean feature worktree")
+        subprocess.run(["git", "config", "--get", "remote.origin.url",
+                        r"^(https://github\.com/|git@github\.com:)jonhill90/central-hub-app(\.git)?$"],
+                       cwd=root, check=True, timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return self._studio_git("rev-parse", "HEAD").strip()
+
+    def _studio_result(self, base: str) -> str:
+        diff = self._studio_git("diff", "--no-ext-diff", "--no-textconv", base, "--")
+        if not diff or self._studio_git("ls-files", "--others", "--exclude-standard"):
+            raise ValueError("expected tracked edits")
+        clean = scrub_text(redact(diff)).replace("\r", "")
+        if re.search(r"BEGIN .*PRIVATE KEY|^diff --git .*[/ ](\.env\b|id_rsa|secrets\b|[^/ ]+\.(pem|key)\b)",
+                     clean, re.M | re.I):
+            raise ValueError("sensitive diff")
+        link = None
+        try:
+            url = subprocess.check_output(["gh", "pr", "view", "--json", "url", "--jq", ".url"],
+                                          cwd=self.workdir, timeout=5, text=True, stderr=subprocess.DEVNULL).strip()
+            if re.fullmatch(r"https://github\.com/jonhill90/central-hub-app/pull/[1-9][0-9]*", url):
+                link = url
+        except (OSError, subprocess.SubprocessError):
+            pass
+        size = min(len(clean), 55000)
+        while True:
+            result = json.dumps({"diff": clean[:size], "truncated": size < len(clean), "prUrl": link})
+            if len(result) <= RESULT_MAX:
+                return result
+            size //= 2
+
     def _execute(self, job: dict, lost: threading.Event) -> tuple[str, str | None, str | None]:
+        is_edit = (job.get("agent_id") == "studio-edit" and job.get("step_id") == "studio-edit"
+                   and job.get("job_kind") == "loop_step" and job.get("run_id") is None)
+        if self.studio != is_edit or (is_edit and job["harness"] != "antigravity"):
+            return "failed", None, "wrong worker scope"
         prompt = job.get("prompt_text") or ""
         context = job.get("context") if isinstance(job.get("context"), dict) else {}
         model_hint = context.get("model_hint") if isinstance(context.get("model_hint"), str) else None
@@ -321,10 +371,16 @@ class HarnessWorker:
             return "failed", None, str(exc)
         try:
             safe_cwd = validate_cwd(self.workdir)
+            env = None
+            if is_edit:
+                base = self._studio_base()
+                argv = ["agy", "--mode", "accept-edits", "--output-format", "text", "--print=" + prompt]
+                stdin_text = None
+                env = {k: os.environ[k] for k in ("PATH", "HOME", "USER", "LANG", "TMPDIR") if k in os.environ}
             child = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                     cwd=safe_cwd, shell=False, text=True, encoding="utf-8", errors="replace",
+                                     cwd=safe_cwd, env=env, shell=False, text=True, encoding="utf-8", errors="replace",
                                      start_new_session=True)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
             return "failed", None, f"the harness command could not start ({exc.__class__.__name__})"
         with self._child_lock:
             self._child = child
@@ -339,6 +395,13 @@ class HarnessWorker:
                 self._child = None
         if self.stopping.is_set() and child.returncode != 0:
             return "failed", None, "the worker was stopped while the harness ran"
+        if is_edit:
+            if child.returncode or lost.is_set():
+                return "failed", None, "Studio edit failed"
+            try:
+                return "completed", self._studio_result(base), None
+            except (OSError, ValueError, subprocess.SubprocessError):
+                return "failed", None, "Studio could not produce a safe tracked diff"
         if child.returncode != 0 or not out.strip():
             tail = scrub_text(redact((err or "").strip()))[-ERROR_MAX + 60:]
             why = f"exit code {child.returncode}" if child.returncode != 0 else "no output"
@@ -457,6 +520,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--command-template", default=DEFAULT_TEMPLATE,
                         help="the acpx command, split once with no shell; {agent} and {harness} only "
                              f"(default '{DEFAULT_TEMPLATE}'); the prompt goes on stdin")
+    parser.add_argument("--studio", action="store_true", help="claim only Studio edits in a dedicated worktree")
     parser.add_argument("--workdir", help="the folder the harness runs in (default a new empty one)")
     parser.add_argument("--job-timeout", type=float, default=900.0, help="seconds one job may run (default 900)")
     parser.add_argument("--poll-interval", type=float, default=2.0, help="seconds between empty polls (default 2)")
@@ -474,7 +538,7 @@ def main(args: argparse.Namespace) -> int:
         worker = HarnessWorker(
             client, args.worker_id, [h.strip() for h in args.harnesses.split(",") if h.strip()],
             display_name=args.display_name, host_label=args.host_label, template=args.command_template,
-            workdir=args.workdir, job_timeout=args.job_timeout,
+            studio=getattr(args, "studio", False), workdir=args.workdir, job_timeout=args.job_timeout,
             poll_interval=args.poll_interval,
             push_pack_telemetry=bool(getattr(args, "push_pack_telemetry", False)),
             telemetry_interval=float(getattr(args, "telemetry_interval", DEFAULT_TELEMETRY_INTERVAL)))

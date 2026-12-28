@@ -36,7 +36,8 @@ export default async function Chat({ searchParams }: { searchParams: Search }) {
         agents={agents}
         initialAgent={one(sp.agent)}
         initialThread={one(sp.thread)}
-        initialPrompt={one(sp.q)?.slice(0, PROMPT_MAX)}
+        // Cut by code points, so a surrogate pair at the bound is not split.
+        initialPrompt={Array.from(one(sp.q) ?? '').slice(0, PROMPT_MAX).join('') || undefined}
         availableModels={availableModels}
         liveControl={liveControl}
       />

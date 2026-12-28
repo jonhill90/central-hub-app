@@ -68,6 +68,19 @@ describe('browseNotes', () => {
     expect(browseNotes(notes, { query: 'q'.repeat(300) + ' absent' }).matched).toBe(1)
     expect(browseNotes(notes, { tag: 't'.repeat(200) }).matched).toBe(1)
   })
+  it('never cuts a surrogate pair, so a bounded tag and query survive the URL', () => {
+    const long = 'a'.repeat(79) + '😀'
+    const notes = [note('a.md', 'A', [long + 'tail'])]
+    const tag = browseNotes(notes).topTags[0].tag
+    expect(tag).toBe(long)
+    const back = new URLSearchParams(browseParams({ tag })).get('tag')!
+    expect(browseNotes(notes, { tag: back }).matched).toBe(1)
+
+    const q = 'a'.repeat(299) + '😀'
+    const titled = [note('b.md', q)]
+    const qBack = new URLSearchParams(browseParams({ query: q + 'tail' })).get('q')!
+    expect(browseNotes(titled, { query: qBack }).matched).toBe(1)
+  })
   it('pages, and clamps the limit and offset', () => {
     expect(browseNotes(NOTES, { limit: 4 })).toMatchObject({ matched: 6, hasMore: true })
     expect(browseNotes(NOTES, { limit: 4, offset: 4 }).items).toHaveLength(2)

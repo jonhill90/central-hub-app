@@ -19,8 +19,11 @@ export const TOP_TAGS = 15
 export const QUERY_MAX = 300
 export const TAG_MAX = 80
 
+/** The first max code points of s: a cut by UTF-16 units could split a surrogate pair, which a URL cannot carry. */
+const cut = (s: string, max: number): string => Array.from(s).slice(0, max).join('')
+
 /** The one form a tag is counted and matched in; '' for a blank one. */
-export const normalizeTag = (t: string): string => t.trim().toLowerCase().slice(0, TAG_MAX).trimEnd()
+export const normalizeTag = (t: string): string => cut(t.trim().toLowerCase(), TAG_MAX).trimEnd()
 
 export interface BrowseOptions { category?: string; query?: string; tag?: string; limit?: number; offset?: number }
 export interface BrowseItem extends NoteMeta { category: KnowledgeCategoryId }
@@ -76,7 +79,7 @@ const whole = (v: number | undefined, fallback: number, min: number, max: number
 /** Filter by query, tag (exact once normalized) and category; an overlong query or tag is cut. With no query the order is by path; an unknown category
  *  filters nothing (the route refuses it before this). */
 export function browseNotes(notes: readonly NoteMeta[], opts: BrowseOptions = {}): BrowseResult {
-  const query = opts.query?.trim().slice(0, QUERY_MAX) ?? ''
+  const query = cut(opts.query?.trim() ?? '', QUERY_MAX)
   const tag = normalizeTag(opts.tag ?? '')
   const category = opts.category && isCategoryId(opts.category) ? opts.category : null
   const limit = whole(opts.limit, BROWSE_LIMIT, 1, BROWSE_LIMIT_MAX)

@@ -506,10 +506,11 @@ main:has(.chw) .ch-page-head p { min-width: 0; margin: 0; font-size: 13px; white
   /* /profile: each tab's panel keeps its own height inside the one scrolling pane. */
   .hub-sf-page .profile-grid { align-content: start; align-items: start; gap: var(--sf-gap); }
 
-  /* /loops: filter bar and head keep their height, the graph rail and the drawing fill the rest of the viewport. */
-  .hub-sf-page .hub-sf-panel > .lx { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; margin: 0; }
+  /* /loops and /graphs: the explorer is one scrolling pane. Its stacked blocks (bars, rail, head, canvas, trigger
+     subscriptions) keep their natural height, so a short viewport scrolls instead of crushing the drawing to nothing. */
+  .hub-sf-page .hub-sf-panel > .lx { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; margin: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; }
   .hub-sf-page .lx > * { flex: 0 0 auto; }
-  .hub-sf-page .lx > .lx-body { flex: 1 1 0; min-height: 0; align-items: stretch; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .hub-sf-page .lx > .lx-body { flex: 0 0 auto; align-items: stretch; grid-template-columns: minmax(0, 1fr); }
   .hub-sf-page .lx-rail { position: static; max-height: 120px; min-height: 0; height: auto; overflow-x: auto; overflow-y: auto; }
   .hub-sf-page .lx-rail .lx-card { padding: 5px 9px; }
   .hub-sf-page .lx-rail .lx-card small, .hub-sf-page .lx-rail .lx-tags { display: none; }
@@ -525,8 +526,7 @@ main:has(.chw) .ch-page-head p { min-width: 0; margin: 0; font-size: 13px; white
   .hub-sf-page .lg-inspector { position: static; max-height: none; height: 100%; min-height: 0; }
 }
 @media (min-width: 1601px) and (min-height: 560px) {
-  .hub-sf-page .lx > .lx-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
-  .hub-sf-page .lx-rail { height: 100%; max-height: none; }
+  .hub-sf-page .lx-rail { max-height: 240px; }
   .hub-sf-page .lx-rail .lx-card small, .hub-sf-page .lx-rail .lx-tags { display: revert; }
   .hub-sf-page .lx-rail ul { display: grid; }
   .hub-sf-page .lx-rail li { flex: initial; }
@@ -686,14 +686,20 @@ main:has(.chw) .ch-page-head p { min-width: 0; margin: 0; font-size: 13px; white
   .hub-sf-page .runs-board { min-height: 100%; grid-template-rows: auto minmax(0, 1fr); }
   .hub-sf-page .runs-board > .runs-table-wrap { min-height: 0; }
 
-  /* 5A: the canvas fills the main pane; the inspector floats in its top-right corner, the node inspector below it. */
+  /* 5A: the canvas fills the main pane; the inspector floats in its top-right corner, the node inspector below it,
+     both in a gutter the toolbar, HUD and stage leave free. */
   .hub-sf-page .lx-main > .lx-canvas { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
   .hub-sf-page .lx-canvas > .lg { flex: 1 1 0; min-height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+  /* At least 440px of drawing, more on a tall window; the pane above scrolls to it. */
+  .hub-sf-page .lx-main > .lx-canvas { flex: 0 0 auto; height: auto; min-height: 520px; }
+  .hub-sf-page .lx-canvas > .lg { flex: 1 0 auto; grid-template-rows: auto; }
+  .hub-sf-page .lx-canvas .lg-stage-wrap > .lg-stage { min-height: 440px; }
+  .lx-canvas:not(.insp-collapsed) .lg-stage-wrap > .lg-stage { width: auto; margin-right: calc(min(300px, 42%) + 10px); }
   .lx-canvas > .lx-insp { position: absolute; z-index: 5; top: 0; right: 0; width: min(300px, 42%); max-height: 58%; margin: 0; }
   .lx-canvas > .lx-insp[data-open='false'] { width: auto; max-width: min(300px, 42%); }
   .lx-canvas:not(.insp-collapsed) .lg-toolbar, .lx-canvas:not(.insp-collapsed) .lg-hud { margin-right: calc(min(300px, 42%) + 10px); }
   .lx-canvas.insp-collapsed .lg-toolbar { margin-right: 200px; }
-  .lx-canvas .lg-inspector { position: absolute; z-index: 4; right: 0; bottom: 0; width: min(300px, 42%); height: auto; max-height: calc(42% - 8px); box-shadow: var(--shadow-sm); }
+  .lx-canvas .lg-inspector { position: absolute; z-index: 4; top: auto; right: 0; bottom: 0; width: min(300px, 42%); height: auto; max-height: calc(42% - 8px); box-shadow: var(--shadow-sm); }
   .hub-sf-page .lx-canvas .lg-inspector { position: absolute; height: auto; max-height: calc(42% - 8px); }
 
   /* 6A: the cards grid or the roster+sheet fills the remaining viewport height with inner scroll. */

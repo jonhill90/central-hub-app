@@ -20,9 +20,9 @@ export interface QuizViewProps {
   onSave: () => void
 }
 
-function card(letter: 'a' | 'b', option: Option, on: boolean, pick: () => void) {
+function card(letter: 'a' | 'b', option: Option, on: boolean, busy: boolean, pick: () => void) {
   return (
-    <button type="button" className={`cq-card${on ? ' on' : ''}`} aria-pressed={on} data-testid={`quiz-option-${letter}`} onClick={pick}>
+    <button type="button" className={`cq-card${on ? ' on' : ''}`} aria-pressed={on} data-testid={`quiz-option-${letter}`} disabled={busy} onClick={pick}>
       <span className="cq-card-title"><b>{letter.toUpperCase()}</b>{option.title}</span>
       <span className="cq-preview">
         {option.lines.map((line, i) => <span key={i}>{line}</span>)}
@@ -47,9 +47,9 @@ export function CalibrationQuizView({ answers, index, busy, status, canUndo, onI
         <span className="muted">Quick presets</span>
         {PRESETS.map((p) => {
           const on = QUESTIONS.every((x) => answers[x.id] === p.answers[x.id])
-          return <button key={p.id} type="button" className={`btn sm cq-preset${on ? ' on' : ''}`} aria-pressed={on} onClick={() => onPreset(p.answers)}>{p.label}</button>
+          return <button key={p.id} type="button" className={`btn sm cq-preset${on ? ' on' : ''}`} aria-pressed={on} disabled={busy} onClick={() => onPreset(p.answers)}>{p.label}</button>
         })}
-        {canUndo && <button type="button" className="btn sm ghost" onClick={onUndo}>Undo preset</button>}
+        {canUndo && <button type="button" className="btn sm ghost" disabled={busy} onClick={onUndo}>Undo preset</button>}
       </div>
 
       <div className="cq-cols">
@@ -68,11 +68,11 @@ export function CalibrationQuizView({ answers, index, busy, status, canUndo, onI
           </nav>
           <h2 id="cq-title">{index + 1}. {q.title}</h2>
           <div className="cq-cards">
-            {card('a', q.a, picked === 'a' || picked === 'both', pick('a'))}
-            {card('b', q.b, picked === 'b' || picked === 'both', pick('b'))}
+            {card('a', q.a, picked === 'a' || picked === 'both', busy, pick('a'))}
+            {card('b', q.b, picked === 'b' || picked === 'both', busy, pick('b'))}
           </div>
           <div className="cq-actions">
-            {EXTRA.map(([c, label]) => <button key={c} type="button" className={`btn sm cq-extra${picked === c ? ' on' : ''}`} aria-pressed={picked === c} onClick={pick(c)}>{label}</button>)}
+            {EXTRA.map(([c, label]) => <button key={c} type="button" className={`btn sm cq-extra${picked === c ? ' on' : ''}`} aria-pressed={picked === c} disabled={busy} onClick={pick(c)}>{label}</button>)}
             <span className="cq-gap" />
             <button type="button" className="btn sm" disabled={index === 0} onClick={() => onIndex(index - 1)}>Previous</button>
             <button type="button" className="btn sm" disabled={index === last} onClick={() => onIndex(index + 1)}>Next</button>

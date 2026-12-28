@@ -19,7 +19,7 @@ import { CalibrationQuizView } from './CalibrationQuiz'
 import { TestDriveView } from './TestDrive'
 import { PageViewSwitcher, usePageView } from './PageViewSwitcher'
 import {
-  PROFILE_TABS, loadAnswers, parseProfileTab, saveCalibration, saveMessage, storeAnswers,
+  PROFILE_TABS, loadAnswers, parseProfileTab, saveCalibration, saveMessage, settledStatus, storeAnswers,
   type Answers, type ProfileTab, type ScenarioId,
 } from '@/lib/calibration'
 import { useHubWorkspace } from './studio/HubWorkspaceProvider'
@@ -97,18 +97,21 @@ export function ProfileClient({ viewer, initialTab = 'quiz' }: { viewer: Viewer;
   const [scenario, setScenario] = useState<ScenarioId>('morning')
   const [saving, setSaving] = useState(false)
   const [status, setStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+  const revision = useRef(0) // counts changes to the picks, so a save can tell whether it is out of date
   useEffect(() => { setAnswers(loadAnswers()) }, [])
 
   const keep = (next: Answers) => {
+    revision.current++
     setAnswers(next)
     setStatus(storeAnswers(next) ? null : { kind: 'error', text: NOT_KEPT })
   }
   const saveQuiz = async () => {
     setSaving(true)
     setStatus(null)
+    const sent = revision.current
     const kept = storeAnswers(answers)
     const said = saveMessage(await saveCalibration(answers, send))
-    setStatus(kept ? said : { kind: 'error', text: `${said.text} ${NOT_KEPT}` })
+    setStatus(settledStatus(kept ? said : { kind: 'error', text: `${said.text} ${NOT_KEPT}` }, sent, revision.current))
     await profile.reload()
     setSaving(false)
   }

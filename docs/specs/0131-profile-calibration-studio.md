@@ -22,9 +22,16 @@ rules from a blank box is hard, and there is no way to see what a rule would cha
 
 - **Quiz.** Ten A/B questions with Both, Depends and Skip, and three presets that fill all ten. Each pick maps to one
   fixed sentence in `services/web/src/lib/calibration.ts`. Picks are kept in the browser. Saving stores the sentences as
-  `preference` rules through `/api/v1/profile/rules`; no engine change. Save reads the rules first, replaces or removes
-  only sentences the quiz wrote itself, and leaves hand-written rules and skipped questions alone. A pick changes how an
-  agent presents things and never grants a permission.
+  `preference` rules through `/api/v1/profile/rules`; no engine change. A pick changes how an agent presents things and
+  never grants a permission.
+- **Ownership.** When the quiz makes a rule, the browser records its id and question in `localStorage`
+  (`hub_calibration_rules_v1`). Save reads the rules first and replaces or removes only rules with a recorded id; text is
+  never proof of ownership. A rule with the same text as a pick is not doubled and is not claimed. A rule edited on the
+  Rules tab gets a new id, so it counts as hand-written. Skipped and unanswered questions change nothing. The record is
+  per browser: rules saved from another browser, or after site data is cleared, are left in place, and a changed pick
+  adds a second rule that the user removes on the Rules tab. The page says so when the record cannot be written.
+- **Saving.** Picks and presets are disabled while a save runs, and a save whose picks changed meanwhile does not report
+  success. When every write fails the page says Not saved; Only partly saved means some rules are stored.
 - **Test drive.** Three scenarios answered in a standard style and in the picked style. Both are written examples and
   the page says so; no model is called. The SPEC-0128 reply check sits under them.
 - **Rules.** The saved rules as cards, and one-click copy of the export command for the four harnesses.

@@ -7,7 +7,7 @@ import { send } from '@/components/OperatorProfilePanel'
 import { ProfileClient } from '@/components/ProfileClient'
 import {
   PRESETS, QUESTIONS, SCENARIOS, answeredCount, calibratedReply, deriveRules, loadAnswers, parseAnswers, parseProfileTab,
-  saveCalibration, saveMessage, storeAnswers, type Answers,
+  RULE_IDS_KEY, loadOwnedRules, saveCalibration, saveMessage, settledStatus, storeAnswers, type Answers,
 } from '@/lib/calibration'
 import type { OperatorProfile, SoftRule } from '@/lib/operator-profile'
 import { SIGNED_OFF } from '@/lib/viewer'
@@ -46,10 +46,15 @@ function stubApi(soft: SoftRule[], answer: (c: Call) => { status: number; body: 
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     const call: Call = { url, method: init.method, headers: init.headers as Record<string, string>, body: init.body ? JSON.parse(String(init.body)) : null }
     calls.push(call)
-    const a = answer(call) ?? { status: 200, body: { ok: true, result: call.method === 'GET' ? profile(soft) : {} } }
+    // As the engine does, a save answers with the new rule's id.
+    const a = answer(call) ?? { status: 200, body: { ok: true, result: call.method === 'GET' ? profile(soft) : { id: String(calls.length).padStart(32, '0') } } }
     return new Response(JSON.stringify(a.body), { status: a.status, headers: { 'content-type': 'application/json' } })
   })
   return calls
+}
+function memory(owned: Record<string, string> = {}) {
+  const m = new Map<string, string>([[RULE_IDS_KEY, JSON.stringify(owned)]])
+  return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v) } }
 }
 afterEach(() => { vi.unstubAllGlobals() })
 
@@ -155,7 +160,7 @@ describe('saving the calibrated profile', () => {
 
   it('posts each derived rule to /api/v1/profile/rules as a preference', async () => {
     const calls = stubApi([])
-    const report = await saveCalibration({ morning: 'a', finish: 'b', learning: 'skip' }, send)
+    const report = await saveCalibration({ morning: 'a', finish: 'b', learning: 'skip' }, send, memory())
     expect(saveMessage(report)).toEqual({ kind: 'ok', text: 'Saved to your profile: 2 added, 0 replaced, 0 already saved.' })
     expect(calls.map((c) => [c.url, c.method])).toEqual([['/api/v1/profile/rules', 'GET'], ['/api/v1/profile/rules', 'POST'], ['/api/v1/profile/rules', 'POST']])
     expect(calls[1].body).toEqual({ action: 'save', gate: 'preference', directive: QUESTIONS[0].rules.a, priority: 0 })
@@ -165,12 +170,70 @@ describe('saving the calibrated profile', () => {
   it('does not double a saved rule, replaces a changed pick and leaves hand-written rules alone', async () => {
     const soft = [rule('a', QUESTIONS[0].rules.a), rule('b', QUESTIONS[1].rules.a), rule('c', 'My own words'), rule('d', QUESTIONS[2].rules.a), rule('e', QUESTIONS[1].rules.both)]
     const calls = stubApi(soft)
-    const report = await saveCalibration({ morning: 'a', finish: 'b' }, send)
+    const store = memory({ ['a'.repeat(32)]: 'morning', ['b'.repeat(32)]: 'finish', ['e'.repeat(32)]: 'finish' })
+    const report = await saveCalibration({ morning: 'a', finish: 'b' }, send, store)
     expect(report).toMatchObject({ added: 0, replaced: 1, unchanged: 1, removed: 1, failures: [] })
     expect(calls.slice(1).map((c) => [c.method, c.url, c.body?.id, c.body?.directive])).toEqual([
       ['POST', '/api/v1/profile/rules', 'b'.repeat(32), QUESTIONS[1].rules.b],
       ['DELETE', `/api/v1/profile/rules?id=${'e'.repeat(32)}`, undefined, undefined],
     ])
+  })
+
+  it('never replaces or removes a hand-written rule, even one with the quiz’s own words', async () => {
+    const soft = [rule('a', QUESTIONS[0].rules.a), rule('b', QUESTIONS[1].rules.a)]
+    const calls = stubApi(soft)
+    const store = memory()
+    const report = await saveCalibration({ morning: 'b', finish: 'a' }, send, store)
+    expect(report).toMatchObject({ added: 1, replaced: 0, unchanged: 1, removed: 0 })
+    expect(calls.slice(1).map((c) => [c.method, c.body?.id, c.body?.directive])).toEqual([['POST', undefined, QUESTIONS[0].rules.b]])
+    expect(loadOwnedRules(store)).toEqual({ ['2'.padStart(32, '0')]: 'morning' }) // only the new rule; matching text is not claimed
+  })
+
+  it('records the ids it makes and replaces only those on the next save', async () => {
+    const soft = [rule('a', QUESTIONS[0].rules.a)] // hand-written
+    let made = 'b'.repeat(32)
+    const calls = stubApi(soft, (c) => (c.method === 'POST' ? { status: 200, body: { ok: true, result: { id: made } } } : null))
+    const store = memory()
+    await saveCalibration({ morning: 'b' }, send, store)
+    expect(loadOwnedRules(store)).toEqual({ [made]: 'morning' })
+
+    soft.push(rule('b', QUESTIONS[0].rules.b))
+    made = 'c'.repeat(32)
+    calls.length = 0
+    expect(await saveCalibration({ morning: 'both' }, send, store)).toMatchObject({ replaced: 1, removed: 0 })
+    expect(calls.slice(1).map((c) => [c.method, c.body?.id])).toEqual([['POST', 'b'.repeat(32)]])
+    expect(loadOwnedRules(store)).toEqual({ [made]: 'morning' })
+  })
+
+  it('says so when the browser cannot record which rules the quiz made', async () => {
+    stubApi([], (c) => (c.method === 'POST' ? { status: 200, body: { ok: true, result: { id: 'b'.repeat(32) } } } : null))
+    const store = { getItem: () => null, setItem: () => { throw new Error('quota') } }
+    expect(saveMessage(await saveCalibration({ morning: 'a' }, send, store)).text).toContain('could not record which rules')
+  })
+
+  it('says Not saved, not Only partly saved, when every write fails', async () => {
+    stubApi([], (c) => (c.method === 'POST' ? { status: 409, body: { error: 'no room' } } : null))
+    const said = saveMessage(await saveCalibration({ morning: 'a', finish: 'a' }, send, memory()))
+    expect(said).toEqual({ kind: 'error', text: 'Not saved to your profile. Failed: Morning view (no room); Finish updates (no room).' })
+  })
+
+  it('never reports success for picks changed while the save ran', () => {
+    const ok = { kind: 'ok' as const, text: 'Saved to your profile: 1 added.' }
+    expect(settledStatus(ok, 3, 3)).toBe(ok)
+    const stale = settledStatus(ok, 3, 4)
+    expect(stale.kind).toBe('error')
+    expect(stale.text).toMatch(/^Your picks changed while saving/)
+  })
+
+  it('disables every control that changes the picks while saving', () => {
+    const buttons = (busy: boolean) => elements(CalibrationQuizView(view({ answers: FAST, canUndo: true, busy })))
+      .filter((el): el is ReactElement<Props & { disabled?: boolean; 'aria-pressed'?: boolean }> => el.type === 'button')
+      .filter((el) => 'aria-pressed' in (el.props as object) || text(el.props.children) === 'Undo preset')
+    const controls = buttons(true)
+    // option cards are drawn by a helper, so they are in this list too: 3 presets, undo, 2 cards, 3 extras
+    expect(controls).toHaveLength(9)
+    for (const el of controls) expect(el.props.disabled).toBe(true)
+    for (const el of buttons(false)) expect(el.props.disabled).toBeFalsy()
   })
 
   it('never says Saved when the API refuses or cannot be read', async () => {
@@ -179,7 +242,7 @@ describe('saving the calibrated profile', () => {
     expect(calls).toHaveLength(1)
 
     calls = stubApi([], (c) => (c.body?.directive === QUESTIONS[1].rules.a ? { status: 409, body: { error: 'the slice would pass 2048 bytes' } } : null))
-    const partly = saveMessage(await saveCalibration({ morning: 'a', finish: 'a' }, send))
+    const partly = saveMessage(await saveCalibration({ morning: 'a', finish: 'a' }, send, memory()))
     expect(partly.kind).toBe('error')
     expect(partly.text).toBe('Only partly saved: 1 added, 0 replaced, 0 already saved. Failed: Finish updates (the slice would pass 2048 bytes).')
     expect(partly.text).not.toMatch(/^Saved/)

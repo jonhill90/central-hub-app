@@ -194,6 +194,22 @@ export function storeAnswers(answers: Answers, store?: Store): boolean {
   try { (store ?? window.localStorage).setItem(ANSWERS_KEY, JSON.stringify(answers)); return true } catch { return false }
 }
 
+/** Which saved rules the quiz made: rule id to question id. Text never proves who wrote a rule. */
+export const RULE_IDS_KEY = 'hub_calibration_rules_v1'
+export type OwnedRules = Record<string, string>
+
+export function loadOwnedRules(store?: Store): OwnedRules {
+  try {
+    const data: unknown = JSON.parse((store ?? window.localStorage).getItem(RULE_IDS_KEY) ?? '')
+    if (!data || typeof data !== 'object') return {}
+    return Object.fromEntries(Object.entries(data).filter((e): e is [string, string] => QUESTIONS.some((q) => q.id === e[1])))
+  } catch { return {} }
+}
+
+export function storeOwnedRules(owned: OwnedRules, store?: Store): boolean {
+  try { (store ?? window.localStorage).setItem(RULE_IDS_KEY, JSON.stringify(owned)); return true } catch { return false }
+}
+
 // --- saving ----------------------------------------------------------------------------------------------------------
 
 export type Sent<T> = { ok: true; result: T; actor?: string } | { ok: false; error: string }
@@ -204,47 +220,66 @@ export interface SaveReport {
   failures: { short: string; error: string }[]
   /** Set when the saved rules could not be read, so nothing was sent. */
   blocked: string | null
+  /** True when the browser would not record which rules the quiz made. */
+  untracked: boolean
 }
 
 /**
- * Store the derived rules as soft preferences. The stored rules are read first, so a rule already there is not doubled
- * and a changed pick replaces the earlier quiz rule for the same question. Only text the quiz itself wrote is ever
- * replaced or removed; hand-written and edited rules are left alone, as are skipped and unanswered questions.
+ * Store the derived rules as soft preferences. The stored rules are read first, so a rule with the same text is not
+ * doubled. A changed pick replaces the rule the quiz made earlier for that question. Only rules whose ids this browser
+ * recorded when the quiz made them are ever replaced or removed; every other rule is left alone, whatever its text, as
+ * are skipped and unanswered questions.
  */
-export async function saveCalibration(answers: Answers, send: Send): Promise<SaveReport> {
-  const report: SaveReport = { added: 0, replaced: 0, unchanged: 0, removed: 0, failures: [], blocked: null }
+export async function saveCalibration(answers: Answers, send: Send, store?: Store): Promise<SaveReport> {
+  const report: SaveReport = { added: 0, replaced: 0, unchanged: 0, removed: 0, failures: [], blocked: null, untracked: false }
   const stored = await send<OperatorProfile>('GET')
   if (!stored.ok) return { ...report, blocked: stored.error }
   const soft: SoftRule[] = stored.result.soft
+  const owned = loadOwnedRules(store)
+  // Written after every change, so a save that stops halfway still knows what it made.
+  const record = () => { if (!storeOwnedRules(owned, store)) report.untracked = true }
   for (const rule of deriveRules(answers)) {
-    const earlier = soft.filter((r) => questionFor(r.directive)?.id === rule.id)
-    const same = earlier.find((r) => r.directive === rule.directive)
+    const earlier = soft.filter((r) => owned[r.id] === rule.id)
+    const same = earlier.find((r) => r.directive === rule.directive) ?? soft.find((r) => r.directive === rule.directive)
     let extra = earlier.filter((r) => r !== same)
     if (same) report.unchanged++
     else {
       const [old, ...rest] = extra
-      const sent = await send('POST', { action: 'save', gate: 'preference', directive: rule.directive, priority: old?.priority ?? 0, ...(old ? { id: old.id } : {}) })
+      const sent = await send<{ id?: string }>('POST', { action: 'save', gate: 'preference', directive: rule.directive, priority: old?.priority ?? 0, ...(old ? { id: old.id } : {}) })
       if (!sent.ok) { report.failures.push({ short: rule.short, error: sent.error }); continue }
-      if (old) report.replaced++
+      if (old) { delete owned[old.id]; report.replaced++ }
       else report.added++
+      if (sent.result?.id) owned[sent.result.id] = rule.id
+      else report.untracked = true
+      record()
       extra = rest
     }
     for (const r of extra) {
       const sent = await send('DELETE', undefined, `?id=${encodeURIComponent(r.id)}`)
-      if (sent.ok) report.removed++
+      if (sent.ok) { delete owned[r.id]; record(); report.removed++ }
       else report.failures.push({ short: rule.short, error: sent.error })
     }
   }
   return report
 }
 
+export interface SaveStatus { kind: 'ok' | 'error'; text: string }
+
 /** What the page says after a save. It says Saved only when every request succeeded. */
-export function saveMessage(r: SaveReport): { kind: 'ok' | 'error'; text: string } {
+export function saveMessage(r: SaveReport): SaveStatus {
   if (r.blocked !== null) return { kind: 'error', text: `Not saved to your profile: ${r.blocked}.` }
   const counts = `${r.added} added, ${r.replaced} replaced, ${r.unchanged} already saved${r.removed ? `, ${r.removed} older removed` : ''}`
-  if (!r.failures.length) return { kind: 'ok', text: `Saved to your profile: ${counts}.` }
+  const note = r.untracked ? ' This browser could not record which rules the quiz made, so a later save will leave them in place.' : ''
+  if (!r.failures.length) return { kind: 'ok', text: `Saved to your profile: ${counts}.${note}` }
   const why = r.failures.map((f) => `${f.short} (${f.error})`).join('; ')
-  return { kind: 'error', text: `Only partly saved: ${counts}. Failed: ${why}.` }
+  if (r.added + r.replaced + r.unchanged === 0) return { kind: 'error', text: `Not saved to your profile. Failed: ${why}.` }
+  return { kind: 'error', text: `Only partly saved: ${counts}. Failed: ${why}.${note}` }
+}
+
+/** A save only speaks for the picks it sent. If they changed while it ran, it never reports success. */
+export function settledStatus(said: SaveStatus, sentRevision: number, currentRevision: number): SaveStatus {
+  if (sentRevision === currentRevision) return said
+  return { kind: 'error', text: `Your picks changed while saving, so the newest ones are not saved. Save again. Earlier picks: ${said.text}` }
 }
 
 // --- the written previews --------------------------------------------------------------------------------------------

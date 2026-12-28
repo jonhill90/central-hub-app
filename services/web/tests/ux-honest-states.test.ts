@@ -101,9 +101,16 @@ describe('computeLiveStatus', () => {
     expect(block(stage)).toContain('Not connected')
   })
 
+  it.each([undefined, 0])('shows running agents on Home when the worker count is %s', (onlineWorkers) => {
+    const tile: HubBlock = { id: 'agents', type: 'KpiStat', props: { binding: 'runningAgents', label: 'Agents' } }
+    const h = block(tile, { ...EMPTY, onlineWorkers, runningAgents: 4, configuredAgents: 3 })
+    expect(h).toContain('>4</span>')
+    expect(h).not.toContain('workers online')
+  })
+
   it('counts ready workers on Home independently of running loops', () => {
     const tile: HubBlock = { id: 'agents', type: 'KpiStat', props: { binding: 'runningAgents', label: 'Agents' } }
-    const h = block(tile, { ...EMPTY, onlineWorkers: 2, configuredAgents: 3 })
+    const h = block(tile, { ...EMPTY, runningAgents: 4, onlineWorkers: 2, configuredAgents: 3 })
     expect(h).toContain('>2</span>')
     expect(h).toContain('workers online · 3 configured')
   })

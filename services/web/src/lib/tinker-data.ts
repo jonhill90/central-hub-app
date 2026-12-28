@@ -155,11 +155,12 @@ export async function loadTinkerLiveData(): Promise<TinkerLiveData> {
           status: 'idle',
         }))
 
+  const configuredAgentCount = mappedAgents.length
   const online = new Map(harness?.workers.filter(workerOnline).map((w) => [w.worker_id, w]))
   for (const [id, worker] of online) {
     const existing = mappedAgents.find((a) => a.id === id)
     if (existing) {
-      existing.status = 'online'
+      if (existing.status !== 'running') existing.status = 'online'
       continue
     }
     mappedAgents.push({
@@ -176,11 +177,11 @@ export async function loadTinkerLiveData(): Promise<TinkerLiveData> {
     factsAvailable: Boolean(stats && stats.available),
     notebookConnected: Boolean(notebook && notebook.connected),
     workbenchAvailable: Boolean(view && view.state === 'on' && Array.isArray(view.agents)),
-    configuredAgentCount: mappedAgents.length,
+    configuredAgentCount,
   })
 
   return {
-    onlineWorkers: online.size,
+    onlineWorkers: online.size > 0 ? online.size : undefined,
     runningAgents: runningRuns,
     configuredAgents: honesty.configuredAgents,
     openTasks: runs.filter((r) => r.status === 'RUNNING' || r.status === 'PAUSED_ASK').length,

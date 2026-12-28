@@ -44,7 +44,7 @@ export function HarnessWorkersCard({ harness }: { harness: HarnessView }) {
             {Object.entries(data.queue.by_harness).map(([h, n]) => <span key={h} className="hx-chip">{WORKER_LABELS[h as WorkerHarness]} <b>{n}</b></span>)}
           </p>
           {workers.length ? (
-            <ul className="hx-workers" aria-label="acpx workers">
+            <ul className="hx-workers" aria-label="Harness workers">
               {workers.map((w) => (
                 <li key={w.worker_id} className="hx-w">
                   <span className="hx-w-ic" aria-hidden="true"><Cpu size={16} /></span>

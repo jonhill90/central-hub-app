@@ -1858,9 +1858,10 @@ export function HubBlockRenderer({
 
     case 'KpiStat': {
       const binding = String(p.binding || 'custom')
+      const hasOnlineWorkers = (liveData.onlineWorkers ?? 0) > 0
       const val =
         binding === 'runningAgents'
-          ? String(liveData.onlineWorkers ?? liveData.runningAgents)
+          ? String(hasOnlineWorkers ? liveData.onlineWorkers : liveData.runningAgents)
           : binding === 'openTasks'
             ? String(liveData.openTasks)
             : binding === 'chatThreads'
@@ -1878,7 +1879,7 @@ export function HubBlockRenderer({
       const sub =
         String(p.subtitle || '') ||
         (binding === 'runningAgents'
-          ? liveData.onlineWorkers !== undefined
+          ? hasOnlineWorkers
             ? `workers online · ${liveData.configuredAgents} configured`
             : `${liveData.configuredAgents} configured`
           : binding === 'openTasks'

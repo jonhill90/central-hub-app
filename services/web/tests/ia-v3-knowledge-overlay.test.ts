@@ -46,6 +46,7 @@ describe('the knowledge routes in the IA v6 Knowledge drawer (schemaVersion 6)',
       ['Fact Graph', '/facts'],
       ['Graphs', '/graphs'],
       ['Signals', '/signals'],
+      ['Brain Training', '/learn']
     ])
     expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => i.label)).toEqual(['Home', 'Chat', 'Screens', 'Studio', 'Runs', 'Approvals'])
     expect(ids(DEFAULT_NAV_ITEMS, 'integrations')).toEqual(['connect-sys', 'connect-harnesses', 'connect-ai', 'connect-ext', 'connect-grd'])

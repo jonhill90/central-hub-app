@@ -157,7 +157,7 @@ const LIVE_HARNESS: HarnessView = {
 }
 
 describe('IA v6 schemaVersion 6 sidebar, SSR_SIDE_LINKS=6, and 1:1 nav.ts sync', () => {
-  it('defines 6 pinned core links, 3 default-closed drawers, and 26 unique pathnames with zero query strings', () => {
+  it('defines 6 pinned core links, 3 default-closed drawers, and 27 unique pathnames with zero query strings', () => {
     expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(6)
 
     const core = DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core')
@@ -176,9 +176,9 @@ describe('IA v6 schemaVersion 6 sidebar, SSR_SIDE_LINKS=6, and 1:1 nav.ts sync',
       { id: 'system', label: 'System', icon: 'server', defaultOpen: false },
     ])
 
-    expect(DEFAULT_NAV_ITEMS).toHaveLength(26)
+    expect(DEFAULT_NAV_ITEMS).toHaveLength(27)
     const hrefs = DEFAULT_NAV_ITEMS.map((i) => i.href)
-    expect(new Set(hrefs).size).toBe(26)
+    expect(new Set(hrefs).size).toBe(27)
     for (const h of hrefs) {
       expect(h, `${h} must be a pure pathname`).not.toContain('?')
       expect(h, `${h} must not contain a hash`).not.toContain('#')

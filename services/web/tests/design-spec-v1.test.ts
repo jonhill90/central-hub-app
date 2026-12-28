@@ -286,7 +286,7 @@ describe('16Y: the Design Speedrun engine in /studio', () => {
     expect(grid).toContain('data-active-view="grid"')
     expect(grid).toContain('>Dashboards</h1>')
     expect(grid).toContain('>Widget Grid</span>')
-    expect(grid).toContain('>Design Speedrun</span>')
+    expect(grid).toContain('>Design Picker</span>')
     expect(grid).not.toContain('data-testid="speedrun-engine"')
     const run = html(await Studio({ searchParams: Promise.resolve({ view: 'speedrun' }) }))
     expect(run).toContain('data-testid="speedrun-engine"')

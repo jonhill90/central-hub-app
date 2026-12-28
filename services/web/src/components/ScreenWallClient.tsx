@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { Hand, Maximize2, Monitor, Shield, TerminalSquare } from 'lucide-react'
 import { BoxTerminal } from '@/components/BoxTerminal'
+import { ScreenChatPanel } from '@/components/ScreenChatPanel'
+import { MATRIX_PANES, ScreenMatrix, orderForMatrix, paneEmbedUrl } from '@/components/ScreenMatrix'
 import { DevMockBadge, useDevMock } from '@/components/control/DevMockContext'
 import { Modal } from '@/components/ui/Modal'
 import {
@@ -19,7 +21,17 @@ export interface ScreenWallClientProps {
   initialData: ScreenWallResponse
   /** SPEC-0130: /screens?filter=terminal|desktop|browser|app opens on that mode (the Connect drawer's fallback links). */
   initialFilter?: 'all' | ScreenMode
+  /** The host this page was asked for, so a pane never frames the hub itself. */
+  hubHost?: string | null
 }
+
+type WallLayout = 'matrix' | 'spotlight' | 'cards'
+const LAYOUTS: { id: WallLayout; label: string }[] = [
+  { id: 'matrix', label: '2x2 Matrix' },
+  { id: 'spotlight', label: 'Spotlight (1+3)' },
+  { id: 'cards', label: 'Cards' },
+]
+const REFRESH_MS = 30_000
 
 const MODE_FILTERS: { id: 'all' | ScreenMode; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -78,7 +90,7 @@ function getVerifiedEmbedUrl(tile: ScreenTile): string | null {
   return isSafeEmbedUrl(tile.embedUrl ?? tile.embed_url)
 }
 
-export function ScreenWallClient({ initialData, initialFilter = 'all' }: ScreenWallClientProps) {
+export function ScreenWallClient({ initialData, initialFilter = 'all', hubHost = null }: ScreenWallClientProps) {
   const { devMock, fixtures } = useDevMock()
   const [data, setData] = useState<ScreenWallResponse>(initialData)
   const [modeFilter, setModeFilter] = useState<'all' | ScreenMode>(initialFilter)
@@ -89,6 +101,13 @@ export function ScreenWallClient({ initialData, initialFilter = 'all' }: ScreenW
   const [takeovers, setTakeovers] = useState<Record<string, boolean>>({})
   const [takeoverBusy, setTakeoverBusy] = useState<Record<string, boolean>>({})
   const [takeoverError, setTakeoverError] = useState<string | null>(null)
+  const [chosenLayout, setChosenLayout] = useState<WallLayout | null>(null)
+  const [chatOpen, setChatOpen] = useState(false)
+  const [host, setHost] = useState<string | null>(hubHost)
+
+  useEffect(() => {
+    setHost(window.location.host)
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -168,6 +187,24 @@ export function ScreenWallClient({ initialData, initialFilter = 'all' }: ScreenW
   const selectedTile = visibleTiles.find((t) => t.id === selectedId) ?? visibleTiles[0] ?? null
   const expandedTile = expandedId ? activeTiles.find((t) => t.id === expandedId) ?? null : null
   const expandedEmbedUrl = expandedTile ? getVerifiedEmbedUrl(expandedTile) : null
+  const embeddable = activeTiles.filter((t) => paneEmbedUrl(t, host)).length
+  const layout: WallLayout = chosenLayout ?? (embeddable >= 2 ? 'matrix' : 'cards')
+  const ordered = layout === 'cards' ? [] : orderForMatrix(visibleTiles)
+  const paneTiles = ordered.slice(0, MATRIX_PANES)
+  const cardTiles = layout === 'cards' ? visibleTiles : ordered.slice(MATRIX_PANES)
+
+  // Panes claim "Live", so they are probed again while they are on screen.
+  useEffect(() => {
+    if (layout === 'cards' || devMock) return
+    const timer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return
+      fetch('/api/v1/screens/wall', { headers: { Accept: 'application/json' }, cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((next: ScreenWallResponse | null) => next && setData(next))
+        .catch(() => {})
+    }, REFRESH_MS)
+    return () => clearInterval(timer)
+  }, [layout, devMock])
 
   async function refreshWall() {
     if (refreshing) return
@@ -196,7 +233,7 @@ export function ScreenWallClient({ initialData, initialFilter = 'all' }: ScreenW
             {devMock && <DevMockBadge />}
           </div>
           <p className="apg-muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
-            Read-only Classroom view of parallel agent screens backed by swappable SPEC-0087 screen-provider packs. Secrets are scrubbed before display.
+            Agent screens side by side. Input stays locked until you take control. Secrets are scrubbed from text previews.
           </p>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
@@ -215,6 +252,15 @@ export function ScreenWallClient({ initialData, initialFilter = 'all' }: ScreenW
           <button
             type="button"
             className="apg-btn apg-btn-sm"
+            data-testid="screen-chat-toggle"
+            aria-expanded={chatOpen}
+            onClick={() => setChatOpen((prev) => !prev)}
+          >
+            Talk to Agent
+          </button>
+          <button
+            type="button"
+            className="apg-btn apg-btn-sm"
             onClick={refreshWall}
             disabled={refreshing || devMock}
           >
@@ -222,6 +268,21 @@ export function ScreenWallClient({ initialData, initialFilter = 'all' }: ScreenW
           </button>
         </div>
       </header>
+
+      <div className="apg-seg-toggle" role="group" aria-label="Screen layout" data-testid="screen-layout-switcher" style={{ alignSelf: 'flex-start', flexWrap: 'wrap', maxWidth: '100%' }}>
+        {LAYOUTS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className="apg-seg-btn"
+            data-testid={`screen-layout-${item.id}`}
+            aria-pressed={layout === item.id}
+            onClick={() => setChosenLayout(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
 
       <div
         className="apg-seg-toggle"
@@ -275,7 +336,21 @@ export function ScreenWallClient({ initialData, initialFilter = 'all' }: ScreenW
         </div>
       )}
 
-      {visibleTiles.length > 0 && (
+      <div className="hub-screens-body">
+      <div className="hub-screens-main">
+      {layout !== 'cards' && visibleTiles.length > 0 && (
+        <ScreenMatrix
+          layout={layout}
+          tiles={paneTiles}
+          measuredAt={devMock ? '' : data.measured_at}
+          hubHost={host}
+          takeovers={takeovers}
+          takeoverBusy={takeoverBusy}
+          onToggleTakeover={toggleTakeover}
+        />
+      )}
+
+      {cardTiles.length > 0 && (
         <div
           data-testid="screen-wall-grid"
           style={{
@@ -284,7 +359,7 @@ export function ScreenWallClient({ initialData, initialFilter = 'all' }: ScreenW
             gap: 12,
           }}
         >
-          {visibleTiles.map((tile) => {
+          {cardTiles.map((tile) => {
             const isSelected = selectedTile?.id === tile.id
             const tileMode = inferScreenMode(tile)
             const providerLabel = inferProviderLabel(tile)
@@ -549,7 +624,7 @@ export function ScreenWallClient({ initialData, initialFilter = 'all' }: ScreenW
         </section>
       )}
 
-      {selectedTile && (
+      {layout === 'cards' && selectedTile && (
         <section
           className="apg-panel is-static"
           aria-label={`Inspect ${selectedTile.agentName}`}
@@ -647,6 +722,10 @@ export function ScreenWallClient({ initialData, initialFilter = 'all' }: ScreenW
           </div>
         </section>
       )}
+
+      </div>
+      {chatOpen && <ScreenChatPanel onClose={() => setChatOpen(false)} />}
+      </div>
 
       {expandedTile && (
         <Modal

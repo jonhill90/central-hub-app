@@ -768,3 +768,20 @@ Each part has an exit path; see the [PRD](../PRD.md) and the [component register
 
 - **Graph view & lanes** (`src/components/ExecutionGraphView.tsx`, `src/lib/executionGraph.ts`, `src/components/SignalsRadar.tsx`): `/signals?view=graph` renders an interactive pure-React + semantic-SVG Execution Graph DAG using theme CSS custom properties exclusively (zero hex literals, zero added npm dependencies), grouping signals into Active Signal, Queued, Noise Queue, and Done lanes with `All`, `Active`, `Noise Queue`, and `Parallel Ready` filters, Tarjan strongly-connected-component cycle detection (including self-loops and distinct cycle arcs), and an authoritative global active-signal WIP cap (`MAX_ACTIVE_SIGNALS`) enforced across both graph and list triage.
 - **Persisted `depends_on` & `done_gate` DAG editing** (`src/lib/signals-control.ts`, `src/lib/signals.ts`): `PATCH /api/v1/workbench/signals/{signalId}` accepts `status`, `depends_on` (bounded list of signal IDs validated against self-references; multi-node cycles are allowed on write and surfaced by Tarjan SCC during Execution Graph rendering so operators can break them), and `done_gate` (verification gate text), persisted by `loop-engine` across both SQLite and PostgreSQL 16 (`services/loop-engine/src/loop_engine/signals.py` and `pg_checkpoint.py`). The Inspector editor lets signed-in admins add/remove upstream blockers and edit `done_gate` with disabled inputs while saves are in flight, while blocking promotion of signals with unresolved upstream dependencies in both list and graph views. Tested in `tests/execution-graph.test.ts` and `tests/signals-radar.test.ts`.
+
+## Screens matrix and remote Studio edits
+
+`/screens` has three layouts: **2x2 Matrix** (the default when two or more screens can be framed), **Spotlight (1+3)** and **Cards**. It frames your own feeds beside what loop-engine reports. All are unset by default:
+
+| Variable | Value |
+|---|---|
+| `HUB_LIVE_SCREENS_JSON` | a JSON array of `{"url","label","mode"}`, or CSV entries `url,label,mode` split by `;` or new lines |
+| `HUB_SCREEN_1_URL` … `HUB_SCREEN_4_URL` | one feed each, with `HUB_SCREEN_n_LABEL` and `HUB_SCREEN_n_MODE` |
+
+`mode` is `desktop` (the default), `browser`, `terminal` or `app`. At most four configured feeds are read. A URL must be `https`, or `http` on loopback, with no user name or password in it, and every signed-in user's browser receives it.
+
+The web server asks each URL once per wall load, with a 3 s limit: 2xx, 3xx, 401 and 403 read as live, anything else as offline. That shows the address answers, not that the screen is drawing. A loopback URL is probed from the web server but opened by the viewer's browser, so it is only meaningful when both are one machine. A page that forbids framing shows an empty pane.
+
+A pane is view-only until **Take Control** (the takeover lease) or **Interact**. This is a guard in the page: it does not stop anyone who opens the feed's URL directly. A URL on the hub's own host is never framed.
+
+In the Studio dock, a remote edit shows its stage, elapsed time, claiming worker, diff, and the pull request when there is one.

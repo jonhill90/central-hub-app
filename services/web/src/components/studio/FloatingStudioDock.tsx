@@ -52,6 +52,7 @@ import { useHubWorkspace } from './HubWorkspaceProvider'
 import { dispatchAgyTurn } from '@/components/agent-profiles/agyClient'
 import { PREFERENCES_UPDATED_EVENT } from '@/components/control/TasteConstraintDeck'
 import { DevMockToggle } from '@/components/control/DevMockContext'
+import { ACTIVE_JOB_STATUSES, StudioEditJobPanel, type StudioEditJob } from './StudioEditJobPanel'
 
 export type DockDrawTool = 'pen' | 'circle' | 'rect' | 'arrow'
 
@@ -454,7 +455,7 @@ export function parseChatLayoutIntent(
           },
         ],
         roomOps: [{ op: 'remove_widget', widget_id: blockId ?? query }],
-        summary: `Removed matching block (${query})`,
+        summary: `Removed matching widget (${query})`,
       }
     }
     return { kind: 'compile_only' }
@@ -609,6 +610,45 @@ export function FloatingStudioDock({
   const [diffState, setDiffState] = useState<StudioDiffState>(DEFAULT_STUDIO_DIFF)
   const [diffOpen, setDiffOpen] = useState(false)
   const [diffBusy, setDiffBusy] = useState(false)
+
+  const [editJob, setEditJob] = useState<StudioEditJob | null>(null)
+  const [jobNow, setJobNow] = useState(0)
+  const [jobWorkers, setJobWorkers] = useState<number | null>(null)
+  const promptRef = useRef<HTMLInputElement>(null)
+
+  const jobActive = Boolean(editJob && ACTIVE_JOB_STATUSES.includes(editJob.status))
+  useEffect(() => {
+    if (!jobActive) return
+    const timer = setInterval(() => setJobNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [jobActive])
+
+  const readJobWorkers = async () => {
+    try {
+      const res = await fetch('/api/v1/harnesses/status', { cache: 'no-store' })
+      const body = (await res.json()) as { reason?: string; harnesses?: { id?: string; workers_online?: number }[] }
+      const agy = body.reason ? undefined : body.harnesses?.find((h) => h.id === 'antigravity')
+      setJobWorkers(res.ok && typeof agy?.workers_online === 'number' ? agy.workers_online : null)
+    } catch {
+      setJobWorkers(null)
+    }
+  }
+
+  const copyJobDiff = async () => {
+    try {
+      await navigator.clipboard.writeText(editJob?.diff ?? '')
+      setNotice('Copied diff to clipboard.')
+    } catch {
+      setNotice('Clipboard unavailable. Select the diff to copy it.')
+    }
+  }
+
+  const startFollowUp = () => {
+    setEditJob(null)
+    setDockMode('code_edit')
+    setNotice('Describe the follow-up change.')
+    promptRef.current?.focus()
+  }
 
   const highlightedElRef = useRef<HTMLElement | null>(null)
 
@@ -953,22 +993,39 @@ export function FloatingStudioDock({
         if (res.status === 202 && json?.jobId) {
           const id = json.jobId
           setPrompt('')
-          setNotice(`Studio edit queued · ${id}`)
+          setNotice(null)
+          setDiffOpen(false)
+          setJobNow(Date.now())
+          setEditJob({ jobId: id, status: 'queued', startedAt })
+          void readJobWorkers()
+          const lost = () => setEditJob((prev) => (prev && prev.jobId === id ? { ...prev, status: 'lost', endedAt: Date.now() } : prev))
+          let misses = 0
           for (let i = 0; i < 610; i++) {
             await new Promise(resolve => setTimeout(resolve, 3000))
             const poll = await fetch('/api/v1/studio/code-edit/' + encodeURIComponent(id), {
               cache: 'no-store', headers: { 'X-Central-Hub-Action': '1' },
-            })
-            if (!poll.ok) throw new Error('poll failed')
+            }).catch(() => null)
+            if (!poll?.ok) {
+              // One failed read is not a failed job.
+              if (++misses < 3) continue
+              lost()
+              break
+            }
+            misses = 0
             const job = await poll.json()
-            setNotice(`Studio edit ${job.status} · ${id}`)
+            const active = ACTIVE_JOB_STATUSES.includes(job.status)
+            setEditJob({
+              jobId: id, status: job.status, startedAt, endedAt: active ? undefined : Date.now(),
+              workerId: job.workerId, diff: job.diff || undefined, prUrl: job.prUrl || undefined,
+              truncated: job.truncated, error: job.error,
+            })
+            if (job.status === 'queued' && i % 5 === 4) void readJobWorkers()
             if (job.status === 'completed') {
               setDiffState({ enabled: true, remote: true, files: [], branch: id, diff: job.diff,
                 prUrl: job.prUrl, truncated: job.truncated })
-              setDiffOpen(true)
             }
-            if (!['queued', 'claimed', 'running'].includes(job.status)) break
-            if (i === 609) setNotice(`Polling timed out · ${id}`)
+            if (!active) break
+            if (i === 609) lost()
           }
         } else if (res.ok && json?.ok) {
           const nextFiles = Array.isArray(json.files) ? json.files : []
@@ -1034,7 +1091,7 @@ export function FloatingStudioDock({
         setNotice(intent.summary)
         setPrompt('')
       } else {
-        setNotice('No matching block found.')
+        setNotice('No matching widget found.')
       }
       setBusy(false)
       return
@@ -1376,7 +1433,7 @@ export function FloatingStudioDock({
                 }}
               >
                 <GitCompare size={12} aria-hidden="true" />
-                <span>Diff ({diffState.files.length})</span>
+                <span>{diffState.remote ? 'Diff' : `Diff (${diffState.files.length})`}</span>
               </button>
             </>
           )}
@@ -1609,8 +1666,20 @@ export function FloatingStudioDock({
               </div>
             )}
 
+            {editJob && (
+              <StudioEditJobPanel
+                job={editJob}
+                now={jobNow}
+                workersOnline={jobWorkers}
+                onCopyDiff={() => void copyJobDiff()}
+                onFollowUp={startFollowUp}
+                onDismiss={() => setEditJob(null)}
+              />
+            )}
+
             <form className="hub-dock-chat" data-testid="dock-chat-form" onSubmit={handleSubmit}>
               <input
+                ref={promptRef}
                 type="text"
                 className="hub-studio-input flex-1"
                 aria-label={dockMode === 'code_edit' ? (diffState.remote ? 'Describe remote code edit' : 'Describe local code edit') : 'Ask Studio AI to edit this page'}

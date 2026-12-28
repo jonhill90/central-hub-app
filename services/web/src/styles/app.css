@@ -2305,6 +2305,38 @@ main h1 > svg { flex: none; }
 .dv-row-def { margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 52ch; }
 .dv-empty { padding: 16px; }
 .dv-pager { position: sticky; bottom: 0; z-index: 15; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 16px 0 8px; padding: 10px 14px; background: color-mix(in srgb, var(--surface) 94%, transparent); backdrop-filter: blur(6px); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); }
+.dv-stage { width: 100%; }
+
+/* Screenfit Dictionary layout on desktop: fill the viewport cleanly with zero page scrollbar; paginate via bottom pager. */
+@media (min-width: 900px) and (min-height: 640px) {
+  .shell:has(.dv) { height: 100dvh; max-height: 100dvh; overflow: hidden; }
+  main:has(.dv) { height: calc(100dvh - 56px); max-height: calc(100dvh - 56px); padding: 12px 20px 10px; display: flex; flex-direction: column; overflow: hidden; }
+  main:has(.dv) > .wb-page-head { flex: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 0 0 8px; }
+  main:has(.dv) > .wb-page-head h1 { margin: 0; font-size: 20px; line-height: 1.2; }
+  main:has(.dv) > .wb-page-head p { margin: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  main:has(.dv) > .dv { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  main:has(.dv) .dv-strip { flex: none; padding: 7px 14px; margin: 0 0 8px; gap: 6px 20px; }
+  main:has(.dv) .dv-strip strong { font-size: 15px; }
+  main:has(.dv) .dv-strip .dv-big { font-size: 18px; }
+  main:has(.dv) .dv-bar { flex: none; gap: 6px; margin: 0 0 6px; }
+  main:has(.dv) .dv-vocab { flex: none; max-height: 120px; overflow-y: auto; padding: 8px 12px; margin: 0 0 6px; }
+  main:has(.dv) .dv-count { flex: none; margin: 0 0 6px; font-size: 12px; }
+  main:has(.dv) .dv-stage { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  main:has(.dv) .dv-grid { flex: 1 1 0; min-height: 0; height: 100%; grid-template-columns: repeat(var(--dv-cols, 4), minmax(0, 1fr)); grid-template-rows: repeat(var(--dv-rows, 2), minmax(0, 1fr)); gap: 10px; }
+  main:has(.dv) .dv-card { min-height: 0; height: 100%; }
+  main:has(.dv) .dv-open { min-height: 0; height: 100%; grid-template-rows: minmax(0, 118px) minmax(0, 1fr); }
+  main:has(.dv) .dv-pic { padding: 8px 10px 6px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  main:has(.dv) .dv-canvas { min-width: 0; max-height: 100%; width: 100%; object-fit: contain; }
+  main:has(.dv) .dv-body { padding: 8px 12px 10px; gap: 4px; min-height: 0; overflow: hidden; }
+  main:has(.dv) .dv-body h2 { font-size: 15px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  main:has(.dv) .dv-aka { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  main:has(.dv) .dv-def { font-size: 12.5px; line-height: 1.35; -webkit-line-clamp: 2; }
+  main:has(.dv) .dv-meta { margin-top: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  main:has(.dv) .dv-table-wrap { flex: 1 1 0; min-height: 0; height: 100%; overflow: hidden; }
+  main:has(.dv) .dv-table th, main:has(.dv) .dv-table td { padding: 7px 10px; }
+  main:has(.dv) .dv-row-def { -webkit-line-clamp: 1; }
+  main:has(.dv) .dv-pager { flex: none; margin: 8px 0 0; padding: 7px 12px; }
+}
 .dv-pager .btn.disabled { opacity: .5; pointer-events: none; }
 .dv-jump { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .dv-jump input { width: 72px; padding: 3px 6px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; }

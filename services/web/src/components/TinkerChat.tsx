@@ -2118,19 +2118,19 @@ export function TinkerChat({
           >
             {/* 1. Compact Project Switcher + New Room / Thread Modal Trigger */}
             <div className="tkr-rail-sec" data-testid="chat-project-switcher">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                <span className="tkr-rail-label" style={{ margin: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6, minWidth: 0 }}>
+                <span className="tkr-rail-label" style={{ margin: 0, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   Project Workspace
                 </span>
                 <button
                   type="button"
                   className="tkr-btn"
-                  style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0, whiteSpace: 'nowrap', height: 24, padding: '0 8px', fontSize: 11 }}
                   data-testid="open-new-room-modal"
                   aria-label="New Room or Thread"
                   onClick={() => openNewRoomModal('room')}
                 >
-                  <Plus size={11} /> Room / Thread
+                  <Plus size={11} /> New
                 </button>
               </div>
               <div className="tkr-project-bar">

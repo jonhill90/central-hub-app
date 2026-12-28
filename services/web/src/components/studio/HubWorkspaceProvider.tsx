@@ -8,8 +8,10 @@ import {
   deleteBlueprint,
   duplicateBlockInPage,
   encodeWorkspaceForC1,
+  isLightThemePreset,
   migrateWorkspaceDoc,
   moveBlockBetweenPages,
+  normalizeThemePreset,
   resetPageBlocksDoc,
   savePageAsBlueprint,
   type HubBlock,
@@ -44,6 +46,8 @@ interface HubWorkspaceContextValue {
   studioPageId: string
   studioSuspended: boolean
   setStudioSuspended: (v: boolean) => void
+  drawerTab: 'widgets' | 'nav'
+  setDrawerTab: (tab: 'widgets' | 'nav') => void
   widgetDrawerOpen: boolean
   setWidgetDrawerOpen: (v: boolean) => void
   openWidgetDrawer: () => void
@@ -71,6 +75,7 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
   const [studioOpen, setStudioOpen] = useState(false)
   const [studioPageId, setStudioPageId] = useState('home')
   const [studioSuspended, setStudioSuspended] = useState(false)
+  const [drawerTab, setDrawerTab] = useState<'widgets' | 'nav'>('widgets')
   const [widgetDrawerOpen, setWidgetDrawerOpen] = useState(false)
   const [filters, setFilters] = useState<HubFilters>({})
   const [savedTick, setSavedTick] = useState(0)
@@ -120,9 +125,10 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const root = document.documentElement
-    root.setAttribute('data-theme-preset', doc.theme)
+    const safeTheme = normalizeThemePreset(doc.theme)
+    root.setAttribute('data-theme-preset', safeTheme)
     root.setAttribute('data-density', doc.density)
-    root.setAttribute('data-theme', doc.theme === 'light' ? 'light' : 'dark')
+    root.setAttribute('data-theme', isLightThemePreset(safeTheme) ? 'light' : 'dark')
   }, [doc.theme, doc.density])
 
   const persist = useCallback((next: HubWorkspaceDoc) => {
@@ -254,6 +260,7 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
   )
 
   const openWidgetDrawer = useCallback(() => {
+    setDrawerTab('widgets')
     setStudioSuspended(false)
     setStudioOpen(true)
     setWidgetDrawerOpen(true)
@@ -339,6 +346,8 @@ export function HubWorkspaceProvider({ children }: { children: ReactNode }) {
         studioPageId,
         studioSuspended,
         setStudioSuspended,
+        drawerTab,
+        setDrawerTab,
         widgetDrawerOpen,
         setWidgetDrawerOpen,
         openWidgetDrawer,
@@ -381,6 +390,8 @@ const FALLBACK_CONTEXT: HubWorkspaceContextValue = {
   studioPageId: 'home',
   studioSuspended: false,
   setStudioSuspended: () => {},
+  drawerTab: 'widgets',
+  setDrawerTab: () => {},
   widgetDrawerOpen: false,
   setWidgetDrawerOpen: () => {},
   openWidgetDrawer: () => {},

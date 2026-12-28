@@ -8,7 +8,13 @@ export const dynamic = 'force-dynamic'
 // Read-only: the data is the build's own copy, so nothing is read or called per request.
 export function GET(req: Request) {
   const sp = new URL(req.url).searchParams
-  const res = queryDictionary({ q: sp.get('q') ?? '', source: sp.get('source') ?? 'all', category: sp.get('category') ?? '', page: sp.get('page') ?? '1' })
+  const res = queryDictionary({
+    q: sp.get('q') ?? '',
+    source: sp.get('source') ?? 'all',
+    category: sp.get('category') ?? '',
+    page: sp.get('page') ?? '1',
+    pageSize: sp.get('pageSize') ?? undefined,
+  })
   const body = sp.get('facets') === '1' ? { ...res, facets: dictionaryFacets(res.source) } : res
   return NextResponse.json(body, { headers: { 'cache-control': 'private, max-age=300' } })
 }

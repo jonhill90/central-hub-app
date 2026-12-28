@@ -5,6 +5,9 @@ import {
   getWorktreeDiff,
   resolveCodeEditWorktree,
   runLocalAgyCodeEdit,
+  scrubSecrets,
+  validateCodeEditPrompt,
+  validateRelativeRepoPath,
 } from '@/lib/studio-code-edit'
 
 export const dynamic = 'force-dynamic'
@@ -49,6 +52,24 @@ export async function POST(req: Request) {
     )
   }
 
+  const promptGate = validateCodeEditPrompt(prompt)
+  if (!promptGate.ok) {
+    return NextResponse.json(
+      { ok: false, reason: promptGate.reason },
+      { status: 403, headers: { 'cache-control': 'no-store' } },
+    )
+  }
+
+  if (typeof body.path === 'string' && body.path.trim()) {
+    const pathGate = validateRelativeRepoPath(gate.worktree, body.path)
+    if (!pathGate.ok) {
+      return NextResponse.json(
+        { ok: false, reason: pathGate.error },
+        { status: 400, headers: { 'cache-control': 'no-store' } },
+      )
+    }
+  }
+
   const pickedRaw = body.pickedElement
   const pickedElement =
     pickedRaw && typeof pickedRaw === 'object' && !Array.isArray(pickedRaw)
@@ -84,17 +105,20 @@ export async function POST(req: Request) {
   const run = await runLocalAgyCodeEdit(gate.worktree, compiled)
   if (!run.ok) {
     return NextResponse.json(
-      { ok: false, reason: 'agy_code_edit_failed', error: run.error },
+      { ok: false, reason: 'agy_code_edit_failed', error: scrubSecrets(run.error), elapsed_ms: run.elapsedMs },
       { status: 502, headers: { 'cache-control': 'no-store' } },
     )
   }
 
+  const reply = scrubSecrets(run.stdout).trim().slice(0, 1000) || 'Applied local edit.'
   try {
     const diff = getWorktreeDiff(gate.worktree)
     return NextResponse.json(
       {
         ok: true,
-        reply: run.stdout.trim().slice(0, 1000) || 'Applied local edit.',
+        reply,
+        model: process.env.STUDIO_CODE_EDIT_MODEL?.trim() || null,
+        elapsed_ms: run.elapsedMs,
         worktree: gate.worktree,
         branch: diff.branch,
         files: diff.files,
@@ -108,7 +132,9 @@ export async function POST(req: Request) {
     return NextResponse.json(
       {
         ok: true,
-        reply: run.stdout.trim().slice(0, 1000) || 'Applied local edit.',
+        reply,
+        model: process.env.STUDIO_CODE_EDIT_MODEL?.trim() || null,
+        elapsed_ms: run.elapsedMs,
         worktree: gate.worktree,
         files: [],
         diff: '',

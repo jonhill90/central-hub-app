@@ -61,8 +61,11 @@
 .apg-stage {
   flex: 1 1 0;
   min-height: 0;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
   padding-top: 12px;
+  padding-bottom: 12px;
   display: flex;
   flex-direction: column;
 }

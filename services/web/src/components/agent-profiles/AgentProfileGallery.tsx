@@ -366,107 +366,111 @@ export function AgentProfileView({ c, sections = [], raw, footnote }: AgentProfi
     },
   }
 
+  const heroBanner = (
+    <section className="apg-hero-card" aria-label={`${effectiveName} profile summary`}>
+      <div className="apg-cover" data-accent={prefs.coverAccent ?? 'emerald'}>
+        <div className="apg-cover-grid" aria-hidden="true" />
+        <div className="apg-cover-horizon" aria-hidden="true" />
+        <div className="apg-cover-toprow">
+          <Link href="/agents" className="apg-cover-back">
+            <ArrowLeft size={12} aria-hidden="true" />
+            <span>All Agents</span>
+          </Link>
+          <div className="apg-cover-right">
+            <DataModeToggle mode={mode} onChange={setMode} compact />
+          </div>
+        </div>
+      </div>
+
+      <div className="apg-hero-body">
+        <div className="apg-hero-head">
+          <div className="apg-hero-identity">
+            <div className="apg-avatar-wrap">
+              <div className="apg-avatar-btn" aria-label={`${effectiveName} avatar`}>
+                <AgentAvatar
+                  agentId={profile.id}
+                  name={effectiveName}
+                  defaultRole={roleOf(profile.id, profile.name)}
+                  size={78}
+                  choiceOverride={prefs.avatar}
+                />
+              </div>
+              <span className="apg-avatar-status" data-paused={paused} aria-hidden="true" />
+            </div>
+
+            <div className="apg-name-block">
+              <div className="apg-name-row">
+                <h1 className="apg-name">{effectiveName}</h1>
+                <span className="apg-handle">{profile.handle}</span>
+              </div>
+              <p className="apg-hero-subline">{tagline}</p>
+              <div className="apg-identity-meta" data-stop={stopState}>
+                <span>{identity.originLens}</span>
+                <span>{identity.managementMode}</span>
+                <span>{identity.stateMode}</span>
+                <span>Sponsor · {identity.sponsor.name}</span>
+                <button type="button" onClick={() => selectTab('screen')}>
+                  {laneBadgeText}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="apg-hero-right">
+            <div className="apg-hero-actions">
+              <button type="button" onClick={() => selectTab('chat')} className="apg-btn apg-btn-primary">
+                <MessageSquare size={13} aria-hidden="true" />
+                <span>Chat</span>
+              </button>
+              <button type="button" onClick={() => selectTab('screen')} className="apg-btn">
+                <Terminal size={13} aria-hidden="true" />
+                <span>Screen</span>
+              </button>
+              <button
+                type="button"
+                className="apg-btn"
+                title="Send emergency-stop state to loop-engine"
+                disabled={stopMutating}
+                onClick={() => {
+                  if (stopState !== 'running' && stopState !== 'paused') {
+                    selectTab('access')
+                    return
+                  }
+                  const next: StopState = paused ? 'running' : 'paused'
+                  setStopMutating(true)
+                  void fetch(`/api/v1/agents/${encodeURIComponent(profile.id)}/emergency-stop`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', 'x-central-hub-action': '1' },
+                    body: JSON.stringify({ state: next }),
+                  })
+                    .then((res) => {
+                      if (res.ok) setStopState(next)
+                      else selectTab('access')
+                    })
+                    .catch(() => {
+                      selectTab('access')
+                    })
+                    .finally(() => {
+                      setStopMutating(false)
+                    })
+                }}
+                aria-pressed={paused}
+              >
+                {paused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}
+                <span>{stopState === 'paused' ? 'Resume' : paused ? 'Access' : 'Pause'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+
   return (
     <div className="apg-root">
-      {/* ==================== COMPACT STATIC TOP (~182px) ==================== */}
+      {/* ==================== COMPACT STATIC TOP ==================== */}
       <div className="apg-static-top">
-        <section className="apg-hero-card" aria-label={`${effectiveName} profile summary`}>
-          <div className="apg-cover" data-accent={prefs.coverAccent ?? 'emerald'}>
-            <div className="apg-cover-grid" aria-hidden="true" />
-            <div className="apg-cover-horizon" aria-hidden="true" />
-            <div className="apg-cover-toprow">
-              <Link href="/agents" className="apg-cover-back">
-                <ArrowLeft size={12} aria-hidden="true" />
-                <span>All Agents</span>
-              </Link>
-              <div className="apg-cover-right">
-                <DataModeToggle mode={mode} onChange={setMode} compact />
-              </div>
-            </div>
-          </div>
-
-          <div className="apg-hero-body">
-            <div className="apg-hero-head">
-              <div className="apg-hero-identity">
-                <div className="apg-avatar-wrap">
-                  <div className="apg-avatar-btn" aria-label={`${effectiveName} avatar`}>
-                    <AgentAvatar
-                      agentId={profile.id}
-                      name={effectiveName}
-                      defaultRole={roleOf(profile.id, profile.name)}
-                      size={78}
-                      choiceOverride={prefs.avatar}
-                    />
-                  </div>
-                  <span className="apg-avatar-status" data-paused={paused} aria-hidden="true" />
-                </div>
-
-                <div className="apg-name-block">
-                  <div className="apg-name-row">
-                    <h1 className="apg-name">{effectiveName}</h1>
-                    <span className="apg-handle">{profile.handle}</span>
-                  </div>
-                  <p className="apg-hero-subline">{tagline}</p>
-                  <div className="apg-identity-meta" data-stop={stopState}>
-                    <span>{identity.originLens}</span>
-                    <span>{identity.managementMode}</span>
-                    <span>{identity.stateMode}</span>
-                    <span>Sponsor · {identity.sponsor.name}</span>
-                    <button type="button" onClick={() => selectTab('screen')}>
-                      {laneBadgeText}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="apg-hero-right">
-                <div className="apg-hero-actions">
-                  <button type="button" onClick={() => selectTab('chat')} className="apg-btn apg-btn-primary">
-                    <MessageSquare size={13} aria-hidden="true" />
-                    <span>Chat</span>
-                  </button>
-                  <button type="button" onClick={() => selectTab('screen')} className="apg-btn">
-                    <Terminal size={13} aria-hidden="true" />
-                    <span>Screen</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="apg-btn"
-                    title="Send emergency-stop state to loop-engine"
-                    disabled={stopMutating}
-                    onClick={() => {
-                      if (stopState !== 'running' && stopState !== 'paused') {
-                        selectTab('access')
-                        return
-                      }
-                      const next: StopState = paused ? 'running' : 'paused'
-                      setStopMutating(true)
-                      void fetch(`/api/v1/agents/${encodeURIComponent(profile.id)}/emergency-stop`, {
-                        method: 'POST',
-                        headers: { 'content-type': 'application/json', 'x-central-hub-action': '1' },
-                        body: JSON.stringify({ state: next }),
-                      })
-                        .then((res) => {
-                          if (res.ok) setStopState(next)
-                          else selectTab('access')
-                        })
-                        .catch(() => {
-                          selectTab('access')
-                        })
-                        .finally(() => {
-                          setStopMutating(false)
-                        })
-                    }}
-                    aria-pressed={paused}
-                  >
-                    {paused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}
-                    <span>{stopState === 'paused' ? 'Resume' : paused ? 'Access' : 'Pause'}</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
+        {heroBanner}
 
         {/* Single clean tab bar (Zero Sub-Nav Bars) */}
         <nav className="apg-nav-bar" aria-label="Agent profile sections">

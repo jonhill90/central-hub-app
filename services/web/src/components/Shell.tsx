@@ -317,7 +317,7 @@ export function Shell({
 }) {
   const path = usePathname()
   const router = useRouter()
-  const { doc, setDoc, studioOpen, studioPageId, setStudioPageId, studioSuspended, widgetDrawerOpen, closeWidgetDrawer, openStudioDock, closeStudio } = useHubWorkspace()
+  const { doc, setDoc, studioOpen, studioPageId, setStudioPageId, studioSuspended, widgetDrawerOpen, openWidgetDrawer, setDrawerTab, closeWidgetDrawer, openStudioDock, closeStudio } = useHubWorkspace()
 
   const [js, setJs] = useState(false)
   const [drawer, setDrawer] = useState(false)
@@ -449,7 +449,8 @@ export function Shell({
   }, [path, studioOpen, doc, studioPageId, setDoc, setStudioPageId, closeStudio])
 
   const nativeRoute = isNativeStudioPath(path)
-  const routePage = !fixedMetaPage && !nativeRoute ? (studioOpen ? doc.pages.find((p) => p.routePath === path) : findRoutePageDoc(doc, path)) : undefined
+  const selfHostedStudioRoute = /^\/agents\/[^/]+$/.test(path)
+  const routePage = !fixedMetaPage && !nativeRoute && !selfHostedStudioRoute ? (studioOpen ? doc.pages.find((p) => p.routePath === path) : findRoutePageDoc(doc, path)) : undefined
   const routeMode = routePage && liveData ? (routePage.routeSlotMode ?? 'above') : null
   const routeBlocks = routePage && liveData ? (
     studioOpen && !studioSuspended ? (
@@ -612,6 +613,22 @@ export function Shell({
             <span className="tkr-drawer-theme-val">{THEME_LABELS[doc.theme]}</span>
           </button>
         </div>
+
+        {studioOpen && !collapsed && (
+          <button
+            type="button"
+            className="collapse"
+            data-testid="sidebar-edit-nav-btn"
+            aria-label="Edit sidebar navigation"
+            onClick={() => {
+              openWidgetDrawer()
+              setDrawerTab('nav')
+            }}
+          >
+            <Sparkles size={15} className="text-[var(--accent)]" aria-hidden="true" />
+            <span className="lbl">Edit Nav Bar</span>
+          </button>
+        )}
 
         <button
           type="button"

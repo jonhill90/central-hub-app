@@ -140,7 +140,7 @@ describe('/profile (spec 0029)', () => {
   afterEach(() => { for (const k of ENV) delete process.env[k]; jar.value = undefined; vi.useRealTimers() })
   const page = async () => renderToStaticMarkup(await Profile())
 
-  it('in local mode: the two calm cards (Identity with a Profile Photo row, Display), no Avatar Studio, 5 theme presets, density choices, no account link and no sign-out', async () => {
+  it('in local mode: the two calm cards (Identity with a Profile Photo row, Display), no Avatar Studio, 11 theme presets, density choices, no account link and no sign-out', async () => {
     const p = await page()
     for (const h of ['Identity &amp; session', 'Profile Photo', 'Display &amp; cockpit defaults']) expect(p).toContain(h)
     for (const gone of ['Avatar studio', 'Avatar Studio', 'Built-in avatars']) expect(p).not.toContain(gone)
@@ -152,7 +152,7 @@ describe('/profile (spec 0029)', () => {
     expect(p).not.toContain('/auth/logout')
     expect(p).not.toContain('/account')
     expect(p.match(/class="preset( on)?"/g)).toBeNull()
-    for (const preset of ['Paperclip', 'Hill90', 'GitHub', 'Azure', 'Light']) expect(p).toContain(preset)
+    for (const preset of ['Hill90 Dark', 'Hill90 Light', 'Catppuccin Mocha', 'Catppuccin Latte', 'Gruvbox Dark', 'Tokyo Night', 'Nord', 'Dracula', 'Rosé Pine', 'GitHub Dark', 'GitHub Light']) expect(p).toContain(preset)
     for (const label of ['Comfortable', 'Compact', 'Upload photo', 'Reset', 'Follow system', 'Reduce motion', 'Terminal tree', 'Night-shift grid', 'Runs table', 'Cells']) expect(p).toContain(label)
     expect(p).toContain('accept="image/png,image/jpeg,image/webp"')
   })

@@ -16,8 +16,11 @@ import {
 } from '@/lib/hub-workspace-doc'
 import type { TinkerLiveData } from '@/lib/tinker-data'
 
+const probe = vi.hoisted(() => vi.fn((): WbHarnessWorkers | null => null))
+vi.mock('@/components/useHarnessWorkers', () => ({ useHarnessWorkers: probe }))
 vi.mock('next/navigation', () => ({ usePathname: () => '/', useRouter: () => ({ push: () => {}, replace: () => {} }) }))
 
+const { HarnessWorkersCard } = await import('@/components/HarnessWorkers')
 const { TinkerChat } = await import('@/components/TinkerChat')
 const { HubBlockRenderer } = await import('@/components/studio/HubBlockRenderer')
 const { CleanSidebarNav } = await import('@/components/CleanSidebarNav')
@@ -61,6 +64,56 @@ describe('computeLiveStatus', () => {
   const worker = (over: Partial<WbHarnessWorker>) =>
     ({ worker_id: 'w', state: 'online', active_job_id: null, heartbeat_age_seconds: 4, ...over }) as WbHarnessWorker
   const list = (...workers: WbHarnessWorker[]) => ({ workers }) as WbHarnessWorkers
+
+  it.each(['online', 'busy'] as const)('shows a green %s worker in Chat and Studio', (state) => {
+    const data = list(worker({ state, display_name: 'Worker One', harnesses: ['antigravity'] }))
+    probe.mockReturnValueOnce(data).mockReturnValueOnce(data)
+    const chat = html(createElement(TinkerChat, { agents: [AGENT], liveControl: true }))
+    const studio = block({ id: 'watch', type: 'LiveAgentStage', props: {} })
+    for (const h of [chat, studio]) {
+      expect(h).toContain('Worker One')
+      expect(h).toContain('Antigravity')
+      expect(h).toContain(state + ' · heartbeat 4s ago')
+      expect(h).toContain('bg-[var(--live)]')
+      expect(h).not.toContain('chat-no-live-agent')
+    }
+    expect(chat).toContain('tkr-dot live')
+  })
+
+  it('labels direct workers and their queue on Connect', () => {
+    const workers = {
+      ...list(worker({ display_name: 'Worker One', harnesses: ['antigravity', 'claude-code'] })),
+      count: 1, online: 1, stale_after_seconds: 90,
+      queue: { queued: 1, claimed: 0, running: 0, by_harness: { openclaw: 1 } },
+    }
+    const h = html(createElement(HarnessWorkersCard, { harness: { state: 'on', workers, note: null } }))
+    expect(h).toContain('Antigravity')
+    expect(h).toContain('Claude Code')
+    expect(h).toContain('OpenClaw <b>1</b>')
+  })
+
+  it('shows an offline stage for stale workers and no connection for empty reads', () => {
+    const stage: HubBlock = { id: 'watch', type: 'LiveAgentStage', props: {} }
+    probe.mockReturnValueOnce(list(worker({ state: 'stale', harnesses: ['antigravity'] }))).mockReturnValueOnce(list())
+    const stale = block(stage)
+    expect(stale).toContain('Offline')
+    expect(stale).not.toContain('bg-[var(--live)]')
+    expect(block(stage)).toContain('Not connected')
+  })
+
+  it.each([undefined, 0])('shows running agents on Home when the worker count is %s', (onlineWorkers) => {
+    const tile: HubBlock = { id: 'agents', type: 'KpiStat', props: { binding: 'runningAgents', label: 'Agents' } }
+    const h = block(tile, { ...EMPTY, onlineWorkers, runningAgents: 4, configuredAgents: 3 })
+    expect(h).toContain('>4</span>')
+    expect(h).not.toContain('workers online')
+  })
+
+  it('counts ready workers on Home independently of running loops', () => {
+    const tile: HubBlock = { id: 'agents', type: 'KpiStat', props: { binding: 'runningAgents', label: 'Agents' } }
+    const h = block(tile, { ...EMPTY, runningAgents: 4, onlineWorkers: 2, configuredAgents: 3 })
+    expect(h).toContain('>2</span>')
+    expect(h).toContain('workers online · 3 configured')
+  })
 
   it('is Live only with work in hand and a measured heartbeat', () => {
     expect(computeLiveStatus(undefined).label).toBe('Checking…')

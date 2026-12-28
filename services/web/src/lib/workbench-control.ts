@@ -145,6 +145,8 @@ export const BOX_RUNTIMES = ['k8s-job', 'container', 'none'] as const
 export const BOX_TARGETS = ['c1', 'talos', 'azure'] as const
 export const PROVIDER_KINDS = ['anthropic', 'openai', 'openai_compatible', 'ollama', 'acpx_harness'] as const
 /** Spec 0044: the harnesses an acpx worker may advertise, each an acpx_harness provider's base_url `acpx://<harness>`. */
+// Worker dispatch also supports direct bridges. Provider URLs remain ACPX-only.
+export const WORKER_HARNESSES = ['claude-acpx', 'codex-acpx', 'gemini-acpx', 'antigravity', 'hermes', 'openclaw', 'claude-code', 'codex'] as const
 export const ACPX_HARNESSES = ['claude-acpx', 'codex-acpx', 'gemini-acpx'] as const
 export const ACPX_URL = /^acpx:\/\/(claude-acpx|codex-acpx|gemini-acpx)$/
 /** Spec 0047: a provider's lane, which /connect and /agents badge. */

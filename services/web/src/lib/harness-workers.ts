@@ -14,7 +14,7 @@
 import { SESSION_COOKIE } from './auth/guard'
 import type { HarnessView, WbHarnessWorkers } from './acpx'
 import { Refused, call, callDeps, configured, cookieValue, isAdmin, sessionFrom, type Answer, type Deps, type Reason } from './loop-control'
-import { ACPX_HARNESSES, MODEL_ID, SLUG, WB_REASONS, chars, isObj, looksLikeAKey, refusal, type WbReason } from './workbench-control'
+import { WORKER_HARNESSES, MODEL_ID, SLUG, WB_REASONS, chars, isObj, looksLikeAKey, refusal, type WbReason } from './workbench-control'
 
 type Json = Record<string, unknown>
 export type HarnessOp = 'workers' | 'job'
@@ -37,7 +37,7 @@ const bad = (detail: string): never => { throw new Refused(400, 'bad_request', d
 const int = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0
 const time = (v: unknown): v is string => typeof v === 'string' && TIME.test(v)
 const timeOrNull = (v: unknown) => v === null || time(v)
-const harness = (v: unknown) => (ACPX_HARNESSES as readonly unknown[]).includes(v)
+const harness = (v: unknown) => (WORKER_HARNESSES as readonly unknown[]).includes(v)
 const idOrNull = (v: unknown, re: RegExp) => v === null || (typeof v === 'string' && re.test(v))
 const pick = (r: Json, keys: readonly string[]) => Object.fromEntries(keys.map((k) => [k, r[k]]))
 /** One line of a worker's or job's own words: no control character, no URL-like key, at most `max` characters. */
@@ -59,18 +59,18 @@ export function contextOut(r: unknown, hint = false): Json | null {
 export function workerOut(r: unknown): Json | null {
   if (!isObj(r)) return null
   const ok = typeof r.worker_id === 'string' && WORKER_ID.test(r.worker_id) && line(r.display_name, 128) && chars(r.display_name as string) >= 1
-    && typeof r.host_label === 'string' && HOST_LABEL.test(r.host_label) && Array.isArray(r.harnesses) && r.harnesses.length <= ACPX_HARNESSES.length && r.harnesses.every(harness)
+    && typeof r.host_label === 'string' && HOST_LABEL.test(r.host_label) && Array.isArray(r.harnesses) && r.harnesses.length <= WORKER_HARNESSES.length && r.harnesses.every(harness)
     && (WORKER_STATUSES as readonly unknown[]).includes(r.status) && (WORKER_STATES as readonly unknown[]).includes(r.state)
     && idOrNull(r.active_job_id, JOB_ID) && time(r.last_heartbeat_at) && (r.heartbeat_age_seconds === null || int(r.heartbeat_age_seconds))
     && time(r.created_at) && time(r.updated_at)
   return ok ? { ...pick(r, ['worker_id', 'display_name', 'host_label', 'status', 'state', 'active_job_id', 'last_heartbeat_at', 'heartbeat_age_seconds', 'created_at', 'updated_at']), harnesses: [...new Set(r.harnesses as string[])] } : null
 }
 
-function queueOut(r: unknown): Json | null {
+export function queueOut(r: unknown): Json | null {
   if (!isObj(r) || !int(r.queued) || !int(r.claimed) || !int(r.running) || !isObj(r.by_harness)) return null
   const by = r.by_harness
   if (!Object.entries(by).every(([k, n]) => harness(k) && int(n))) return null
-  return { queued: r.queued, claimed: r.claimed, running: r.running, by_harness: Object.fromEntries(ACPX_HARNESSES.filter((h) => h in by).map((h) => [h, by[h]])) }
+  return { queued: r.queued, claimed: r.claimed, running: r.running, by_harness: Object.fromEntries(WORKER_HARNESSES.filter((h) => h in by).map((h) => [h, by[h]])) }
 }
 
 export function workersOut(r: unknown): Json | null {

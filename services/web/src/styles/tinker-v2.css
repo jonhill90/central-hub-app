@@ -650,7 +650,7 @@ body {
 }
 
 .tkr-dot.live {
-  background: var(--accent);
+  background: var(--live);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 

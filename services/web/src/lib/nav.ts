@@ -14,6 +14,7 @@ export interface Nav { sections: NavSection[]; account: NavLink[]; top: NavLink[
 export interface Crumb { label: string; href?: string }
 
 const LINK_META: Record<string, { hint?: string; keywords?: string }> = {
+  screens: { hint: 'Live agent screens', keywords: 'screens desktop terminal watch wall' },
   approvals: { hint: 'Queued connector writes & paused asks', keywords: 'approval queue paused_ask human gates' },
   loops: { hint: 'Reusable automation workflows & scheduled triggers', keywords: 'workflows blueprints loops graphs loop definitions nested sub-loops schedules' },
   'connect-ai': { hint: 'Model providers, lanes & c1 egress', keywords: 'models providers llm anthropic openai omniroute' },

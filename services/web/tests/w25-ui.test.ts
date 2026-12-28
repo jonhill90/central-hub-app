@@ -4,12 +4,12 @@ import { loadCatalog } from '@/lib/catalog'
 import { buildAgentProfileData, roleKpis } from '@/components/agent-profiles/AgentProfileData'
 import { buildAgentCharacter } from '@/lib/agent-character'
 import type { AgentView } from '@/lib/sheet'
-import { DEFAULT_NAV_GROUPS, DEFAULT_NAV_ITEMS, DEFAULT_WORKSPACE_DOC, migrateWorkspaceDoc } from '@/lib/hub-workspace-doc'
+import { DEFAULT_NAV_GROUPS, DEFAULT_NAV_ITEMS, LEGACY_V6_NAV_GROUPS, LEGACY_V6_NAV_ITEMS, DEFAULT_WORKSPACE_DOC, migrateWorkspaceDoc } from '@/lib/hub-workspace-doc'
 
 const OLD = {
   ...DEFAULT_WORKSPACE_DOC,
-  navGroups: DEFAULT_NAV_GROUPS.filter((g) => g.id !== 'knowledge'),
-  navItems: DEFAULT_NAV_ITEMS.map((i) => (i.group === 'knowledge' ? { ...i, group: 'build' } : i)),
+  navGroups: LEGACY_V6_NAV_GROUPS.filter((g) => g.id !== 'knowledge'),
+  navItems: LEGACY_V6_NAV_ITEMS.map((i) => (i.group === 'knowledge' ? { ...i, group: 'build' } : i)),
 }
 
 describe('a schemaVersion 6 nav saved before the Knowledge drawer', () => {

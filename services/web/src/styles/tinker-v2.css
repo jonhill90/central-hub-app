@@ -3936,3 +3936,8 @@ body {
   font-weight: 500;
   color: var(--text);
 }
+
+/* Tailwind's `.collapse` utility sets visibility: collapse, which hid the sidebar's buttons of the same class name. */
+.shell .side button.collapse { visibility: visible; }
+/* The collapsed rail centres its links; its flyout lists are ordinary left-aligned rows. */
+.shell.collapsed .side [popover] a { justify-content: flex-start; padding: 6px 8px; }

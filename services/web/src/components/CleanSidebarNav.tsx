@@ -80,8 +80,21 @@ export function CleanSidebarNav({
               <button
                 type="button"
                 title={collapsed ? group.label : undefined}
-                aria-expanded={isOpen}
-                onClick={() => setOpenGroups((prev) => ({ ...prev, [group.id]: !isOpen }))}
+                aria-label={collapsed ? group.label : undefined}
+                aria-expanded={collapsed ? undefined : isOpen}
+                popoverTarget={collapsed ? `nav-flyout-${group.id}` : undefined}
+                onClick={(e) => {
+                  if (!collapsed) {
+                    setOpenGroups((prev) => ({ ...prev, [group.id]: !isOpen }))
+                    return
+                  }
+                  // The popover lives in the top layer, so place it beside the icon that opens it.
+                  const flyout = document.getElementById(`nav-flyout-${group.id}`)
+                  if (!flyout) return
+                  const rect = e.currentTarget.getBoundingClientRect()
+                  flyout.style.left = `${rect.right + 8}px`
+                  flyout.style.top = `${Math.max(8, Math.min(rect.top, window.innerHeight - 40 - items.length * 34))}px`
+                }}
                 className={`group flex w-full cursor-pointer items-center gap-3 rounded-lg border-0 bg-transparent px-2.5 py-2 text-left text-[13px] font-medium transition-colors ${
                   hasActive ? 'text-[var(--text)]' : 'text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--text)]'
                 }`}
@@ -98,6 +111,40 @@ export function CleanSidebarNav({
                   </>
                 )}
               </button>
+
+              {collapsed && (
+                // No display class on the popover itself: it would override the closed state.
+                <div
+                  id={`nav-flyout-${group.id}`}
+                  popover="auto"
+                  data-testid={`nav-flyout-${group.id}`}
+                  className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1.5 text-[var(--text)]"
+                  style={{ position: 'fixed', inset: 'auto', margin: 0, minWidth: 210, maxHeight: '90vh', overflowY: 'auto' }}
+                >
+                  <div className="px-2 py-1 text-[11px] font-medium text-[var(--muted)]">{group.label}</div>
+                  <div className="flex flex-col gap-0.5">
+                    {items.map((item) => {
+                      if (item.kind === 'divider') return <div key={item.id} className="my-1.5 h-px bg-[var(--border)]" />
+                      const Icon = SIDEBAR_ICONS[item.icon] || Compass
+                      const active = item.id === activeNavId
+                      return (
+                        <Link
+                          key={item.id}
+                          href={item.href}
+                          aria-current={active ? 'page' : undefined}
+                          onClick={(e) => e.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover()}
+                          className={`flex items-center gap-2.5 rounded-md px-2 py-1.5 text-[13px] no-underline ${
+                            active ? 'bg-[var(--raised)] font-medium text-[var(--text)]' : 'text-[var(--muted)] hover:bg-[var(--raised)] hover:text-[var(--text)]'
+                          }`}
+                        >
+                          <Icon size={15} strokeWidth={1.75} className="shrink-0" aria-hidden="true" />
+                          <span className="truncate">{item.label}</span>
+                        </Link>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
 
               {!collapsed && isOpen && (
                 <div className="ml-4 mt-0.5 flex flex-col gap-0.5 border-l border-[var(--border)] pl-2.5">

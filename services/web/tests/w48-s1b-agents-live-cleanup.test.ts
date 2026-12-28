@@ -165,7 +165,7 @@ describe('W48-S1b /agents/[agent] Live cleanup & Loop Engine Health', () => {
     expect(body.loopEngine.httpStatus).toBe(200)
     expect(body.loopEngine.configured).toBe(true)
     expect(typeof body.loopEngine.latencyMs).toBe('number')
-  })
+  }, 20_000) // renders a whole page; took ~4.8s of the default 5s on a loaded machine
 
   it('does not fall back to 142 runsCount in Live mode and gates Work tab behind Dev Mock', () => {
     const dataSrc = src('src/components/agent-profiles/AgentProfileData.ts')

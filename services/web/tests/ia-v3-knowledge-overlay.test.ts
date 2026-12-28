@@ -34,9 +34,9 @@ const src = (f: string) => readFileSync(f, 'utf8')
 const ids = (items: readonly HubNavItem[], group: string) => items.filter((i) => i.group === group).map((i) => i.id)
 
 describe('the knowledge routes in the IA v6 Knowledge drawer (schemaVersion 6)', () => {
-  it('Knowledge holds Notebook, Library & Context, Memories, Dictionary, Fact Graph and Signals; core is the four pins', () => {
+  it('Knowledge holds Notebook, Library & Context, Memories, Dictionary, Fact Graph and Signals; core is the six pins', () => {
     expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(6)
-    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['build', 'knowledge', 'operate', 'system'])
+    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['integrations', 'knowledge', 'system'])
     const knowledge = DEFAULT_NAV_ITEMS.filter((i) => i.group === 'knowledge')
     expect(knowledge.map((i) => [i.label, i.href])).toEqual([
       ['Notebook', '/notebook'],
@@ -47,9 +47,9 @@ describe('the knowledge routes in the IA v6 Knowledge drawer (schemaVersion 6)',
       ['Graphs', '/graphs'],
       ['Signals', '/signals'],
     ])
-    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => i.label)).toEqual(['Home', 'Chat', 'Runs', 'Agents'])
-    expect(ids(DEFAULT_NAV_ITEMS, 'operate')).toEqual(['approvals', 'connect-ai', 'connect-harnesses', 'connect-ext', 'connect-grd'])
-    expect(ids(DEFAULT_NAV_ITEMS, 'system')).toEqual(['systems', 'sandboxes', 'connect-sys', 'connect-id', 'architecture'])
+    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => i.label)).toEqual(['Home', 'Chat', 'Screens', 'Studio', 'Runs', 'Approvals'])
+    expect(ids(DEFAULT_NAV_ITEMS, 'integrations')).toEqual(['connect-sys', 'connect-harnesses', 'connect-ai', 'connect-ext', 'connect-grd'])
+    expect(ids(DEFAULT_NAV_ITEMS, 'system')).toEqual(['systems', 'sandboxes', 'agents', 'tasks', 'loops', 'developer-api', 'connect-id', 'architecture'])
     expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'systems')?.label).toBe('Systems & Fleet')
     expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'sandboxes')?.label).toBe('Sandboxes')
     expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'connect-sys')?.label).toBe('Service Integrations')
@@ -61,7 +61,7 @@ describe('the knowledge routes in the IA v6 Knowledge drawer (schemaVersion 6)',
   it('matches the nested routes most specifically', () => {
     expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/knowledge/library')?.id).toBe('library')
     expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/knowledge/memories')?.id).toBe('memories')
-    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/loops')?.group).toBe('build')
+    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/loops')?.group).toBe('system')
   })
 
   const v1 = (over: Record<string, unknown> = {}) => ({

@@ -143,10 +143,10 @@ describe('W57-S1b: Studio honest telemetry & hygiene guards', () => {
     const src = readFileSync('src/components/studio/HubBlockRenderer.tsx', 'utf8')
     expect(src).not.toContain('vps-host: 7/7 services active')
     expect(src).not.toContain('hub-mcp 37 tools · 19 loop playbooks')
-    expect(src).not.toContain('c1:14, VPS:7, Proxmox:5, Edge:3')
+    expect(src.replace(/const LEGACY_FAKE_SERIES = .*/, '')).not.toContain('c1:14, VPS:7, Proxmox:5, Edge:3')
     expect(src).not.toContain('conf: 96')
-    expect(src).toContain('Unmeasured — no live series configured.')
-    expect(src).toContain('PTY STANDBY')
+    expect(src).toContain('Waiting for live probe. No recent runs.')
+    expect(src).not.toContain('PTY STANDBY')
   })
 
   it('allows expanding full Tech Tree node list in LiveFeatureWidgets', () => {

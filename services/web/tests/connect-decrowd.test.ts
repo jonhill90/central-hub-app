@@ -174,36 +174,20 @@ const LIVE_SOURCES: SkillSourcesView = {
 }
 
 describe('schemaVersion 6 sidebar drawers & workspace migration', () => {
-  it('defines the Build, Knowledge, Operate and System drawers with unique pathnames: Service Integrations, Identity & SSO and System Architecture in System, Approvals in Operate', () => {
+  it('defines the Integrations, Knowledge and System drawers with unique pathnames, Approvals pinned', () => {
     expect(DEFAULT_WORKSPACE_DOC.schemaVersion).toBe(6)
-    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['build', 'knowledge', 'operate', 'system'])
-    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => [i.label, i.href])).toEqual([
-      ['Home', '/'],
-      ['Chat', '/chat'],
-      ['Runs', '/runs'],
-      ['Agents', '/agents'],
-    ])
-    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'operate').map((i) => [i.id, i.label, i.href])).toEqual([
-      ['approvals', 'Approvals', '/operations/approvals'],
-      ['connect-ai', 'AI Models', '/connect'],
-      ['connect-harnesses', 'Agent Harnesses', '/connect/harnesses'],
-      ['connect-ext', 'Skills & MCP', '/connect/extensions'],
-      ['connect-grd', 'Guardrails & Vault', '/connect/guardrails'],
-    ])
-    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'system').map((i) => [i.id, i.label, i.href])).toEqual([
-      ['systems', 'Systems & Fleet', '/systems'],
-      ['sandboxes', 'Sandboxes', '/systems/sandboxes'],
-      ['connect-sys', 'Service Integrations', '/connect/systems'],
-      ['connect-id', 'Identity & SSO', '/connect/identity'],
-      ['architecture', 'System Architecture', '/harness'],
+    expect(DEFAULT_NAV_GROUPS.map((g) => g.id)).toEqual(['integrations', 'knowledge', 'system'])
+    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'core').map((i) => i.href)).toEqual(['/', '/chat', '/screens', '/studio', '/runs', '/operations/approvals'])
+    expect(DEFAULT_NAV_ITEMS.filter((i) => i.group === 'integrations').map((i) => i.href)).toEqual([
+      '/connect/systems',
+      '/connect/harnesses',
+      '/connect',
+      '/connect/extensions',
+      '/connect/guardrails',
     ])
     expect(DEFAULT_NAV_ITEMS.some((i) => i.id === 'profile')).toBe(false)
-    expect(DEFAULT_NAV_ITEMS.find((i) => i.id === 'developer-api')).toMatchObject({ label: 'API & Developer', href: '/developer/api', group: 'build' })
-
-    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/connect/systems')).toMatchObject({ id: 'connect-sys', group: 'system' })
-    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/connect/harnesses')).toMatchObject({ id: 'connect-harnesses', group: 'operate' })
-    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/operations/approvals')).toMatchObject({ id: 'approvals', group: 'operate' })
-    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/systems/sandboxes')).toMatchObject({ id: 'sandboxes', group: 'system' })
+    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/connect/systems')).toMatchObject({ id: 'connect-sys', group: 'integrations' })
+    expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/operations/approvals')).toMatchObject({ id: 'approvals', group: 'core' })
     expect(findMostSpecificNavItem(DEFAULT_NAV_ITEMS, '/connect/identity')).toMatchObject({ id: 'connect-id', group: 'system' })
   })
 

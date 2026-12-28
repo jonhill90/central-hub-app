@@ -1,0 +1,255 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "locks",
+    "defaults",
+    "human_lane",
+    "waves"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "locks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "action",
+          "until"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "until": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          }
+        }
+      }
+    },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "HUB",
+        "MCP",
+        "PG",
+        "graph",
+        "observer"
+      ],
+      "properties": {
+        "HUB": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "MCP": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "PG": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "graph": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "observer": {
+          "type": "string",
+          "pattern": "\\S"
+        }
+      }
+    },
+    "human_lane": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "need",
+          "unlocks"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "need": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "unlocks": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        }
+      }
+    },
+    "waves": {
+      "type": "array",
+      "minItems": 6,
+      "maxItems": 6,
+      "items": {
+        "$ref": "#/$defs/wave"
+      }
+    }
+  },
+  "$defs": {
+    "probe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "req",
+        "valid",
+        "pass",
+        "today"
+      ],
+      "properties": {
+        "req": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "valid": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "pass": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "today": {
+          "enum": [
+            "RED_MEASURED",
+            "RED_EXPECTED"
+          ]
+        }
+      }
+    },
+    "wave": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "wave_id",
+        "title",
+        "repos",
+        "depends_on",
+        "systems",
+        "builder",
+        "reviewer",
+        "l1",
+        "l2",
+        "l3",
+        "human_gate"
+      ],
+      "properties": {
+        "wave_id": {
+          "type": "string",
+          "pattern": "^W(6[5-9]|70)$"
+        },
+        "title": {
+          "type": "string"
+        },
+        "repos": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "depends_on": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "systems": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "builder": {
+          "enum": [
+            "codex",
+            "claude",
+            "antigravity"
+          ]
+        },
+        "reviewer": {
+          "enum": [
+            "codex",
+            "claude",
+            "antigravity"
+          ]
+        },
+        "l1": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "l2": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "cmd",
+            "edge_case"
+          ],
+          "properties": {
+            "cmd": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "edge_case": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          }
+        },
+        "l3": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/probe"
+          }
+        },
+        "human_gate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "blocks_wave"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "blocks_wave": {
+              "const": false
+            }
+          }
+        }
+      }
+    }
+  }
+}

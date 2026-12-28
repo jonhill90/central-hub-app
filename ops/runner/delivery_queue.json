@@ -1,0 +1,302 @@
+{
+  "version": 1,
+  "locks": [
+    {
+      "action": "sync jon-prompts-master.tsv",
+      "until": [
+        "HG1",
+        "W67"
+      ]
+    }
+  ],
+  "defaults": {
+    "HUB": "https://$HUB_HOST",
+    "MCP": "https://$MCP_HOST/mcp",
+    "PG": "psql service=facts_ro -At -c",
+    "graph": "services/loop-engine/graphs/supervised-lane-loop.json",
+    "observer": "hermes"
+  },
+  "human_lane": [
+    {
+      "id": "HG1",
+      "need": "Confirm credential rotation and revocation",
+      "unlocks": "prompt sync"
+    },
+    {
+      "id": "HG2",
+      "need": "One sign-in per harness on the worker host, plus the runner's hub token",
+      "unlocks": "4/4 harnesses"
+    }
+  ],
+  "waves": [
+    {
+      "wave_id": "W65",
+      "title": "Harness workers online with one real pack",
+      "repos": [
+        "central-hub",
+        "central-hub-app"
+      ],
+      "depends_on": [],
+      "systems": [
+        "Agent-Boxes",
+        "Integration packs",
+        "Agent engineering",
+        "Change and release",
+        "Security"
+      ],
+      "builder": "codex",
+      "reviewer": "claude",
+      "l1": [
+        "pytest -q services/loop-engine/tests/test_w65_worker_registry.py",
+        "ansible-playbook $AGENT_BOX_PLAYBOOK --check --diff"
+      ],
+      "l2": {
+        "cmd": "review_claude",
+        "edge_case": "A worker with an expired token or stale heartbeat shows offline; a non-allowlisted route is refused"
+      },
+      "l3": [
+        {
+          "req": "$HUB/api/v1/harnesses/status",
+          "valid": ".measured==true",
+          "pass": "[.by_id|(.antigravity,.codex,.[\"claude-code\"])|.workers_online|select(.>=1)]|length>=2",
+          "today": "RED_MEASURED"
+        },
+        {
+          "req": "$HUB/api/v1/packs",
+          "valid": "has(\"packs\")",
+          "pass": ".count>=1",
+          "today": "RED_MEASURED"
+        },
+        {
+          "req": "ssh $JUMP_HOST c1-read.sh get jobs -A -o json",
+          "valid": ".items|length>0",
+          "pass": "[.items[]|select(.metadata.name|test(\"^(facts-db-refresh|name-check|login-probe)-\"))]|group_by(.metadata.name|capture(\"^(?<job>facts-db-refresh|name-check|login-probe)-\").job)|map(max_by(.metadata.creationTimestamp)|any(.status.conditions[]?;.type==\"Complete\" and .status==\"True\"))|length==3 and all",
+          "today": "RED_MEASURED"
+        }
+      ],
+      "human_gate": {
+        "kind": "HG2 for harnesses not yet signed in",
+        "blocks_wave": false
+      }
+    },
+    {
+      "wave_id": "W66",
+      "title": "One ask survives a killed worker and returns one scored result",
+      "repos": [
+        "central-hub-app"
+      ],
+      "depends_on": [
+        "W65"
+      ],
+      "systems": [
+        "Project management",
+        "Loop engineering",
+        "Graph engineering",
+        "Coordination and evaluation",
+        "Observability",
+        "Communication",
+        "Token optimization",
+        "Cost"
+      ],
+      "builder": "claude",
+      "reviewer": "codex",
+      "l1": [
+        "pytest -q services/loop-engine/tests/test_w66_resume_idempotent.py services/mcp/tests/test_w66_handoff.py"
+      ],
+      "l2": {
+        "cmd": "review_codex",
+        "edge_case": "kill -9 after the effect but before the checkpoint; replaying delivery twice yields one effect and no stranded lease"
+      },
+      "l3": [
+        {
+          "req": "$HUB/api/v1/timings/summary?wave_id=W66",
+          "valid": "has(\"measured_spans\")",
+          "pass": ".measured_spans>=4 and .open_spans==0",
+          "today": "RED_MEASURED"
+        },
+        {
+          "req": "$HUB/api/v1/agents/box-score",
+          "valid": "has(\"buckets\")",
+          "pass": ".count>=1",
+          "today": "RED_MEASURED"
+        },
+        {
+          "req": "$PG \"select count(*) from loop.harness_events where payload->>'nonce'='$NONCE' and event_type='delivered'\"",
+          "valid": "type==\"number\"",
+          "pass": ".==1",
+          "today": "RED_EXPECTED"
+        }
+      ],
+      "human_gate": {
+        "kind": "none",
+        "blocks_wave": false
+      }
+    },
+    {
+      "wave_id": "W67",
+      "title": "Operator rules and decisions reach every harness",
+      "repos": [
+        "central-hub-app",
+        "agent-notebook"
+      ],
+      "depends_on": [
+        "W65"
+      ],
+      "systems": [
+        "Operator Profile",
+        "Decision",
+        "Requirements and intent",
+        "Audit and improvement",
+        "Learning"
+      ],
+      "builder": "codex",
+      "reviewer": "claude",
+      "l1": [
+        "pytest -q services/loop-engine/tests/test_w67_preferences.py services/mcp/tests/test_w67_decision_cards.py tests/test_extract_prompts_scrub.py"
+      ],
+      "l2": {
+        "cmd": "review_claude",
+        "edge_case": "A synthetic multiline OAuth secret is quarantined; a second import changes no counts; an agent proposal never becomes an owner decision"
+      },
+      "l3": [
+        {
+          "req": "$HUB/api/v1/preferences",
+          "valid": "has(\"total\")",
+          "pass": ".total>=5 and .compiled_slice_bytes<=2048 and .stale_count==0",
+          "today": "RED_MEASURED"
+        },
+        {
+          "req": "$MCP decision_cards_list '{\"limit\":25}'",
+          "valid": ".available==true",
+          "pass": ".ok==true",
+          "today": "RED_MEASURED"
+        }
+      ],
+      "human_gate": {
+        "kind": "HG1 unlocks prompt sync only",
+        "blocks_wave": false
+      }
+    },
+    {
+      "wave_id": "W68",
+      "title": "Studio edits save, reload and replay on the live hub",
+      "repos": [
+        "central-hub-app",
+        "central-hub"
+      ],
+      "depends_on": [
+        "W65"
+      ],
+      "systems": [
+        "Studio and architecture",
+        "Hub-Brain",
+        "Visual Dictionary",
+        "Clock-1 RTS Dev Lane"
+      ],
+      "builder": "claude",
+      "reviewer": "codex",
+      "l1": [
+        "cd $WEB && npx vitest run src/studio/w68",
+        "pytest -q services/loop-engine/tests/test_w68_layout_undo.py"
+      ],
+      "l2": {
+        "cmd": "review_codex",
+        "edge_case": "Two browsers save the same room: the stale version gets a conflict, not a silent overwrite; script props are rejected"
+      },
+      "l3": [
+        {
+          "req": "cd $WEB && BASE_URL=https://$HUB_HOST NONCE=$NONCE npx playwright test e2e/live/w68-studio.spec.ts --reporter=json",
+          "valid": ".stats.expected+.stats.unexpected>=3 and any(.. | objects | select(.title? == \"control: signed in\"); .ok)",
+          "pass": ".stats.unexpected==0 and .stats.skipped==0",
+          "today": "RED_EXPECTED"
+        }
+      ],
+      "human_gate": {
+        "kind": "none",
+        "blocks_wave": false
+      }
+    },
+    {
+      "wave_id": "W69",
+      "title": "Shared memory and cited research across harnesses",
+      "repos": [
+        "central-hub-app",
+        "central-hub",
+        "agent-notebook"
+      ],
+      "depends_on": [
+        "W66"
+      ],
+      "systems": [
+        "Research",
+        "Agent skills and memory",
+        "Identifiers",
+        "Documentation",
+        "Organization"
+      ],
+      "builder": "antigravity",
+      "reviewer": "codex",
+      "l1": [
+        "pytest -q services/mcp/tests/test_w69_memory_roundtrip.py services/loop-engine/tests/test_w69_citations.py"
+      ],
+      "l2": {
+        "cmd": "review_codex",
+        "edge_case": "With embeddings down, search reports degraded; a fabricated citation fails; IDs replay unchanged after a rebuild"
+      },
+      "l3": [
+        {
+          "req": "$MCP memory_search '{\"query\":\"$NONCE\",\"collection\":\"shared_cross_harness\"}'",
+          "valid": ".ok==true",
+          "pass": "tostring|contains(\"stored:\"+env.NONCE)",
+          "today": "RED_EXPECTED"
+        },
+        {
+          "req": "$MCP rag_search '{\"query\":\"append a superseding chain\"}'",
+          "valid": ".ok==true",
+          "pass": ".result.vector_search_ok==true",
+          "today": "RED_MEASURED"
+        }
+      ],
+      "human_gate": {
+        "kind": "none",
+        "blocks_wave": false
+      }
+    },
+    {
+      "wave_id": "W70",
+      "title": "Destroy a disposable lab and restore its data",
+      "repos": [
+        "central-hub"
+      ],
+      "depends_on": [
+        "W65"
+      ],
+      "systems": [
+        "Labs",
+        "Backup and recovery"
+      ],
+      "builder": "codex",
+      "reviewer": "claude",
+      "l1": [
+        "ansible-playbook $RESTORE_PLAYBOOK --syntax-check",
+        "ansible-playbook $RESTORE_PLAYBOOK --check --diff -l restore_drill"
+      ],
+      "l2": {
+        "cmd": "review_claude",
+        "edge_case": "A truncated backup fails loudly; the destroy step refuses any host outside the restore_drill group"
+      },
+      "l3": [
+        {
+          "req": "ssh $VPS_HOST 'C=$(psql service=facts_ro -Atc \"select 1\"); R=$(psql service=restore_drill -Atc \"select nonce from drill.canary\" 2>/dev/null); printf \"{\\\"control\\\":\\\"%s\\\",\\\"restored\\\":\\\"%s\\\"}\" \"$C\" \"$R\"'",
+          "valid": ".control==\"1\"",
+          "pass": ".restored==env.NONCE",
+          "today": "RED_EXPECTED"
+        }
+      ],
+      "human_gate": {
+        "kind": "none",
+        "blocks_wave": false
+      }
+    }
+  ]
+}

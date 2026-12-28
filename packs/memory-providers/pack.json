@@ -5,6 +5,8 @@
   "version": "1.0.0",
   "license": "Apache-2.0",
   "description": "Strict-FOSS memory provider pack: built-in SQLite FTS5 (live by default), optional PostgreSQL pgvector, and optional Apache-2.0 Qdrant.",
+  "category": "Memory & Knowledge",
+  "kind": "integration",
   "connector": {
     "mode": "connect-existing",
     "read_only": true,

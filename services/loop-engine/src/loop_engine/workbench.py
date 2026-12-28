@@ -574,6 +574,27 @@ def check_change_actor(value: Any) -> str:
     return value
 
 
+_OPERATOR_CUT = re.compile(r"[^a-z0-9._-]+")
+
+
+def canonical_operator_id(actor: str) -> str:
+    """SPEC-0129: one owner for operator rules and ideas whichever surface asks.
+
+    The web app sends `web:<user>` (workbench-control.ts `changeActor`: the session's preferred_username lowercased,
+    every character outside [a-z0-9._-] made '-', leading punctuation dropped, cut to 64). hub-mcp sends
+    `mcp:<preferred_username>` from the verified token. A plain `mcp:<username>` is mapped through the same cut to
+    `web:<cut>`, so both surfaces read and write one profile. Anything else keeps its own namespace: hub-mcp's
+    namespaced or hashed principals (`mcp:sub:...`, `mcp:azp:...`, `...:act:...`, `...:h:<digest>` all hold a ':'),
+    other prefixes, and a name that cuts to nothing (never folded into `web:owner`)."""
+    if actor.lower().startswith("mcp:"):
+        name = actor[4:]
+        if ":" in name:
+            return actor
+        cut = re.sub(r"^[^a-z0-9]+", "", _OPERATOR_CUT.sub("-", name.lower()))[:64]
+        return f"web:{cut}" if cut else actor
+    return actor
+
+
 AGENT_FIELDS = (
     "agent_id", "display_name", "handle", "role", "status", "owner", "soul_md", "rules", "skills", "tools",
     "primary_model", "fallback_model", "rpm_limit", "daily_tokens_limit", "daily_cost_usd_limit",

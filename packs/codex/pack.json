@@ -5,6 +5,8 @@
   "version": "1.0.0",
   "license": "Apache-2.0",
   "description": "Read-only adapter manifest for the official codex CLI harness: binary availability, version probe, and review capability metadata.",
+  "category": "Agent Harnesses",
+  "kind": "integration",
   "connector": {
     "mode": "connect-existing",
     "read_only": true,

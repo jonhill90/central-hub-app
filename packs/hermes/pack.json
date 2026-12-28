@@ -5,6 +5,8 @@
   "version": "1.0.0",
   "license": "MIT",
   "description": "Read-only Hermes Agent harness integration for gateway health, ACP session discovery, and skill inventory.",
+  "category": "Agent Harnesses",
+  "kind": "integration",
   "connector": {
     "mode": "connect-existing",
     "read_only": true,

@@ -5,6 +5,8 @@
   "version": "1.0.0",
   "license": "MIT",
   "description": "Read-only Google Antigravity integration using the official first-party agy CLI, ACP dispatch builder, and loopback Conversations HTTP+JSON API.",
+  "category": "Agent Harnesses",
+  "kind": "integration",
   "connector": {
     "mode": "connect-existing",
     "read_only": true,

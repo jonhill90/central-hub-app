@@ -82,6 +82,11 @@ export interface PackWidgetGroup {
   telemetry?: Record<string, unknown> | null
   widgets: PackWidgetSpec[]
   widget_count: number
+  /** SPEC-0129: the domain category the Packs (Mods) catalog groups this integration under. */
+  category?: string | null
+  /** SPEC-0129: always 'integration'; a pack is never an agent skill. */
+  kind?: string
+  description?: string | null
 }
 
 export interface PackWidgetsResponse {

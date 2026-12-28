@@ -355,6 +355,7 @@ from .workbench import (
     WorkbenchInvalid,
     WorkbenchNotFound,
     WorkbenchStore,
+    canonical_operator_id,
     check_change_actor,
     check_model_id,
     check_slug,
@@ -2372,7 +2373,7 @@ def make_handler(
                 raise _Refused(405, "method not allowed")
             if workbench_factory is None:
                 raise _Refused(503, WORKBENCH_OFF)
-            actor = self._workbench_actor()
+            actor = canonical_operator_id(self._workbench_actor())  # SPEC-0129: web:<u> and mcp:<u> share one profile
             params = urllib.parse.parse_qs(query, keep_blank_values=True)
             profile = rules and query == "view=profile" and not self._mcp_only
             allowed = {"view"} if profile else {"scope"} if rules else {"disposition", "offset"}

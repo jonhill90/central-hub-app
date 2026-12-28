@@ -5,6 +5,8 @@
   "version": "1.0.0",
   "license": "Apache-2.0",
   "description": "Read-only Herdr terminal multiplexer integration for pane inventory, workspace status, and agent session discovery.",
+  "category": "Agent Harnesses",
+  "kind": "integration",
   "connector": {
     "mode": "connect-existing",
     "read_only": true,

@@ -5,6 +5,8 @@
   "version": "1.0.0",
   "license": "MIT",
   "description": "Read-only GitHub integration for repository metadata, pull requests, and CI check-run status.",
+  "category": "Apps & Ops",
+  "kind": "integration",
   "connector": {
     "mode": "connect-existing",
     "read_only": true,

@@ -84,8 +84,9 @@ whole profile. A failed read changes no file.
 
 **Limits.** The sync is a command, not a watcher: a harness has the rules as of
 its last export. Exporting gives a harness the text; it does not install a hook
-that blocks replies there. The `get_active_rules` MCP tool reads rules owned by
-`mcp:<user>`, so it does not return rules saved on the page as `web:<user>`.
+that blocks replies there. Since [SPEC-0129](0129-categorized-packs-widgets-and-unified-profile.md),
+the `get_active_rules` MCP tool reads the same rules saved on the page: `mcp:<user>`
+and `web:<user>` share one owner.
 
 **Roll back** by reverting the web and engine code. Rows stay readable through
 SPEC-0125. Delete the marked block from each harness file.

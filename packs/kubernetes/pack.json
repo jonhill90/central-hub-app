@@ -5,6 +5,8 @@
   "version": "1.0.0",
   "license": "Apache-2.0",
   "description": "Read-only Kubernetes cluster integration for node readiness, workload status, and recent namespace events.",
+  "category": "Compute & Infra",
+  "kind": "integration",
   "connector": {
     "mode": "connect-existing",
     "read_only": true,

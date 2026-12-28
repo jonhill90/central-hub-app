@@ -5,6 +5,8 @@
   "version": "1.0.0",
   "license": "Apache-2.0",
   "description": "Read-only integration for an OpenAI-compatible local GPU inference endpoint (vLLM, llama.cpp, or Ollama) exposing models and health.",
+  "category": "Compute & Infra",
+  "kind": "integration",
   "connector": {
     "mode": "connect-existing",
     "read_only": true,

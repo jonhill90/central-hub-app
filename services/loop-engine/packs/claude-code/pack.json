@@ -5,6 +5,8 @@
   "version": "1.0.0",
   "license": "MIT",
   "description": "MIT adapter-only manifest for the official external claude CLI harness (binary governed by vendor terms): binary availability, version probe, and scrubbed session metadata.",
+  "category": "Agent Harnesses",
+  "kind": "integration",
   "connector": {
     "mode": "connect-existing",
     "read_only": true,

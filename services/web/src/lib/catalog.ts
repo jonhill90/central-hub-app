@@ -54,6 +54,9 @@ export function loadPackWidgets(): PackWidgetGroup[] | null {
             id?: string
             name?: string
             version?: string
+            category?: string
+            kind?: string
+            description?: string
             connector?: { mode?: string; read_only?: boolean; probe?: Record<string, unknown> }
             widgets?: PackWidgetSpec[]
           }
@@ -73,6 +76,9 @@ export function loadPackWidgets(): PackWidgetGroup[] | null {
             probe: parsed.connector?.probe ?? {},
             widgets,
             widget_count: widgets.length,
+            category: typeof parsed.category === 'string' ? parsed.category : null,
+            kind: typeof parsed.kind === 'string' ? parsed.kind : 'integration',
+            description: typeof parsed.description === 'string' ? parsed.description : null,
           })
         } catch {
           continue

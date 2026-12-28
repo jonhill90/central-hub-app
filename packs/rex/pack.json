@@ -5,6 +5,8 @@
   "version": "1.0.0",
   "license": "MIT",
   "description": "MIT adapter-only manifest for the external Rex session and window multiplexer CLI (binary governed by vendor terms): lists active agent tabs, panes, and health metadata.",
+  "category": "Agent Harnesses",
+  "kind": "integration",
   "connector": {
     "mode": "connect-existing",
     "read_only": true,

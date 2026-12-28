@@ -1,4 +1,4 @@
-import { ProbeStatus } from '@/components/ProbeStatus'
+import { PackModsCatalog } from '@/components/PackModsCatalog'
 import { redirect } from 'next/navigation'
 import { ConnectClient } from '@/components/ConnectClient'
 import { legacyConnectSystemsRedirect, parseConnectSystemsView } from '@/lib/connect-views'
@@ -12,6 +12,7 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)
 
 // Spec 0049 + Spec 0059 + IA v4 Infrastructure -> Service Integrations (/connect/systems), split into single-screen
 // ?view=integrations (Saved & Quick-Connect with Spec 0062 c1 egress badges) | ?view=boundaries (Access Modes & c1 Egress).
+// SPEC-0129: the Packs (Mods) catalog above the client: category tabs, search, live probe states, Add Block to Room.
 // Legacy ?view=approvals redirects to /operations/approvals and ?view=vault redirects to /connect/guardrails?view=vault.
 export default async function ConnectSystems(props: { searchParams?: Search }) {
   const sp = props?.searchParams ? await props.searchParams : {}
@@ -22,7 +23,7 @@ export default async function ConnectSystems(props: { searchParams?: Search }) {
   const paperclip = await paperclipView()
   return (
     <ConnectFrame tab="connectors">
-      <ProbeStatus />
+      <PackModsCatalog />
       <ConnectClient
         view={view}
         harness={harness}

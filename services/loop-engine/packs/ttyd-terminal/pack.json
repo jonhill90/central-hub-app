@@ -5,6 +5,8 @@
   "version": "1.0.0",
   "license": "MIT",
   "description": "Strict-FOSS web terminal screen provider (ttyd, MIT) for zone-1 agent-box shell sessions over TLS.",
+  "category": "Browser & Desktop",
+  "kind": "integration",
   "core_slot": "screen-provider",
   "trust_zone": "zone-1-agent-box",
   "connector": {

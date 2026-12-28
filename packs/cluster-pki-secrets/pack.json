@@ -5,6 +5,8 @@
   "version": "0.1.0",
   "license": "MIT",
   "description": "cert-manager certificate lifecycle and External Secrets Operator sync status.",
+  "category": "Identity & Secrets",
+  "kind": "integration",
   "connector": {
     "mode": "connect-existing",
     "read_only": true,

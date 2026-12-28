@@ -48,6 +48,15 @@
       "maxLength": 512,
       "description": "Short plain-English summary of what the pack integrates."
     },
+    "category": {
+      "type": "string",
+      "enum": ["Agent Harnesses", "Compute & Infra", "Identity & Secrets", "Memory & Knowledge", "Browser & Desktop", "Apps & Ops"],
+      "description": "SPEC-0129 domain category the Packs catalog groups this integration under."
+    },
+    "kind": {
+      "const": "integration",
+      "description": "SPEC-0129: a pack is a third-party integration (mod) shipping placeable widgets (blocks) and live probes, never an agent skill."
+    },
     "connector": {
       "type": "object",
       "additionalProperties": false,

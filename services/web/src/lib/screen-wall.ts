@@ -733,7 +733,7 @@ export function isSafeProbeUrl(raw: string | null | undefined): string | null {
 /**
  * The operator's own screen feeds: HUB_LIVE_SCREENS_JSON first, then HUB_SCREEN_1..4_URL/_LABEL/_MODE, at most four.
  * Empty by default. An unsafe URL keeps its tile, offline and without the URL, so the mistake can be seen.
- * probeUrls maps a tile's embed URL to its server-only probe target.
+ * probeUrls maps a tile's id to its server-only probe target, so feeds that share an embed URL are probed apart.
  */
 function configuredScreens(env: Record<string, string | undefined>): { tiles: ScreenTile[]; probeUrls: Map<string, string> } {
   const probeUrls = new Map<string, string>()
@@ -757,11 +757,12 @@ function configuredScreens(env: Record<string, string | undefined>): { tiles: Sc
       const probe = isSafeProbeUrl(feed.probeUrl)
       const badProbe = Boolean(feed.probeUrl) && !probe
       const safe = badProbe ? null : embed
-      if (safe && probe) probeUrls.set(safe, probe)
       const provider = feed.provider ? scrubSecrets(feed.provider).slice(0, 40) : ''
       const label = scrubSecrets(feed.label || `Screen ${slot}`).slice(0, 80)
+      const id = configuredTileId(feed.id, slot, takenIds)
+      if (safe && probe) probeUrls.set(id, probe)
       return normalizeScreenTile({
-        id: configuredTileId(feed.id, slot, takenIds),
+        id,
         agentId: `screen-${slot}`,
         agentName: label,
         role: 'Configured screen',
@@ -901,7 +902,11 @@ export async function probeScreenWall(options?: {
     tiles = tiles.filter((t) => t.agentId.toLowerCase() === q || t.agentName.toLowerCase().includes(q))
   }
 
-  tiles = await Promise.all(tiles.map((t) => probeEmbedReachability(t, fetcher, probeUrls.get(t.embedUrl ?? ''))))
+  // Only configured tiles take a probe target: an upstream tile may carry the same id.
+  const own = new Set(configured)
+  tiles = await Promise.all(
+    tiles.map((t) => probeEmbedReachability(t, fetcher, own.has(t) ? probeUrls.get(t.id) : undefined)),
+  )
 
   const provenance_summary = summarizeProvenance(tiles)
   const status: ScreenWallResponse['status'] =

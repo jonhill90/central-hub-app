@@ -35,11 +35,27 @@ describe('HUB_LIVE_SCREENS_JSON entries', () => {
     expect(JSON.stringify(readConfiguredScreens(feeds(feed)))).not.toMatch(/probe_?url|svc\.cluster/i)
   })
 
+  it('probes feeds that share an embedUrl independently', async () => {
+    const down = { ...feed, id: 'down', probeUrl: 'http://screen-a.central-hub-app.svc.cluster.local:7900/' }
+    const up = { ...feed, id: 'up', probeUrl: 'http://screen-b.central-hub-app.svc.cluster.local:7900/' }
+    const asked: string[] = []
+    const fetcher = (async (url) => {
+      asked.push(String(url))
+      return new Response(null, { status: String(url) === down.probeUrl ? 403 : 200 })
+    }) as typeof fetch
+    const wall = await probeScreenWall({ env: feeds(down, up), fetcher, adapters: [] })
+    expect(asked.sort()).toEqual([down.probeUrl, up.probeUrl])
+    expect(wall.tiles.map((t) => [t.id, t.provenance, t.reason])).toEqual([
+      ['down', 'offline', 'embed_http_403'],
+      ['up', 'measured_live', undefined],
+    ])
+  })
+
   it('accepts every alias', () => {
     const tiles = readConfiguredScreens(
       feeds(
         { url: 'https://a.example.test/', label: 'A', lane: 'one' },
-        { embed_url: 'https://b.example.test/', name: 'B', laneLabel: 'two', probe_url: 'http://10.96.0.12/' },
+        { embed_url: 'https://b.example.test/', name: 'B', laneLabel: 'two', probe_url: 'http://screen-b.central-hub-app.svc.cluster.local:7900/' },
       ),
     )
     expect(tiles.map((t) => [t.embedUrl, t.agentName, t.laneLabel])).toEqual([

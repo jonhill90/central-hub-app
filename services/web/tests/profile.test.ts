@@ -28,7 +28,7 @@ writeFileSync(path.join(dir, 'client-secret'), SECRET)
 const ISSUER = 'https://sso.example.com/realms/lab'
 const OIDC = { HUB_AUTH: 'oidc', HUB_OIDC_ISSUER: ISSUER, HUB_OIDC_CLIENT_SECRET_FILE: path.join(dir, 'client-secret'), HUB_PUBLIC_URLS: 'https://hub.example.com' }
 const exp = Math.floor(Date.parse('2026-12-04T18:00:00Z') / 1000)
-const cookie = (extra: object = {}) => seal({ sub: 'sub-1234', name: 'jon', groups: ['/lab-admins', 'lab-viewers'], exp, ...extra }, deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: SECRET }, 'session'))
+const cookie = (extra: object = {}) => seal({ sub: 'sub-1234', name: 'jon', username: 'jon', groups: ['/lab-admins', 'lab-viewers'], exp, ...extra }, deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: SECRET }, 'session'))
 const NOW = Date.parse('2026-12-04T10:00:00Z')
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg=='
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

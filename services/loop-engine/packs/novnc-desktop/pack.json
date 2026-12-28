@@ -5,6 +5,8 @@
   "version": "1.0.0",
   "license": "MPL-2.0",
   "description": "Strict-FOSS HTML5 VNC client screen provider (noVNC, MPL-2.0) for zone-1 agent-box desktop sessions.",
+  "category": "Browser & Desktop",
+  "kind": "integration",
   "core_slot": "screen-provider",
   "trust_zone": "zone-1-agent-box",
   "connector": {

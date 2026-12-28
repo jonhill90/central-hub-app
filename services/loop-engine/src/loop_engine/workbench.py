@@ -574,6 +574,24 @@ def check_change_actor(value: Any) -> str:
     return value
 
 
+_OPERATOR_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+
+
+def canonical_operator_id(actor: str) -> str:
+    """SPEC-0129: one owner for operator rules and ideas whichever surface asks, strictly non-lossy.
+
+    hub-mcp sends `mcp:<preferred_username>`; the web app sends `web:<preferred_username>` (workbench-control.ts
+    `changeActor`) only when that claim already fits the same rule. `mcp:<raw>` maps to `web:<raw.lower()>` only when
+    `raw.lower()` matches `[a-z0-9][a-z0-9._-]{0,63}` verbatim and is not `owner`: no character is replaced, no prefix
+    stripped, nothing cut. Every other actor (an '@', leading punctuation, over 64 characters, `owner`, any ':' such as
+    `sub:`, `azp:`, `:act:`, `:h:`) is returned untouched, so two distinct principals never share one profile."""
+    if actor[:4].lower() == "mcp:":
+        name = actor[4:].lower()
+        if _OPERATOR_NAME.fullmatch(name) and name != "owner":
+            return f"web:{name}"
+    return actor
+
+
 AGENT_FIELDS = (
     "agent_id", "display_name", "handle", "role", "status", "owner", "soul_md", "rules", "skills", "tools",
     "primary_model", "fallback_model", "rpm_limit", "daily_tokens_limit", "daily_cost_usd_limit",

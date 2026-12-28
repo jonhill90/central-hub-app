@@ -241,3 +241,98 @@ def test_merge_block_replaces_only_its_own_block():
             merge_block(bad, "new")
     with pytest.raises(ValueError):
         merge_block(old, "a " + BLOCK_END)
+
+
+# --- SPEC-0129: one profile across the web app (web:<user>) and hub-mcp (mcp:<user>) ---------------------------------
+
+MCP_TOKEN = "mcp-" + "m" * 24 + "-not-a-real-token"
+
+
+@pytest.fixture
+def serve_both():
+    import threading
+
+    from test_workbench import TOKEN as ADMIN, Client
+
+    from loop_engine.checkpoint import CheckpointStore
+
+    servers = []
+
+    def start(workbench_factory):
+        server = api.make_server(CheckpointStore, "127.0.0.1", 0, ADMIN, quiet=True,
+                                 workbench_factory=workbench_factory, mcp_token=MCP_TOKEN)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        servers.append(server)
+        port = server.server_address[1]
+        return Client(port, ADMIN), Client(port, MCP_TOKEN)
+
+    yield start
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+def web(user):
+    return {api.ACTOR_HEADER: f"web:{user}"}
+
+
+def mcp(user):
+    return {api.ACTOR_HEADER: f"mcp:{user}"}
+
+
+def test_web_saved_rule_is_read_at_once_by_mcp_get_active_rules(serve_both, factory):  # noqa: F811
+    web_call, mcp_call = serve_both(factory)
+    saved = web_call("POST", PATH, {"action": "save", "directive": "Lead with a table", "gate": "preference"},
+                     headers=web("alice"))
+    assert saved[0] == 200
+    status, body, _ = mcp_call("GET", PATH + "?scope=*", headers=mcp("Alice"))
+    assert status == 200 and body["data_only"] is True and "Lead with a table" in body["digest"]
+    # a hard gate saved on the web arrives as a check on the MCP side
+    web_call("POST", PATH, {"action": "save", "directive": "No tables over five rows", "gate": "max_table_rows"},
+             headers=web("alice"))
+    checks = mcp_call("GET", PATH, headers=mcp("alice"))[1]["checks"]
+    assert len(checks) == 1 and checks[0]["regex_check"]
+    # a deactivation on the web is gone from MCP at once
+    rule_id = web_call("GET", VIEW, headers=web("alice"))[1]["soft"][0]["id"]
+    assert web_call("POST", PATH, {"action": "deactivate", "id": rule_id}, headers=web("alice"))[0] == 200
+    assert "Lead with a table" not in mcp_call("GET", PATH, headers=mcp("alice"))[1]["digest"]
+
+
+def test_unified_profile_never_leaks_across_users(serve_both, factory):  # noqa: F811
+    web_call, mcp_call = serve_both(factory)
+    assert web_call("POST", PATH, {"action": "save", "directive": "Alice only", "gate": "preference"},
+                    headers=web("alice"))[0] == 200
+    for other in ("bob", "alice2", "sub:alice", "azp:alice", "alice:act:bot", "alice:h:0123456789ab", "owner"):
+        status, body, _ = mcp_call("GET", PATH, headers=mcp(other))
+        assert status == 200 and "Alice only" not in body["digest"], other
+    assert web_call("GET", VIEW, headers=web("bob"))[1]["soft"] == []
+    # the MCP token still cannot read the web-only profile view nor write rules
+    assert mcp_call("GET", VIEW, headers=mcp("alice"))[0] in (400, 403)
+    assert mcp_call("POST", PATH, {"action": "save", "directive": "x", "gate": "preference"},
+                    headers=mcp("alice"))[0] == 403
+    # a missing actor on the MCP token is refused, never mapped to someone
+    assert mcp_call("GET", PATH)[0] in (400, 403)
+
+
+def test_canonical_operator_id_is_strict_and_non_lossy():
+    from loop_engine.workbench import canonical_operator_id as canon
+
+    assert canon("web:alice") == "web:alice"
+    assert canon("mcp:Alice") == "web:alice"
+    assert canon("MCP:alice.smith") == "web:alice.smith"
+    assert canon("mcp:" + "a" * 64) == "web:" + "a" * 64
+    for kept in ("mcp:jon@example.test", "mcp:-alice", "mcp:--x", "mcp:owner", "mcp:Owner", "mcp:sub:abc",
+                 "mcp:azp:hub-mcp", "mcp:alice:act:bot", "mcp:a:h:0123456789ab", "mcp:@@", "mcp:", "mcp:" + "a" * 65,
+                 "worker:alice", "agent:alice", "api", "web:owner"):
+        assert canon(kept) == kept, kept
+
+
+def test_distinct_principals_never_collide():
+    from loop_engine.workbench import canonical_operator_id as canon
+
+    long_a = "a" * 64
+    for x, y in (("mcp:jon@example.test", "mcp:jon-example.test"), ("mcp:-alice", "mcp:alice"),
+                 (f"mcp:{long_a}1", f"mcp:{long_a}2"), ("mcp:owner", "web:owner"),
+                 ("mcp:jon@example.test", "web:jon-example.test"), ("mcp:-alice", "web:alice"),
+                 (f"mcp:{long_a}1", f"web:{long_a}")):
+        assert canon(x) != canon(y), (x, y)

@@ -507,7 +507,7 @@ describe('a session cookie is bound to its provider and client, not only to the 
 
   it('a cookie sealed for the same provider and secret but another client id is refused too', () => {
     useIdp(KEYCLOAK)
-    const sealFor = (clientId: string) => seal({ sub: 'u1', name: 'n', groups: ['lab-admins'], exp: nowS() + 600 }, deriveKey({ issuer: KC, clientId, secret: SHARED }, 'session'))
+    const sealFor = (clientId: string) => seal({ sub: 'u1', name: 'n', username: 'n', groups: ['lab-admins'], exp: nowS() + 600 }, deriveKey({ issuer: KC, clientId, secret: SHARED }, 'session'))
     expect(sessionFrom(sealFor(KEYCLOAK.clientId))).toMatchObject({ sub: 'u1' })
     expect(sessionFrom(sealFor('another-client'))).toBeNull()
   })

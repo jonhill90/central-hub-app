@@ -5,6 +5,8 @@
   "version": "0.1.0",
   "license": "MPL-2.0",
   "description": "Infrastructure-as-code provisioning and host configuration management.",
+  "category": "Compute & Infra",
+  "kind": "integration",
   "connector": {
     "mode": "connect-existing",
     "read_only": true,

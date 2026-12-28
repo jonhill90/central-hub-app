@@ -24,8 +24,8 @@ describe('/api/v1/runs routes (spec 0022)', () => {
     const now = Date.UTC(2026, 11, 3)
     for (const path of ['/api/v1/runs', '/api/v1/runs/r-delivered', '/api/v1/facts']) {
       expect(decide({ mode: 'oidc' }, key, path, '', undefined, now), path).toEqual({ action: 'deny', status: 401, message: 'sign in first' })
-      expect(decide({ mode: 'oidc' }, key, path, '', seal({ sub: 's', name: 'n', groups: [], exp: now + 60_000 }, deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: 'other' }, 'session')), now), path).toMatchObject({ status: 401 })
-      expect(decide({ mode: 'oidc' }, key, path, '', seal({ sub: 's', name: 'n', groups: [], exp: now + 60_000 }, key), now), path).toEqual({ action: 'allow' })
+      expect(decide({ mode: 'oidc' }, key, path, '', seal({ sub: 's', name: 'n', username: 'n', groups: [], exp: now + 60_000 }, deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: 'other' }, 'session')), now), path).toMatchObject({ status: 401 })
+      expect(decide({ mode: 'oidc' }, key, path, '', seal({ sub: 's', name: 'n', username: 'n', groups: [], exp: now + 60_000 }, key), now), path).toEqual({ action: 'allow' })
     }
     expect(decide({ mode: 'oidc' }, key, '/runs', '?status=FAILED', undefined, now)).toEqual({ action: 'login', next: '/runs?status=FAILED' })
   })

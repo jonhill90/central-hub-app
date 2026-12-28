@@ -25,6 +25,8 @@ REQUIRED_FIELDS = (
     "widgets",
 )
 OPTIONAL_FIELDS = (
+    "category",
+    "kind",
     "room",
     "skill_path",
     "deploy",
@@ -43,6 +45,17 @@ CORE_SLOTS = frozenset({
     "browser-zone",
     "identity-zone",
 })
+# SPEC-0129: a pack is a third-party integration (a "mod") that ships placeable widgets (blocks) and live probes.
+# It is never an agent skill; `skill_path` is only the operator note shipped beside the integration.
+PACK_CATEGORIES = (
+    "Agent Harnesses",
+    "Compute & Infra",
+    "Identity & Secrets",
+    "Memory & Knowledge",
+    "Browser & Desktop",
+    "Apps & Ops",
+)
+PACK_KIND = "integration"
 CONNECTOR_MODES = frozenset({"connect-existing", "deploy-optional"})
 WIDGET_PRIMITIVES = frozenset({
     "stat-strip",
@@ -205,6 +218,10 @@ def validate_pack(
                 f"widgets[{idx}].primitive '{widget['primitive']}' is not a valid widget primitive"
             )
 
+    if "category" in data and data["category"] not in PACK_CATEGORIES:
+        raise PackValidationError(f"category must be one of {list(PACK_CATEGORIES)}")
+    if "kind" in data and data["kind"] != PACK_KIND:
+        raise PackValidationError(f"kind must be '{PACK_KIND}': a pack is an integration, never a skill")
     if "room" in data and not isinstance(data["room"], dict):
         raise PackValidationError("room must be an object")
     if "deploy" in data and not isinstance(data["deploy"], dict):
@@ -329,6 +346,9 @@ def list_pack_widgets(packs_dir: Path | str | None = None) -> list[dict[str, Any
             "measured": False,
             "core_slot": pack.get("core_slot"),
             "trust_zone": pack.get("trust_zone"),
+            "category": pack.get("category"),
+            "kind": pack.get("kind", PACK_KIND),
+            "description": pack.get("description"),
             "probe": probe,
             "widgets": widgets,
             "widget_count": len(widgets),

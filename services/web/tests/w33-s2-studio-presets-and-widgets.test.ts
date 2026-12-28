@@ -319,7 +319,7 @@ describe('POST /api/v1/studio/rooms/[roomId]/layout security gates (SPEC-0097)',
     const cfg = loadConfig(ENV)
     if (cfg.mode !== 'oidc') throw new Error('expected oidc config')
     const exp = Math.floor(Date.now() / 1000) + 600
-    const token = seal({ sub: 'alice', name: 'Alice', groups, exp }, deriveKey(cfg, 'session'))
+    const token = seal({ sub: 'alice', name: 'Alice', username: 'alice', groups, exp }, deriveKey(cfg, 'session'))
     return `${SESSION_COOKIE}=${token}`
   }
   const makePost = (headers: Record<string, string>, body: unknown = { op: 'undo_layout' }) =>

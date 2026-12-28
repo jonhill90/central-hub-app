@@ -5,6 +5,8 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "description": "Automatic HTTPS reverse proxy and edge router.",
+  "category": "Compute & Infra",
+  "kind": "integration",
   "connector": {
     "mode": "connect-existing",
     "read_only": true,

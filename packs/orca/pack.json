@@ -5,6 +5,8 @@
   "version": "0.1.0",
   "license": "MIT",
   "description": "Git worktree, terminal, and multi-agent session orchestrator.",
+  "category": "Agent Harnesses",
+  "kind": "integration",
   "connector": {
     "mode": "connect-existing",
     "read_only": true,

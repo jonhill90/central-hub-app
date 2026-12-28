@@ -292,12 +292,19 @@ export function checkKeyEndpoint(kind: string, baseUrl: string, secretRef: strin
   if (secretRef !== null && host.endsWith(CLUSTER_SUFFIX) && u.protocol !== 'https:') bad('a provider with a secret_ref on a cluster Service is https: a key never goes in plaintext')
 }
 
-/** Who a workbench change is recorded as (spec 0040): `web:` and the session's user name made to fit loop-engine's
- *  rule (letters, digits, '.', '_', '-'), else `web:owner`. */
-export function changeActor(session: { name?: string; sub?: string } | null): string {
-  const raw = session ? (session.name?.trim() || session.sub || '') : ''
+/** Who a workbench change is recorded as (spec 0040, SPEC-0129). `web:<username>` only when the session carries a
+ *  real preferred_username that already fits loop-engine's strict operator rule ([a-z0-9][a-z0-9._-]{0,63} once
+ *  lowercased, not `owner`) — the same form hub-mcp's `mcp:<preferred_username>` maps to. Any fallback (display name,
+ *  email, sub, or a username that does not fit) is recorded as `web:name:<cut>`; the ':' keeps it out of the shared
+ *  namespace so it can never collide with an MCP principal. No session at all is `web:owner`, which no MCP actor maps to. */
+export const OPERATOR_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/
+export function changeActor(session: { username?: string; name?: string; sub?: string } | null): string {
+  if (!session) return 'web:owner'
+  const user = (session.username ?? '').toLowerCase()
+  if (OPERATOR_NAME.test(user) && user !== 'owner') return `web:${user}`
+  const raw = session.name?.trim() || session.sub || ''
   const cut = raw.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 64)
-  return `web:${cut || 'owner'}`
+  return cut ? `web:name:${cut}` : 'web:owner'
 }
 
 const AGENT_FIELDS = ['agent_id', 'display_name', 'handle', 'role', 'status', 'owner', 'soul_md', 'rules', 'skills', 'tools', 'primary_model', 'fallback_model', 'rpm_limit', 'daily_tokens_limit', 'daily_cost_usd_limit', 'max_delegation_depth', 'box_runtime', 'box_target', 'box_gui_vnc', 'connector_ids'] as const

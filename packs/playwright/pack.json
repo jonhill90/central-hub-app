@@ -5,6 +5,8 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "description": "Headless browser automation and screenshot verification runner.",
+  "category": "Browser & Desktop",
+  "kind": "integration",
   "connector": {
     "mode": "connect-existing",
     "read_only": true,

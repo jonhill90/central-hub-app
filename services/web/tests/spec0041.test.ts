@@ -132,7 +132,7 @@ describe('spec 0041: the ontology and the knowledge graph (parity with loop-engi
 
 const RF = {
   fact_id: 'rf-0123456789abcdef01234567', subject: 'host:node-b', predicate: 'status', object: 'ready', trust_grade: 'measured_live', evidence_kind: 'probe',
-  evidence_ref: 'probe:kubectl', evidence_sha256: SHA, valid_from: AT, valid_to: null, supersedes_fact_id: null, source_run_id: null, actor: 'web:owner.name-lab',
+  evidence_ref: 'probe:kubectl', evidence_sha256: SHA, valid_from: AT, valid_to: null, supersedes_fact_id: null, source_run_id: null, actor: 'web:name:owner.name-lab',
   recorded_at: AT, superseded_at: null, superseded_by: null, active: true, source: 'runtime',
 }
 const ASSERT = { subject: 'host:node-b', predicate: 'status', object: 'ready', trust_grade: 'measured_live', evidence_kind: 'probe', evidence_ref: 'probe:kubectl', evidence_text: 'Ready' }
@@ -171,7 +171,7 @@ describe('spec 0041: /api/v1/workbench/ontology and /api/v1/workbench/facts', ()
     expect(seen).toEqual([])
     const made = await json(await assertFact(req('POST', '/api/v1/workbench/facts', ASSERT)))
     expect(made).toEqual({ status: 201, body: { ok: true, status: 201, result: { fact: RF } } })
-    expect(seen[0].body).toEqual({ ...ASSERT, actor: 'web:owner.name-lab' })
+    expect(seen[0].body).toEqual({ ...ASSERT, actor: 'web:name:owner.name-lab' })
     for (const bad of [{ ...ASSERT, actor: 'someone' }, { ...ASSERT, subject: 'planet:earth' }, { ...ASSERT, predicate: 'flies' }, { ...ASSERT, evidence_sha256: SHA },
       { ...ASSERT, evidence_text: undefined }, { ...ASSERT, object: `key ${RAW_KEY}` }, { ...ASSERT, supersedes_fact_id: 'f-1' }, { ...ASSERT, trust_grade: 'great' }]) {
       const r = await json(await assertFact(req('POST', '/api/v1/workbench/facts', bad)))

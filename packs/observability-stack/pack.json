@@ -5,6 +5,8 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "description": "Prometheus metrics, alerting, and telemetry health integration.",
+  "category": "Apps & Ops",
+  "kind": "integration",
   "connector": {
     "mode": "connect-existing",
     "read_only": true,

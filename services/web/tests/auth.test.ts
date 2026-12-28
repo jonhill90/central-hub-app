@@ -72,7 +72,7 @@ describe('configuration fails closed (req 3)', () => {
 describe('the guard (req 4)', () => {
   const key = deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: 's3cret' }, 'session')
   const ok = { mode: 'oidc' }
-  const cookie = seal({ sub: 'u', name: 'u', groups: [], exp: NOW / 1000 + 10 }, key)
+  const cookie = seal({ sub: 'u', name: 'u', username: 'u', groups: [], exp: NOW / 1000 + 10 }, key)
   it('off lets everything through', () => expect(decide({ mode: 'off' }, null, '/areas/x', '', undefined, NOW)).toEqual({ action: 'allow' }))
   it('broken answers 503 for everything but the probe, even the sign-in routes', () => {
     expect(decide({ mode: 'broken', reason: 'r' }, null, '/', '', undefined, NOW)).toEqual({ action: 'deny', status: 503, message: 'r' })
@@ -110,7 +110,7 @@ describe('cookies are not interchangeable (req 8)', () => {
     expect(decide({ mode: 'oidc' }, sessionKey, '/areas/x', '', cookie, NOW)).toMatchObject({ action: 'login' })
   })
   it('a session cookie is refused as a login cookie', async () => {
-    const session = seal({ sub: 'u', name: 'u', groups: ['lab-admins'], exp: NOW / 1000 + 100 }, deriveKey(cfg, 'session'))
+    const session = seal({ sub: 'u', name: 'u', username: 'u', groups: ['lab-admins'], exp: NOW / 1000 + 100 }, deriveKey(cfg, 'session'))
     expect(unseal(session, deriveKey(cfg, 'login'), NOW)).toBeNull()
     const r = await finishLogin(cfg, new URLSearchParams({ code: 'c', state: 's' }), session, (async () => new Response('{}')) as never, NOW)
     expect(r).toMatchObject({ ok: false, status: 400 })

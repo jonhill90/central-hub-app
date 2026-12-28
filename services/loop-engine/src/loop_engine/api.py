@@ -2374,17 +2374,20 @@ def make_handler(
                 raise _Refused(503, WORKBENCH_OFF)
             actor = self._workbench_actor()
             params = urllib.parse.parse_qs(query, keep_blank_values=True)
-            allowed = {"scope"} if rules else {"disposition", "offset"}
+            profile = rules and query == "view=profile" and not self._mcp_only
+            allowed = {"view"} if profile else {"scope"} if rules else {"disposition", "offset"}
             if (method == "POST" and query) or params.keys() - allowed or any(len(v) != 1 for v in params.values()):
                 raise _Refused(400, "unexpected or repeated query parameter")
             if method == "POST":
                 body = self._body(WORKBENCH_MAX_BODY)
                 with contextlib.closing(workbench_factory()) as store:
+                    if rules and body.get("action") == "test":  # SPEC-0128: reads the active gates, writes nothing
+                        return self._send(200, store.check_reply(actor, body))
                     result = store.change_rule(actor, body) if rules else store.commit_idea_batch(actor, body)
                 return self._send(201 if not rules or body["action"] == "propose" else 200, result)
             with contextlib.closing(workbench_factory()) as store:
                 if rules:
-                    result = store.active_rules(actor, params.get("scope", ["*"])[0])
+                    result = store.active_rules(actor, params.get("scope", ["*"])[0], profile=profile)
                 else:
                     offset = params.get("offset", ["0"])[0]
                     if not re.fullmatch(r"[0-9]{1,9}", offset):

@@ -1248,11 +1248,14 @@ def main(argv: list[str] | None = None) -> int:
 
     worker = commands.add_parser("worker", help="the subscription harness pull worker an agent box runs (spec 0044)")
     worker_arguments(worker)
-    from . import pack_probe_daemon
+    from . import operator_profile, pack_probe_daemon
     pack_probe_daemon.add_arguments(commands.add_parser("probe-packs", help="publish workstation probes"))
     rag_sync = commands.add_parser("rag-sync", help="idempotently sync Markdown corpora to POST /workbench/rag/ingest")
     rag_sync_arguments(rag_sync)
+    operator_profile.add_arguments(commands.add_parser("export-profile", help="print or install the operator profile"))
     args = parser.parse_args(argv)
+    if args.command == "export-profile":
+        return operator_profile.export_profile(args)
     # A graph file may hold any text, even a lone surrogate, and a diagnostic may name it: print it escaped, never fail.
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="backslashreplace")

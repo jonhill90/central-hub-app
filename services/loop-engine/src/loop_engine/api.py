@@ -602,6 +602,10 @@ def _mcp_route_allowed(method: str, parts: list[str]) -> tuple[bool, bool]:
         return True, True
     if len(parts) == 3 and parts[0] == "runs" and parts[1] and parts[2] in ("steer", "answer", "resume") and method == "POST":
         return True, True
+    if method == "GET" and parts in (["workbench", "operator-rules"], ["workbench", "ideas"]):
+        return True, True
+    if method == "POST" and parts == ["workbench", "ideas", "batch"]:
+        return True, True
     if parts == ["workbench", "tasks"] and method == "POST":
         return True, True
     if len(parts) == 3 and parts[:2] == ["workbench", "tasks"] and parts[2] and method == "PATCH":
@@ -2354,11 +2358,39 @@ def make_handler(
 
         # --- the workbench (spec 0035) -------------------------------------------------------------------------------
 
+        def _operator_data(self, method: str, rest: list[str], query: str) -> None:
+            rules = rest == ["operator-rules"]
+            if method not in ("GET", "POST") or (not rules and (method == "GET") != (rest == ["ideas"])):
+                raise _Refused(405, "method not allowed")
+            if workbench_factory is None:
+                raise _Refused(503, WORKBENCH_OFF)
+            actor = self._workbench_actor()
+            params = urllib.parse.parse_qs(query, keep_blank_values=True)
+            allowed = {"scope"} if rules else {"disposition", "offset"}
+            if (method == "POST" and query) or params.keys() - allowed or any(len(v) != 1 for v in params.values()):
+                raise _Refused(400, "unexpected or repeated query parameter")
+            if method == "POST":
+                body = self._body(WORKBENCH_MAX_BODY)
+                with contextlib.closing(workbench_factory()) as store:
+                    result = store.change_rule(actor, body) if rules else store.commit_idea_batch(actor, body)
+                return self._send(201 if not rules or body["action"] == "propose" else 200, result)
+            with contextlib.closing(workbench_factory()) as store:
+                if rules:
+                    result = store.active_rules(actor, params.get("scope", ["*"])[0])
+                else:
+                    offset = params.get("offset", ["0"])[0]
+                    if not re.fullmatch(r"[0-9]{1,9}", offset):
+                        raise _Refused(400, "invalid offset")
+                    result = store.list_ideas(actor, params.get("disposition", [None])[0], int(offset))
+            return self._send(200, result)
+
         def _workbench(self, method: str, rest: list[str], query: str) -> None:
             if method not in ("POST", "PUT", "PATCH") and self.headers.get("Content-Length", "0") not in ("", "0"):
                 self.close_connection = True  # a body a GET or DELETE never reads must not reach the next request
             if len(rest) > 3 or not rest or not all(rest):
                 raise _Refused(404, "not found")
+            if rest in (["operator-rules"], ["ideas"], ["ideas", "batch"]):
+                return self._operator_data(method, rest, query)
             route = (rest[0], len(rest) >= 2, rest[2] if len(rest) == 3 else None)
             methods = WORKBENCH_ROUTES.get(route)
             if methods is None:

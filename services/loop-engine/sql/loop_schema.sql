@@ -1313,6 +1313,41 @@ CREATE TABLE IF NOT EXISTS loop.tool_mastery_cards (
 CREATE INDEX IF NOT EXISTS idx_tool_mastery_tool_name ON loop.tool_mastery_cards (tool_name);
 CREATE INDEX IF NOT EXISTS idx_tool_mastery_created_at ON loop.tool_mastery_cards (created_at DESC);
 
+-- SPEC-0125. Private workbench data only. Directives confer no authority.
+CREATE TABLE IF NOT EXISTS loop.operator_rules (
+    id TEXT PRIMARY KEY,
+    rule_key TEXT NOT NULL UNIQUE,
+    operator_id TEXT NOT NULL,
+    scope_predicate TEXT NOT NULL,
+    directive TEXT NOT NULL,
+    enforcement_mode TEXT NOT NULL CHECK (enforcement_mode IN ('inject','lint','both')),
+    regex_check TEXT,
+    priority INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'candidate' CHECK (status IN ('candidate','confirmed','superseded','revoked')),
+    supersedes_id TEXT UNIQUE REFERENCES loop.operator_rules(id),
+    evidence_ref TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    CHECK (enforcement_mode = 'inject' OR length(coalesce(regex_check, '')) > 0),
+    CHECK (supersedes_id <> id)
+);
+CREATE INDEX IF NOT EXISTS operator_rules_active ON loop.operator_rules (operator_id, status);
+
+CREATE TABLE IF NOT EXISTS loop.idea_ledger (
+    id TEXT PRIMARY KEY,
+    batch_id TEXT NOT NULL,
+    operator_id TEXT NOT NULL,
+    raw_text TEXT NOT NULL CHECK (length(trim(raw_text)) > 0),
+    summary TEXT NOT NULL,
+    disposition TEXT NOT NULL DEFAULT 'UNTRIAGED' CHECK (disposition IN ('UNTRIAGED','ACT','PARK','DONE','KILL')),
+    target_ref TEXT,
+    source_harness TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idea_ledger_operator ON loop.idea_ledger (operator_id, created_at, id);
+CREATE INDEX IF NOT EXISTS idea_ledger_batch ON loop.idea_ledger (batch_id);
+
 CREATE TABLE IF NOT EXISTS loop.x_radar_items (
   item_id      TEXT PRIMARY KEY,
   bucket       TEXT NOT NULL,

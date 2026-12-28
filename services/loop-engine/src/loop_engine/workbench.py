@@ -574,24 +574,21 @@ def check_change_actor(value: Any) -> str:
     return value
 
 
-_OPERATOR_CUT = re.compile(r"[^a-z0-9._-]+")
+_OPERATOR_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 
 
 def canonical_operator_id(actor: str) -> str:
-    """SPEC-0129: one owner for operator rules and ideas whichever surface asks.
+    """SPEC-0129: one owner for operator rules and ideas whichever surface asks, strictly non-lossy.
 
-    The web app sends `web:<user>` (workbench-control.ts `changeActor`: the session's preferred_username lowercased,
-    every character outside [a-z0-9._-] made '-', leading punctuation dropped, cut to 64). hub-mcp sends
-    `mcp:<preferred_username>` from the verified token. A plain `mcp:<username>` is mapped through the same cut to
-    `web:<cut>`, so both surfaces read and write one profile. Anything else keeps its own namespace: hub-mcp's
-    namespaced or hashed principals (`mcp:sub:...`, `mcp:azp:...`, `...:act:...`, `...:h:<digest>` all hold a ':'),
-    other prefixes, and a name that cuts to nothing (never folded into `web:owner`)."""
-    if actor.lower().startswith("mcp:"):
-        name = actor[4:]
-        if ":" in name:
-            return actor
-        cut = re.sub(r"^[^a-z0-9]+", "", _OPERATOR_CUT.sub("-", name.lower()))[:64]
-        return f"web:{cut}" if cut else actor
+    hub-mcp sends `mcp:<preferred_username>`; the web app sends `web:<preferred_username>` (workbench-control.ts
+    `changeActor`) only when that claim already fits the same rule. `mcp:<raw>` maps to `web:<raw.lower()>` only when
+    `raw.lower()` matches `[a-z0-9][a-z0-9._-]{0,63}` verbatim and is not `owner`: no character is replaced, no prefix
+    stripped, nothing cut. Every other actor (an '@', leading punctuation, over 64 characters, `owner`, any ':' such as
+    `sub:`, `azp:`, `:act:`, `:h:`) is returned untouched, so two distinct principals never share one profile."""
+    if actor[:4].lower() == "mcp:":
+        name = actor[4:].lower()
+        if _OPERATOR_NAME.fullmatch(name) and name != "owner":
+            return f"web:{name}"
     return actor
 
 

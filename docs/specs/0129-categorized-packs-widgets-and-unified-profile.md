@@ -19,7 +19,9 @@ and [SPEC-0126](0126-remote-studio-code-edit-and-live-pack-probes.md).
 1. **Two profiles for one person.** The web app records the signed-in person as
    `web:<user>`; hub-mcp records the same person as `mcp:<preferred_username>`.
    Operator rules are keyed by that string, so the `get_active_rules` MCP tool
-   never returned the rules saved on `/profile`.
+   never returned the rules saved on `/profile`. The same split hid private
+   ideas: `api.py` (`_operator_data`) now resolves `/workbench/ideas*` through the
+   exact same strict, non-lossy rule as `/workbench/operator-rules`.
 2. **Packs had no shape in the UI.** Pack manifests carried no domain category
    and nothing said what a pack is. `/connect/systems` showed a flat list of probe
    rows, apart from the widgets each pack ships.
@@ -40,8 +42,21 @@ maps the authenticated actor before `/workbench/operator-rules` and
 | Actor sent | Owner used |
 |---|---|
 | `web:<user>` | unchanged |
-| `mcp:<username>` with no `:` in the name | `web:` + the web app's cut of the name: lowercased, every character outside `[a-z0-9._-]` made `-`, leading punctuation dropped, at most 64 characters (`changeActor` in `services/web/src/lib/workbench-control.ts`) |
-| `mcp:sub:…`, `mcp:azp:…`, `…:act:…`, `…:h:<digest>`, a name that cuts to nothing, any other prefix | unchanged: its own namespace |
+| `mcp:<raw>` where `raw.lower()` matches `^[a-z0-9][a-z0-9._-]{0,63}$` verbatim and is not `owner` | `web:<raw.lower()>` |
+| any other `mcp:` actor (an `@`, leading punctuation, over 64 characters, `owner`, `sub:…`, `azp:…`, `…:act:…`, `…:h:<digest>`), any other prefix | unchanged: its own namespace |
+
+The rule is strict and non-lossy: no character is replaced, no prefix stripped,
+nothing truncated, so two distinct principals can never share one profile
+(`test_distinct_principals_never_collide` in
+`services/loop-engine/tests/test_operator_profile.py`).
+
+On the web side `changeActor` (`services/web/src/lib/workbench-control.ts`)
+sends `web:<username>` only from the session's verified `preferred_username`
+(`Session.username`, set in `services/web/src/lib/auth/flow.ts`) when it fits
+the same rule. A display name, email or `sub` fallback, or a username that does
+not fit, is sent as `web:name:<cut>`; the `:` keeps it apart from every MCP
+principal. No session is `web:owner`, which no MCP actor maps to (proved in
+`services/web/tests/spec0040.test.ts`).
 
 Both sides take the name from the same Keycloak `preferred_username` claim, so a
 rule saved on `/profile` is returned by `get_active_rules` at once. Nothing else
@@ -51,7 +66,7 @@ changes about who may call what:
   hub-mcp's routes and still needs a verified `mcp:*` actor;
 - the MCP token still cannot read `?view=profile` or write rules;
 - hashed, namespaced and delegated (`:act:`) principals never fold into a person,
-  and an empty cut never becomes `web:owner`;
+  and `mcp:owner` never becomes `web:owner`;
 - no schema change and no data migration: rows saved as `web:<user>` are already
   in the canonical form.
 

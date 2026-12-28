@@ -37,6 +37,7 @@ export function createLocalSession(cfg: LocalAuth, username: string = cfg.userna
   const session: Session = {
     sub: `local:${username}`,
     name: username,
+    username,
     groups: cfg.groups,
     exp: Math.floor(now / 1000) + LOCAL_SESSION_SECONDS,
   }

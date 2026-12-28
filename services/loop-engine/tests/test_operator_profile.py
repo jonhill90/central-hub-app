@@ -314,15 +314,25 @@ def test_unified_profile_never_leaks_across_users(serve_both, factory):  # noqa:
     assert mcp_call("GET", PATH)[0] in (400, 403)
 
 
-def test_canonical_operator_id_matches_the_web_cut():
+def test_canonical_operator_id_is_strict_and_non_lossy():
     from loop_engine.workbench import canonical_operator_id as canon
 
     assert canon("web:alice") == "web:alice"
     assert canon("mcp:Alice") == "web:alice"
     assert canon("MCP:alice.smith") == "web:alice.smith"
-    assert canon("mcp:jon@example.test") == "web:jon-example.test"  # same cut as workbench-control.ts changeActor
-    assert canon("mcp:--x") == "web:x"
-    for kept in ("mcp:sub:abc", "mcp:azp:hub-mcp", "mcp:alice:act:bot", "mcp:a:h:0123456789ab", "mcp:@@",
-                 "worker:alice", "agent:alice", "api"):
-        assert canon(kept) == kept
-    assert len(canon("mcp:" + "a" * 120)) == len("web:") + 64
+    assert canon("mcp:" + "a" * 64) == "web:" + "a" * 64
+    for kept in ("mcp:jon@example.test", "mcp:-alice", "mcp:--x", "mcp:owner", "mcp:Owner", "mcp:sub:abc",
+                 "mcp:azp:hub-mcp", "mcp:alice:act:bot", "mcp:a:h:0123456789ab", "mcp:@@", "mcp:", "mcp:" + "a" * 65,
+                 "worker:alice", "agent:alice", "api", "web:owner"):
+        assert canon(kept) == kept, kept
+
+
+def test_distinct_principals_never_collide():
+    from loop_engine.workbench import canonical_operator_id as canon
+
+    long_a = "a" * 64
+    for x, y in (("mcp:jon@example.test", "mcp:jon-example.test"), ("mcp:-alice", "mcp:alice"),
+                 (f"mcp:{long_a}1", f"mcp:{long_a}2"), ("mcp:owner", "web:owner"),
+                 ("mcp:jon@example.test", "web:jon-example.test"), ("mcp:-alice", "web:alice"),
+                 (f"mcp:{long_a}1", f"web:{long_a}")):
+        assert canon(x) != canon(y), (x, y)

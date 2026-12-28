@@ -102,7 +102,7 @@ export async function finishLogin(cfg: Oidc, query: URLSearchParams, loginCookie
     const claims: IdClaims = verifyIdToken(idToken, ((await jwksRes.json()) as { keys: Jwk[] }).keys, { issuer: cfg.issuer, audience: cfg.clientId, nonce: login.nonce, now })
     const groups = groupsOf(claims.groups, cfg.groupMap)
     if (cfg.groups.length > 0 && !groups.some((g) => cfg.groups.includes(g))) return { ok: false, status: 403, message: 'this account is not in a group that may open the app' }
-    const session: Session = { sub: claims.sub, name: claims.preferred_username || claims.name || claims.email || claims.sub, groups, exp: Math.floor(now / 1000) + SESSION_SECONDS }
+    const session: Session = { sub: claims.sub, name: claims.preferred_username || claims.name || claims.email || claims.sub, ...(claims.preferred_username ? { username: claims.preferred_username } : {}), groups, exp: Math.floor(now / 1000) + SESSION_SECONDS }
     return { ok: true, session: seal(session, deriveKey(cfg, 'session')), next: login.next }
   } catch (e) {
     return { ok: false, status: 502, message: `the sign-in could not be checked: ${(e as Error).message}` }

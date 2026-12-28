@@ -3,7 +3,7 @@
 // SPEC-0129: the Packs (Mods) catalog on /connect/systems. Every pack is a third-party integration that ships
 // placeable widgets (blocks) and a live probe, grouped by domain category. Live state comes only from the
 // publisher's rows at /api/v1/packs/probe-status; a pack without a fresh row says so instead of claiming live.
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Blocks, Plus, Search, Activity } from 'lucide-react'
 import { useHubWorkspace } from '@/components/studio/HubWorkspaceProvider'
 import { usePackWidgetsCatalog } from '@/components/studio/PackWidgetBlock'
@@ -79,13 +79,17 @@ export function PackModsCatalog({
   const catalog = useMemo(() => mergeProbeStatus(packs, probes), [packs, probes])
   const counts = useMemo(() => countByCategory(catalog), [catalog])
   const shown = useMemo(() => filterPackCatalog(catalog, category, query), [catalog, category, query])
+  const noticeTimer = useRef<number | null>(null)
+  const freshCount = probes.filter((p) => { const t = p?.expires_at ? Date.parse(p.expires_at) : NaN; return !Number.isFinite(t) || t >= Date.now() }).length
   const liveCount = catalog.filter((p) => p.live === 'live').length
 
   const addBlock = (pack: CatalogPack, widget: CatalogPack['widgets'][number]) => {
     setDoc((prev) => addPackBlockToPage(prev, roomPageId, pack, widget))
-    setNotice(`Added the ${widget.title} block from ${pack.name} to your Home room`)
-    window.setTimeout(() => setNotice(null), 2400)
+    setNotice(`Added the ${widget.title} block from ${pack.name} to ${roomPageId === ROOM_PAGE_ID ? 'your Home room' : 'the room'}`)
+    if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current)
+    noticeTimer.current = window.setTimeout(() => setNotice(null), 2400)
   }
+  useEffect(() => () => { if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current) }, [])
 
   return (
     <section data-testid="pack-mods-catalog" aria-label="Packs (Mods) catalog" className="my-3 rounded-lg border border-[var(--border)] p-3 text-sm">
@@ -95,7 +99,7 @@ export function PackModsCatalog({
         </h2>
         <p className="muted m-0 text-xs" data-testid="pack-mods-summary">
           {catalog.length} integrations · {liveCount} live ·{' '}
-          {probeOk === false ? 'probe publisher unavailable' : probeOk === null ? 'reading probes…' : `${probes.length} fresh probe rows`} · {source}
+          {probeOk === false ? 'probe publisher unavailable' : probeOk === null ? 'reading probes…' : `${freshCount} fresh probe rows`} · {source}
         </p>
       </header>
       <p className="muted mt-1 text-xs">
@@ -147,7 +151,7 @@ export function PackModsCatalog({
                 </div>
                 <span data-testid={`pack-live-${pack.pack_id}`} data-state={pack.live} className={`shrink-0 rounded-full border px-2 py-0.5 text-xs ${STATE_TONE[pack.live]}`}>
                   {LIVE_STATE_LABEL[pack.live]}
-                  {pack.probeRow?.latency_ms !== undefined && pack.live !== 'unmeasured' && pack.live !== 'offline' ? ` · ${pack.probeRow.latency_ms} ms` : ''}
+                  {typeof pack.probeRow?.latency_ms === 'number' && pack.live !== 'unmeasured' && pack.live !== 'offline' ? ` · ${pack.probeRow.latency_ms} ms` : ''}
                 </span>
               </div>
               {pack.description && <p className="muted mt-1 line-clamp-2 text-xs">{pack.description}</p>}

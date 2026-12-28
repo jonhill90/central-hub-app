@@ -62,7 +62,7 @@ writeFileSync(path.join(dir, 'client-secret'), SECRET)
 
 const makeSession = (groups: string[], name = 'operator') =>
   seal(
-    { sub: 'u-sig-1', name, groups, exp: Math.floor(Date.now() / 1000) + 600 },
+    { sub: 'u-sig-1', name, username: name, groups, exp: Math.floor(Date.now() / 1000) + 600 },
     deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: SECRET }, 'session'),
   )
 const ADMIN = makeSession(['lab-admins'])

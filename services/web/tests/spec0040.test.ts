@@ -19,7 +19,7 @@ const OIDC_SECRET_FILE = path.join(dir, 'client-secret')
 writeFileSync(OIDC_SECRET_FILE, SECRET)
 const SITE = 'https://hub.example.com'
 const ENV = { HUB_AUTH: 'oidc', HUB_OIDC_ISSUER: 'https://sso.example.com/realms/lab', HUB_OIDC_CLIENT_SECRET_FILE: OIDC_SECRET_FILE, HUB_PUBLIC_URLS: SITE, LOOP_ENGINE_API_URL: 'http://127.0.0.1:8090' }
-const cookie = (groups: string[], name = 'Owner.Name') => seal({ sub: 'u1', name, groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: SECRET }, 'session'))
+const cookie = (groups: string[], name = 'Owner.Name') => seal({ sub: 'u1', name, username: name, groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: SECRET }, 'session'))
 
 // The same table as loop-engine's tests/test_spec0040.py: kind, base_url, secret_ref, allowed.
 const PIN_CASES: [string, string, string | null, boolean][] = [
@@ -65,7 +65,12 @@ describe('spec 0040: the workbench change trail and the honest probe', () => {
     expect(sent[0][ACTOR_HEADER]).toBe('web:owner.name')
     expect(sent[1][ACTOR_HEADER]).toBeUndefined()
     expect(changeActor(null)).toBe('web:owner')
-    expect(changeActor({ name: '  ', sub: 'Ünïcode User' })).toBe('web:n-code-user')
+    expect(changeActor({ name: '  ', sub: 'Ünïcode User' })).toBe('web:name:n-code-user')
+    expect(changeActor({ username: 'Jon', name: 'Jon Hill' })).toBe('web:jon')
+    expect(changeActor({ name: 'jon' })).toBe('web:name:jon')
+    expect(changeActor({ username: 'owner', name: 'owner' })).toBe('web:name:owner')
+    expect(changeActor({ username: 'jon@example.test', name: 'jon@example.test' })).toBe('web:name:jon-example.test')
+    expect(changeActor({ name: '', sub: '' })).toBe('web:owner')
   })
   it('passes auth_required on, labelled, and never as connected', () => {
     expect(PROVIDER_STATUSES).toContain('auth_required')

@@ -63,7 +63,7 @@ function setEnv(on = true) {
   process.env.HUB_PUBLIC_URLS = SITE
   if (on) { process.env.LOOP_ENGINE_API_URL = BASE; process.env.LOOP_ENGINE_API_TOKEN_FILE = TOKEN_FILE }
 }
-const session = (groups: string[], key = deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: SECRET }, 'session')) => seal({ sub: 'u1', name: 'person', groups, exp: Math.floor(Date.now() / 1000) + 600 }, key)
+const session = (groups: string[], key = deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: SECRET }, 'session')) => seal({ sub: 'u1', name: 'person', username: 'person', groups, exp: Math.floor(Date.now() / 1000) + 600 }, key)
 const ADMIN = session(['lab-admins'])
 const VIEWER = session(['lab-viewers'])
 

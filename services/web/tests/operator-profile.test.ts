@@ -20,7 +20,7 @@ const dir = mkdtempSync(path.join(tmpdir(), 'hub-operator-profile-'))
 writeFileSync(path.join(dir, 'token'), TOKEN)
 writeFileSync(path.join(dir, 'secret'), 'oidc-test-secret')
 const KEY = deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: 'oidc-test-secret' }, 'session')
-const session = (group: string) => seal({ sub: 'u1', name: 'Person', groups: [group], exp: Math.floor(Date.now() / 1000) + 600 }, KEY)
+const session = (group: string) => seal({ sub: 'u1', name: 'Person', username: 'person', groups: [group], exp: Math.floor(Date.now() / 1000) + 600 }, KEY)
 const ADMIN = session('lab-admins')
 
 const PROFILE: OperatorProfile = {

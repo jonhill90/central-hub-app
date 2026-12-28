@@ -29,7 +29,7 @@ const T = '2026-12-12T09:00:00Z'
 const dir = mkdtempSync(path.join(tmpdir(), 'hub-vault-ws-'))
 writeFileSync(path.join(dir, 'token'), TOKEN)
 writeFileSync(path.join(dir, 'client-secret'), SECRET)
-const session = (groups: string[]) => seal({ sub: 'u1', name: 'person', groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: SECRET }, 'session'))
+const session = (groups: string[]) => seal({ sub: 'u1', name: 'person', username: 'person', groups, exp: Math.floor(Date.now() / 1000) + 600 }, deriveKey({ issuer: 'https://sso.example.com/realms/lab', clientId: 'central-hub-app', secret: SECRET }, 'session'))
 const ADMIN = session(['lab-admins'])
 const VIEWER = session(['lab-viewers'])
 

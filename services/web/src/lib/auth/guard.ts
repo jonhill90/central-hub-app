@@ -1,7 +1,8 @@
 // What to do with a request, as a pure function so every branch is tested (spec 0007 requirements 2 to 4).
 import { unseal } from './crypto'
 
-export interface Session { sub: string; name: string; groups: string[]; exp: number }
+/** `username` is the verified preferred_username only (never a display-name/email fallback); SPEC-0129. */
+export interface Session { sub: string; name: string; username?: string; groups: string[]; exp: number }
 export type Decision =
   | { action: 'allow' }
   | { action: 'login'; next: string }

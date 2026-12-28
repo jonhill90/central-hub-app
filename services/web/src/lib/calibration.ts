@@ -272,7 +272,8 @@ export function saveMessage(r: SaveReport): SaveStatus {
   const note = r.untracked ? ' This browser could not record which rules the quiz made, so a later save will leave them in place.' : ''
   if (!r.failures.length) return { kind: 'ok', text: `Saved to your profile: ${counts}.${note}` }
   const why = r.failures.map((f) => `${f.short} (${f.error})`).join('; ')
-  if (r.added + r.replaced + r.unchanged === 0) return { kind: 'error', text: `Not saved to your profile. Failed: ${why}.` }
+  // Unchanged rules were not written, so they do not make a failed save partial.
+  if (r.added + r.replaced + r.removed === 0) return { kind: 'error', text: `Not saved to your profile. Failed: ${why}.` }
   return { kind: 'error', text: `Only partly saved: ${counts}. Failed: ${why}.${note}` }
 }
 

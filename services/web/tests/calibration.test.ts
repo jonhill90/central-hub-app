@@ -217,6 +217,13 @@ describe('saving the calibrated profile', () => {
     expect(said).toEqual({ kind: 'error', text: 'Not saved to your profile. Failed: Morning view (no room); Finish updates (no room).' })
   })
 
+  it('says Not saved when the only write fails beside an unchanged rule', async () => {
+    stubApi([rule('a', QUESTIONS[0].rules.a)], (c) => (c.method === 'POST' ? { status: 409, body: { error: 'no room' } } : null))
+    const report = await saveCalibration({ morning: 'a', finish: 'a' }, send, memory())
+    expect(report).toMatchObject({ added: 0, replaced: 0, unchanged: 1 })
+    expect(saveMessage(report).text).toMatch(/^Not saved/)
+  })
+
   it('never reports success for picks changed while the save ran', () => {
     const ok = { kind: 'ok' as const, text: 'Saved to your profile: 1 added.' }
     expect(settledStatus(ok, 3, 3)).toBe(ok)

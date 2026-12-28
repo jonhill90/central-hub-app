@@ -103,6 +103,132 @@ describe('probeScreenWall', () => {
     expect(wall.reason).toBe('loop_control_not_configured')
   })
 
+  it('treats fresh live_telemetry as live/measured_live even when local status is not_connected', async () => {
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          harness: 'antigravity',
+          status: 'not_connected',
+          measured: false,
+          live_telemetry: {
+            age_seconds: 57,
+            fresh: true,
+            latency_ms: 229,
+            pack_id: 'antigravity',
+            source: 'workstation-probe',
+            status: 'live',
+            summary: 'agy CLI ready (1.6.4)',
+            worker_id: 'agent-box-1',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    const wall = await probeScreenWall({
+      env: { LOOP_ENGINE_API_URL: 'https://loop.example.test' },
+      fetcher: mockFetch,
+    })
+    expect(wall.tiles).toHaveLength(1)
+    expect(wall.tiles[0].id).toBe('tile-agy-terminal')
+    expect(wall.tiles[0].status).toBe('live')
+    expect(wall.tiles[0].provenance).toBe('measured_live')
+    expect(wall.tiles[0].laneLabel).toBe('agent-box-1')
+    expect(wall.tiles[0].host).toBe('agent-box-1')
+    expect(wall.tiles[0].previewLines.join(' ')).toContain('agy CLI ready (1.6.4)')
+    expect(wall.tiles[0].previewLines.join(' ')).toContain('229ms')
+    expect(wall.tiles[0].previewLines.join(' ')).toContain('57s')
+  })
+
+  it('returns empty tiles when live_telemetry is stale and status is not_connected', async () => {
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          harness: 'antigravity',
+          status: 'not_connected',
+          measured: false,
+          live_telemetry: {
+            age_seconds: 900,
+            fresh: false,
+            latency_ms: 229,
+            pack_id: 'antigravity',
+            source: 'workstation-probe',
+            status: 'live',
+            summary: 'agy CLI ready (1.6.4)',
+            worker_id: 'agent-box-1',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    const wall = await probeScreenWall({
+      env: { LOOP_ENGINE_API_URL: 'https://loop.example.test' },
+      fetcher: mockFetch,
+    })
+    expect(wall.tiles).toEqual([])
+  })
+
+  it('scrubs secrets from live_telemetry worker_id and summary', async () => {
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          harness: 'antigravity',
+          status: 'not_connected',
+          measured: false,
+          live_telemetry: {
+            age_seconds: 12,
+            fresh: true,
+            latency_ms: 88,
+            pack_id: 'antigravity',
+            source: 'workstation-probe',
+            status: 'live',
+            summary: 'ok Bearer secret-tok-1234567890 sk-ant-FAKE1234567890123456',
+            worker_id: 'agent-box-Bearer secret-tok-1234567890',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    const wall = await probeScreenWall({
+      env: { LOOP_ENGINE_API_URL: 'https://loop.example.test' },
+      fetcher: mockFetch,
+    })
+    expect(wall.tiles).toHaveLength(1)
+    const tile = wall.tiles[0]
+    expect(tile.laneLabel).not.toContain('secret-tok-1234567890')
+    expect(tile.host).not.toContain('secret-tok-1234567890')
+    expect(tile.laneLabel).toContain('[REDACTED]')
+    const preview = tile.previewLines.join(' ')
+    expect(preview).not.toContain('secret-tok-1234567890')
+    expect(preview).not.toContain('sk-ant-FAKE1234567890123456')
+    expect(preview).toContain('[REDACTED]')
+  })
+
+  it('keeps connected/unmeasured status when live_telemetry is stale', async () => {
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          harness: 'antigravity',
+          status: 'connected',
+          measured: false,
+          live_telemetry: {
+            age_seconds: 900,
+            fresh: false,
+            latency_ms: 120,
+            pack_id: 'antigravity',
+            source: 'workstation-probe',
+            status: 'live',
+            summary: 'agy CLI ready (1.6.4)',
+            worker_id: 'agent-box-1',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    const wall = await probeScreenWall({
+      env: { LOOP_ENGINE_API_URL: 'https://loop.example.test' },
+      fetcher: mockFetch,
+    })
+    expect(wall.tiles).toHaveLength(1)
+    expect(wall.tiles[0].status).toBe('unmeasured')
+    expect(wall.tiles[0].provenance).toBe('unmeasured')
+  })
+
   it('forwards server-side bearer token to loop-engine and marks measured_live', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'w32-tok-'))
     const tokFile = join(dir, 'token')

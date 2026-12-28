@@ -1279,7 +1279,7 @@ def make_handler(
                         rows = []
                         for key in sorted(telemetry.snapshot_all()):
                             current = telemetry.get_pack_telemetry(key)
-                            if current and current["worker_id"] == "pack-publisher":
+                            if current:
                                 rows.append({field: current[field] for field in fields})
                         return self._send(200, {"probes": rows})
                     if pack_id == "widgets":

@@ -83,3 +83,46 @@ def test_credential_selection(tmp_path, capsys):
     path.chmod(0o644)
     assert probes.main(parser.parse_args(file_args)) == 2
     assert "chmod 600" in capsys.readouterr().err
+
+
+def test_probe_status_includes_agent_box_worker(engine):
+    from test_pack_telemetry_e2e import ADMIN_TOKEN, _http
+
+    port, _store = engine
+    payload = {
+        "worker_id": "agent-box-1",
+        "packs": {
+            "antigravity": {
+                "status": "live",
+                "latency_ms": 42,
+                "summary": "agy v1.6.4",
+            }
+        },
+    }
+    post_status, post_body = _http(
+        port,
+        "POST",
+        "/workbench/harness/packs/telemetry",
+        body=payload,
+        token=WORKER_TOKEN,
+    )
+    assert post_status == 200, post_body
+    assert post_body["worker_id"] == "agent-box-1"
+
+    get_status, get_body = _http(port, "GET", "/api/v1/packs/probe-status", token=ADMIN_TOKEN)
+    assert get_status == 200, get_body
+    rows = {row["pack_id"]: row for row in get_body["probes"]}
+    assert "antigravity" in rows
+    row = rows["antigravity"]
+    assert row["status"] == "live"
+    assert row["latency_ms"] == 42
+    assert isinstance(row["age_seconds"], int) and row["age_seconds"] >= 0
+    assert isinstance(row["expires_at"], str) and row["expires_at"].endswith("Z")
+
+    # Expire the stored snapshot and verify probe-status drops it.
+    with _store._lock:
+        _ts, entry = _store._entries["antigravity"]
+        _store._entries["antigravity"] = (_ts - _store._ttl_seconds - 5.0, entry)
+    exp_status, exp_body = _http(port, "GET", "/api/v1/packs/probe-status", token=ADMIN_TOKEN)
+    assert exp_status == 200, exp_body
+    assert "antigravity" not in {r["pack_id"] for r in exp_body["probes"]}

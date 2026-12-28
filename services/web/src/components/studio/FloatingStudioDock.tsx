@@ -115,6 +115,8 @@ interface StudioDiffFile {
 }
 
 interface StudioDiffState {
+  remote?: boolean
+  prUrl?: string
   enabled: boolean
   branch?: string
   files: StudioDiffFile[]
@@ -618,6 +620,7 @@ export function FloatingStudioDock({
       const json = (await res.json()) as Partial<StudioDiffState>
       setDiffState({
         enabled: Boolean(json.enabled),
+        remote: json.remote === true,
         branch: typeof json.branch === 'string' ? json.branch : undefined,
         files: Array.isArray(json.files) ? json.files : [],
         diff: typeof json.diff === 'string' ? json.diff : '',
@@ -937,6 +940,7 @@ export function FloatingStudioDock({
         const json = (await res.json().catch(() => null)) as
           | (Partial<StudioDiffState> & {
               ok?: boolean
+              jobId?: string
               reply?: string
               error?: string
               reason?: string
@@ -946,7 +950,27 @@ export function FloatingStudioDock({
         const elapsedSec = (
           typeof json?.elapsed_ms === 'number' ? json.elapsed_ms / 1000 : (Date.now() - startedAt) / 1000
         ).toFixed(1)
-        if (res.ok && json?.ok) {
+        if (res.status === 202 && json?.jobId) {
+          const id = json.jobId
+          setPrompt('')
+          setNotice(`Studio edit queued · ${id}`)
+          for (let i = 0; i < 610; i++) {
+            await new Promise(resolve => setTimeout(resolve, 3000))
+            const poll = await fetch('/api/v1/studio/code-edit/' + encodeURIComponent(id), {
+              cache: 'no-store', headers: { 'X-Central-Hub-Action': '1' },
+            })
+            if (!poll.ok) throw new Error('poll failed')
+            const job = await poll.json()
+            setNotice(`Studio edit ${job.status} · ${id}`)
+            if (job.status === 'completed') {
+              setDiffState({ enabled: true, remote: true, files: [], branch: id, diff: job.diff,
+                prUrl: job.prUrl, truncated: job.truncated })
+              setDiffOpen(true)
+            }
+            if (!['queued', 'claimed', 'running'].includes(job.status)) break
+            if (i === 609) setNotice(`Polling timed out · ${id}`)
+          }
+        } else if (res.ok && json?.ok) {
           const nextFiles = Array.isArray(json.files) ? json.files : []
           setDiffState({
             enabled: true,
@@ -964,7 +988,7 @@ export function FloatingStudioDock({
         }
       } catch {
         const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1)
-        setNotice(`Local code-edit endpoint unreachable. (⏱️ ${elapsedSec}s)`)
+        setNotice(`${diffState.remote ? 'Remote' : 'Local'} code-edit endpoint unreachable. (⏱️ ${elapsedSec}s)`)
       }
       setBusy(false)
       return
@@ -1337,7 +1361,7 @@ export function FloatingStudioDock({
                   onClick={() => setDockMode('code_edit')}
                 >
                   <Code2 size={12} aria-hidden="true" />
-                  <span>Code Edit (Local HMR)</span>
+                  <span>{diffState.remote ? 'Code Edit (Remote)' : 'Code Edit (Local HMR)'}</span>
                 </button>
               </div>
               <button
@@ -1348,7 +1372,7 @@ export function FloatingStudioDock({
                 onClick={() => {
                   const next = !diffOpen
                   setDiffOpen(next)
-                  if (next) void fetchStudioDiff()
+                  if (next && !diffState.remote) void fetchStudioDiff()
                 }}
               >
                 <GitCompare size={12} aria-hidden="true" />
@@ -1500,7 +1524,7 @@ export function FloatingStudioDock({
                 className="hub-dock-diff-drawer"
                 data-testid="dock-diff-drawer"
                 role="region"
-                aria-label="Local worktree diff preview"
+                aria-label={diffState.remote ? 'Remote worktree diff preview' : 'Local worktree diff preview'}
               >
                 <div className="hub-dock-diff-head">
                   <div className="hub-dock-diff-meta">
@@ -1513,7 +1537,7 @@ export function FloatingStudioDock({
                       type="button"
                       className="hub-chip-btn"
                       data-testid="dock-diff-refresh"
-                      disabled={diffBusy}
+                      disabled={diffBusy || diffState.remote}
                       onClick={() => void fetchStudioDiff()}
                     >
                       <RefreshCw size={11} aria-hidden="true" />
@@ -1549,7 +1573,8 @@ export function FloatingStudioDock({
                     </button>
                   </div>
                 </div>
-                {diffState.files.length === 0 ? (
+                {diffState.prUrl && <a href={diffState.prUrl}>View pull request</a>}
+                {diffState.files.length === 0 && !diffState.diff ? (
                   <div className="hub-dock-diff-empty">Working tree clean — no local edits yet.</div>
                 ) : (
                   <>
@@ -1588,10 +1613,10 @@ export function FloatingStudioDock({
               <input
                 type="text"
                 className="hub-studio-input flex-1"
-                aria-label={dockMode === 'code_edit' ? 'Describe local code edit' : 'Ask Studio AI to edit this page'}
+                aria-label={dockMode === 'code_edit' ? (diffState.remote ? 'Describe remote code edit' : 'Describe local code edit') : 'Ask Studio AI to edit this page'}
                 placeholder={
                   dockMode === 'code_edit'
-                    ? 'Describe code edit for local worktree HMR (selector + drawing attached)…'
+                    ? (diffState.remote ? 'Describe a remote code edit…' : 'Describe code edit for local worktree HMR (selector + drawing attached)…')
                     : 'Ask AI to add docker widget, apply preset, move up, or undo…'
                 }
                 value={prompt}

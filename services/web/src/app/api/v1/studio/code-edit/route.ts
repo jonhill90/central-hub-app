@@ -1,3 +1,4 @@
+import { enqueue, remoteAdmin } from '@/lib/studio-queue'
 import { NextResponse } from 'next/server'
 import { sameOrigin } from '@/lib/loop-control'
 import {
@@ -14,7 +15,7 @@ export const dynamic = 'force-dynamic'
 
 export async function POST(req: Request) {
   const gate = resolveCodeEditWorktree(req)
-  if (!gate.enabled) {
+  if (!gate.enabled && !remoteAdmin(req)) {
     return NextResponse.json(
       { ok: false, enabled: false, reason: gate.reason },
       { status: 403, headers: { 'cache-control': 'no-store' } },
@@ -60,7 +61,7 @@ export async function POST(req: Request) {
     )
   }
 
-  if (typeof body.path === 'string' && body.path.trim()) {
+  if (gate.enabled && typeof body.path === 'string' && body.path.trim()) {
     const pathGate = validateRelativeRepoPath(gate.worktree, body.path)
     if (!pathGate.ok) {
       return NextResponse.json(
@@ -94,6 +95,8 @@ export async function POST(req: Request) {
               : undefined,
         }
       : null
+
+  if (!gate.enabled) return enqueue(body, prompt, pickedElement)
 
   const compiled = buildCodeEditPrompt({
     prompt,

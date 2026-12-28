@@ -1175,7 +1175,7 @@ def make_handler(
                             "error": f"a mutating mcp token call requires a verified mcp:* {ACTOR_HEADER}",
                             "code": "verified_actor_required",
                         })
-            if parts == ["workbench", "harness", "packs", "telemetry"]:
+            if parts in (["workbench", "harness", "packs", "telemetry"], ["workbench", "pack-telemetry"]):
                 if worker_expected is None or not self._worker_only:
                     self.close_connection = True
                     return self._send(401, {"error": "worker token required for harness pack telemetry"},
@@ -1267,6 +1267,14 @@ def make_handler(
                     return self._send(200, {"packs": packs, "count": len(packs)})
                 if len(parts) == 4:
                     pack_id = urllib.parse.unquote(parts[3])
+                    if pack_id == "probe-status":
+                        fields = ("pack_id", "status", "latency_ms", "age_seconds", "expires_at")
+                        rows = []
+                        for key in sorted(telemetry.snapshot_all()):
+                            current = telemetry.get_pack_telemetry(key)
+                            if current and current["worker_id"] == "pack-publisher":
+                                rows.append({field: current[field] for field in fields})
+                        return self._send(200, {"probes": rows})
                     if pack_id == "widgets":
                         try:
                             items = list_pack_widgets()
@@ -4747,13 +4755,15 @@ def make_handler(
         def _harness(self, method: str, rest: list[str], query: str) -> None:
             if method != "POST" and self.headers.get("Content-Length", "0") not in ("", "0"):
                 self.close_connection = True
-            routes = {("workers", "register"): "POST", ("workers",): "GET", ("poll",): "POST",
+            routes = {("jobs",): "POST", ("workers", "register"): "POST", ("workers",): "GET", ("poll",): "POST",
                       ("jobs", "*", "heartbeat"): "POST", ("jobs", "*", "complete"): "POST", ("jobs", "*"): "GET"}
             shape = tuple("*" if i == 1 and rest[:1] == ["jobs"] else p for i, p in enumerate(rest))
             if shape not in routes or not all(rest):
                 raise _Refused(404, "not found")
             if method != routes[shape]:
                 raise _Refused(405, "method not allowed")
+            if shape == ("jobs",) and (expected is None or self._worker_only or self._mcp_only):
+                raise _Refused(403, "API authentication required")
             if self._worker_only and method != "POST":
                 raise _Refused(403, "the worker token reaches the harness worker routes only")
             if workbench_factory is None:
@@ -4764,9 +4774,12 @@ def make_handler(
                 check_change_actor(self.headers.get(ACTOR_HEADER))
             except WorkbenchInvalid:
                 raise _Refused(400, f"{ACTOR_HEADER} is 1 to 128 letters, digits, '.', '_', ':', '@' or '-'") from None
-            job_id = check_job_id(urllib.parse.unquote(rest[1])) if rest[0] == "jobs" else None
+            job_id = check_job_id(urllib.parse.unquote(rest[1])) if rest[0] == "jobs" and len(rest) > 1 else None
             body = self._body(WORKBENCH_MAX_BODY) if method == "POST" else None
             with contextlib.closing(workbench_factory()) as store:
+                if shape == ("jobs",):
+                    from .harness_dispatch import enqueue_studio
+                    return self._send(202, {"job": enqueue_studio(store, body)})
                 if shape == ("workers",):
                     return self._send(200, list_workers(store))
                 if shape == ("workers", "register"):

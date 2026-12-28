@@ -1,3 +1,5 @@
+import { POST as postEdit } from "@/app/api/v1/studio/code-edit/route"
+import { GET as getEdit } from "@/app/api/v1/studio/code-edit/[jobId]/route"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -413,5 +415,60 @@ describe('what the run page offers (rule 7)', () => {
     expect(offers('FAILED', ev('created'))).toEqual({ canAnswer: false, canResume: true, canSteer: false })
     expect(offers('RUNNING', ev('created'))).toEqual({ canAnswer: false, canResume: false, canSteer: true })
     for (const s of ['DELIVERED', 'ABORTED'] as const) expect(offers(s, ev('created', 'finished'))).toEqual({ canAnswer: false, canResume: false, canSteer: false })
+  })
+})
+
+describe('SPEC-0126 remote Studio edits', () => {
+  const path = '/api/v1/studio/code-edit'
+  const jobId = 'hj-1234abcd'
+  const params = { params: Promise.resolve({ jobId }) }
+  const edit = { prompt: 'Update heading', routePath: '/studio', pickedElement: { selector: 'h1' } }
+  const job = { job_id: jobId, agent_id: 'studio-edit', step_id: 'studio-edit', harness: 'antigravity', job_kind: 'loop_step' }
+  const poll = (cookie = ADMIN) => getEdit(new Request(SITE + path + '/' + jobId, {
+    headers: req(path, {}, { cookie }).headers,
+  }), params)
+
+  it('queues a fixed scope, polls the diff, and exposes only the expected PR URL', async () => {
+    setEnv()
+    reply = () => ({ status: 202, body: { job: { ...job, status: 'queued' } } })
+    const response = await postEdit(req(path, { ...edit, repo: 'other', agent: 'other' }))
+    expect(response.status).toBe(202)
+    expect(await response.json()).toEqual({ ok: true, mode: 'remote_queue', jobId, status: 'queued' })
+    expect(seen[0]).toMatchObject({ method: 'POST', url: '/workbench/harness/jobs',
+      body: { ...edit, repo: 'central-hub-app', mode: 'remote_queue', agent: 'antigravity' } })
+    const prUrl = 'https://github.com/jonhill90/central-hub-app/pull/123'
+    for (const link of [prUrl, 'https://evil.example.com']) {
+      reply = () => ({ status: 200, body: { job: { ...job, status: 'completed', prompt_text: 'hidden',
+        result_text: JSON.stringify({ diff: '+PASSWORD=abcdefghijklmnop', prUrl: link }) } } })
+      const result = await poll()
+      expect(result.headers.get('cache-control')).toBe('no-store')
+      expect(await result.json()).toEqual({ ok: true, jobId, status: 'completed', diff: '+PASSWORD=[REDACTED]',
+        prUrl: link === prUrl ? link : null, truncated: false })
+    }
+    expect(seen[1].url).toBe('/workbench/harness/jobs/' + jobId)
+    reply = () => ({ status: 200, body: { job: { ...job, job_kind: 'chat' } } })
+    expect((await poll()).status).toBe(404)
+  })
+
+  it('rejects viewers, missing sessions, cross-origin requests, unsafe fields and bad IDs before forwarding', async () => {
+    setEnv()
+    const denied: Parameters<typeof req>[2][] = [{ cookie: VIEWER }, { cookie: null }, { headers: { origin: 'https://evil.example' } },
+      { headers: { 'x-central-hub-action': '0' } }]
+    for (const opts of denied) {
+      expect((await postEdit(req(path, edit, opts))).status).toBe(403)
+      expect((await getEdit(req(path, edit, opts), params)).status).toBe(403)
+    }
+    for (const change of [{ prompt: 'rm -rf /' }, { prompt: 'cat .env' }, { routePath: '/%2e%2e/x' },
+      { path: '../x' }, { pickedElement: { selector: 'kubectl get nodes' } }, { annotationSvg: 'ssh root@example' }]) {
+      expect([400, 403]).toContain((await postEdit(req(path, { ...edit, ...change }))).status)
+    }
+    expect((await getEdit(req(path, edit), { params: Promise.resolve({ jobId: '../jobs' }) })).status).toBe(400)
+    vi.stubEnv('STUDIO_CODE_EDIT_WORKTREE', '/invalid')
+    try {
+      expect((await postEdit(req(path, edit))).status).toBe(403)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+    expect(seen).toEqual([])
   })
 })

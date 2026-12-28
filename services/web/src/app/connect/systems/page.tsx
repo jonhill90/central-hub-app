@@ -1,3 +1,4 @@
+import { ProbeStatus } from '@/components/ProbeStatus'
 import { redirect } from 'next/navigation'
 import { ConnectClient } from '@/components/ConnectClient'
 import { legacyConnectSystemsRedirect, parseConnectSystemsView } from '@/lib/connect-views'
@@ -21,6 +22,7 @@ export default async function ConnectSystems(props: { searchParams?: Search }) {
   const paperclip = await paperclipView()
   return (
     <ConnectFrame tab="connectors">
+      <ProbeStatus />
       <ConnectClient
         view={view}
         harness={harness}

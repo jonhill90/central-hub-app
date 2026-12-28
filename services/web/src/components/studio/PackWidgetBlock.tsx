@@ -293,7 +293,9 @@ export function computeTelemetryFreshness(
       expiresAtMs,
     }
   }
-  const fallback = fallbackStatus || telemetry.status || 'manifest_ready'
+  const fallback = ['offline', 'auth_needed', 'degraded'].includes(telemetry.status)
+    ? telemetry.status
+    : fallbackStatus || telemetry.status || 'manifest_ready'
   return {
     isLive: false,
     isStale: false,

@@ -1,4 +1,4 @@
-// SPEC-0129: the categorized Packs (Mods) -> placeable Widgets (Blocks) catalog on /connect/systems.
+// SPEC-0129: the categorized Integrations -> placeable Widgets catalog on /connect/systems.
 import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -81,7 +81,7 @@ describe('SPEC-0129 catalog helpers', () => {
     expect(mergeProbeStatus([skill], [], NOW)).toEqual([])
   })
 
-  it('Add Block to Room appends one pack-widget block to the Home page only', () => {
+  it('Add Widget to Workspace appends one pack-widget block to the Home page only', () => {
     const rex = catalog.find((p) => p.pack_id === 'rex')!
     const before = DEFAULT_WORKSPACE_DOC.pages.find((p) => p.id === 'home')!.blocks.length
     const next = addPackBlockToPage(DEFAULT_WORKSPACE_DOC, 'home', rex, rex.widgets[0])
@@ -100,7 +100,7 @@ describe('SPEC-0129 catalog helpers', () => {
   })
 })
 
-describe('SPEC-0129 PackModsCatalog renders every category and Add Block action', () => {
+describe('SPEC-0129 PackModsCatalog renders every category and Add Widget action', () => {
   const packs = manifests()
   const html = renderToStaticMarkup(createElement(PackModsCatalog, { initialPacks: packs, initialProbes: PROBES }))
 
@@ -108,19 +108,26 @@ describe('SPEC-0129 PackModsCatalog renders every category and Add Block action'
     for (const c of ['All', ...PACK_CATEGORIES]) {
       expect(html).toContain(`data-testid="pack-category-${c.replace('&', '&amp;')}"`)
     }
-    expect(html).toContain('aria-label="Pack categories"')
+    expect(html).toContain('aria-label="Integrations catalog"')
+    expect(html).toContain('aria-label="Integration categories"')
     expect(html).toContain('aria-pressed="true"')
     expect(html).toContain('data-testid="pack-search"')
   })
 
-  it('renders a card per pack with its blocks badge, Add Block to Room and Inspect Live', () => {
+  it('renders a card per integration with its widgets heading, Add Widget to Workspace and Inspect Live', () => {
     for (const p of packs) {
       expect(html).toContain(`data-testid="pack-card-${p.pack_id}"`)
       expect(html).toContain(`data-testid="pack-inspect-${p.pack_id}"`)
       for (const w of p.widgets) expect(html).toContain(`data-testid="pack-add-${p.pack_id}-${w.id}"`)
     }
-    expect(html.match(/Widgets \(Blocks\) provided by this Pack/g)?.length).toBe(packs.length)
-    expect(html).toContain('Add Block to Room')
+    expect(html.match(/Widgets provided by this Integration/g)?.length).toBe(packs.length)
+    expect(html).toContain('Add Widget to Workspace')
+  })
+
+  it('contains no game-lingo strings in rendered catalog HTML', () => {
+    expect(html).not.toContain('(Mods)')
+    expect(html).not.toContain('(Blocks)')
+    expect(html).not.toContain('Add Block to Room')
   })
 
   it('shows the honest live states from the probe rows', () => {

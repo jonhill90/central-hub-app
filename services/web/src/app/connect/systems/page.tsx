@@ -13,7 +13,7 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)
 
 // Spec 0049 + Spec 0059 + IA v4 Infrastructure -> Service Integrations (/connect/systems), split into single-screen
 // ?view=integrations (Saved & Quick-Connect with Spec 0062 c1 egress badges) | ?view=boundaries (Access Modes & c1 Egress).
-// SPEC-0129: the Packs (Mods) catalog above the client: category tabs, search, live probe states, Add Block to Room.
+// SPEC-0129: the Integrations catalog above the client: category tabs, search, live probe states, Add Widget to Workspace.
 // SPEC-0130: each Agent Harness pack (and GitHub) has Connect, whose drawer addresses come from the server's settings.
 // Legacy ?view=approvals redirects to /operations/approvals and ?view=vault redirects to /connect/guardrails?view=vault.
 export default async function ConnectSystems(props: { searchParams?: Search }) {

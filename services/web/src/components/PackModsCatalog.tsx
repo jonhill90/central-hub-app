@@ -1,7 +1,7 @@
 'use client'
 
-// SPEC-0129: the Packs (Mods) catalog on /connect/systems. Every pack is a third-party integration that ships
-// placeable widgets (blocks) and a live probe, grouped by domain category. Live state comes only from the
+// SPEC-0129: the Integrations catalog on /connect/systems. Every pack is a third-party integration that ships
+// placeable dashboard widgets and a live probe, grouped by domain category. Live state comes only from the
 // publisher's rows at /api/v1/packs/probe-status; a pack without a fresh row says so instead of claiming live.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Blocks, Plus, Search, Activity, PlugZap } from 'lucide-react'
@@ -91,17 +91,17 @@ export function PackModsCatalog({
 
   const addBlock = (pack: CatalogPack, widget: CatalogPack['widgets'][number]) => {
     setDoc((prev) => addPackBlockToPage(prev, roomPageId, pack, widget))
-    setNotice(`Added the ${widget.title} block from ${pack.name} to ${roomPageId === ROOM_PAGE_ID ? 'your Home room' : 'the room'}`)
+    setNotice(`Added the ${widget.title} widget from ${pack.name} to ${roomPageId === ROOM_PAGE_ID ? 'your Home workspace' : 'the workspace'}`)
     if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current)
     noticeTimer.current = window.setTimeout(() => setNotice(null), 2400)
   }
   useEffect(() => () => { if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current) }, [])
 
   return (
-    <section data-testid="pack-mods-catalog" aria-label="Packs (Mods) catalog" className="my-3 rounded-lg border border-[var(--border)] p-3 text-sm">
+    <section data-testid="pack-mods-catalog" aria-label="Integrations catalog" className="my-3 rounded-lg border border-[var(--border)] p-3 text-sm">
       <header className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="m-0 flex items-center gap-2 text-base font-semibold">
-          <Blocks size={16} aria-hidden="true" /> Packs (Mods)
+          <Blocks size={16} aria-hidden="true" /> Integrations
         </h2>
         <p className="muted m-0 text-xs" data-testid="pack-mods-summary">
           {catalog.length} integrations · {liveCount} live ·{' '}
@@ -109,10 +109,10 @@ export function PackModsCatalog({
         </p>
       </header>
       <p className="muted mt-1 text-xs">
-        A pack is a third-party integration (a mod) that ships placeable widget blocks and a live probe. Skills are separate.
+        An integration connects a third-party tool, runs a live health probe, and provides placeable dashboard widgets. Skills are separate.
       </p>
 
-      <div role="group" aria-label="Pack categories" className="mt-2 flex flex-wrap gap-1">
+      <div role="group" aria-label="Integration categories" className="mt-2 flex flex-wrap gap-1">
         {(['All', ...PACK_CATEGORIES] as PackCategoryFilter[]).map((c) => (
           <button
             key={c}
@@ -129,12 +129,12 @@ export function PackModsCatalog({
 
       <label className="mt-2 flex items-center gap-2 rounded-md border border-[var(--border)] px-2 py-1">
         <Search size={14} aria-hidden="true" />
-        <span className="sr-only">Search packs</span>
+        <span className="sr-only">Search integrations</span>
         <input
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search packs, widgets, categories"
+          placeholder="Search integrations, widgets, categories..."
           className="min-w-0 flex-1 bg-transparent outline-none"
           data-testid="pack-search"
         />
@@ -143,9 +143,9 @@ export function PackModsCatalog({
       {notice && <p role="status" className="mt-2 text-xs text-[var(--accent)]">{notice}</p>}
 
       {loading && catalog.length === 0 ? (
-        <p className="muted mt-3">Reading the pack catalog…</p>
+        <p className="muted mt-3">Reading the integrations catalog…</p>
       ) : shown.length === 0 ? (
-        <p className="muted mt-3" data-testid="pack-empty">No pack matches this category and search.</p>
+        <p className="muted mt-3" data-testid="pack-empty">No integration matches this category and search.</p>
       ) : (
         <ul className="mt-3 grid list-none gap-3 p-0 sm:grid-cols-2 xl:grid-cols-3">
           {shown.map((pack) => (
@@ -161,7 +161,7 @@ export function PackModsCatalog({
                 </span>
               </div>
               {pack.description && <p className="muted mt-1 line-clamp-2 text-xs">{pack.description}</p>}
-              <div className="mt-2 text-xs font-medium">Widgets (Blocks) provided by this Pack</div>
+              <div className="mt-2 text-xs font-medium">Widgets provided by this Integration</div>
               <ul className="mt-1 flex list-none flex-wrap gap-1 p-0">
                 {pack.widgets.map((w) => (
                   <li key={w.id} className="flex items-center gap-1 rounded border border-[var(--border)] py-0.5 pl-2 pr-0.5 text-xs" data-testid={`pack-block-${pack.pack_id}-${w.id}`}>
@@ -170,10 +170,10 @@ export function PackModsCatalog({
                       type="button"
                       onClick={() => addBlock(pack, w)}
                       data-testid={`pack-add-${pack.pack_id}-${w.id}`}
-                      aria-label={`Add Block to Room: ${w.title} from ${pack.name}`}
+                      aria-label={`Add Widget to Workspace: ${w.title} from ${pack.name}`}
                       className="flex items-center gap-0.5 rounded px-1 text-[var(--accent)] hover:bg-[var(--border)]"
                     >
-                      <Plus size={12} aria-hidden="true" /> Add Block to Room
+                      <Plus size={12} aria-hidden="true" /> Add Widget to Workspace
                     </button>
                   </li>
                 ))}

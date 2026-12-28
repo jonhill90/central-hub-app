@@ -623,13 +623,17 @@ jobs:
             --ignore=tests/test_work_board.py
           PYTHONPATH=src "$RUNNER_TEMP/venv/bin/python" -B -m pytest -q -p no:cacheprovider -rs \
             tests/test_graph_pg.py tests/test_knowledge.py tests/test_loops_read.py tests/test_work_board.py
-  loop-engine:
+  loop-engine-shard:
     needs: changes
     if: needs.changes.outputs.loop_engine == 'true'
     # Spec 0016: the graph format and its static validator; spec 0019: the runner and its checkpoints; spec 0020: the
     # PostgreSQL store and the CLI builder. Standard library only but for the `pg` extra (psycopg), which
     # requirements.txt exports; it and the dev group (pytest, jsonschema) are installed by hash.
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     # A throwaway PostgreSQL 16 for tests/test_loop_schema_pg.py, test_pg_checkpoint.py and test_cli_builder.py, the
     # same image and digest as the app and hub-mcp jobs, loopback only. Its superuser password is a fixed test value
     # for this job's server, not a secret.
@@ -672,15 +676,28 @@ jobs:
           done
       - name: psql is on the runner (the PostgreSQL tests' only client)
         run: psql --version
-      - name: pytest, the PostgreSQL tests against the service above
+      - name: pytest shard ${{ matrix.shard }}/2, the PostgreSQL tests against the service above
         env:
           # LOOP_ENGINE_REQUIRE_PG makes the PostgreSQL tests fail, not skip, when the server is missing. The tests move
           # the password into a libpq password file; the store itself refuses a DSN that holds one.
           TEST_PG_DSN: host=127.0.0.1 port=5432 user=postgres password=loop-engine-ci-throwaway sslmode=disable
           LOOP_ENGINE_REQUIRE_PG: "1"
           PYTHONUNBUFFERED: "1"
-        run: PYTHONPATH=src "$RUNNER_TEMP/venv/bin/python" -B -m pytest -n auto -q -p no:cacheprovider -rs
+        run: |
+          set -euo pipefail
+          mapfile -t SHARD_FILES < <(python3 -c '
+          import glob, sys
+          shard = int(sys.argv[1])
+          total = 2
+          files = sorted(glob.glob("tests/test_*.py"))
+          picked = [f for i, f in enumerate(files) if i % total == (shard - 1)]
+          print("\n".join(picked))
+          ' "${{ matrix.shard }}")
+          echo "Shard ${{ matrix.shard }}/2 running ${#SHARD_FILES[@]} test files"
+          test "${#SHARD_FILES[@]}" -gt 0
+          PYTHONPATH=src "$RUNNER_TEMP/venv/bin/python" -B -m pytest -n auto -q -p no:cacheprovider -rs "${SHARD_FILES[@]}"
       - name: Validate and dry-run the starter graphs with no network and no package (only loopback, a bare venv)
+        if: matrix.shard == 1
         run: |
           python3 -m venv "$RUNNER_TEMP/bare"
           if "$RUNNER_TEMP/bare/bin/python" -c "import psycopg" 2>/dev/null; then echo "the bare venv has psycopg"; exit 1; fi
@@ -696,6 +713,32 @@ jobs:
               le run --dry-run "$f" --changed-file hosts/x.yaml || [ $? -eq 3 ]
             done
           ' "$RUNNER_TEMP/bare/bin/python"
+  loop-engine:
+    needs: [changes, loop-engine-shard]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Join loop-engine shard results
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          LOOP_ENGINE_CHANGED: ${{ needs.changes.outputs.loop_engine }}
+          SHARD_RESULT: ${{ needs.loop-engine-shard.result }}
+        run: |
+          set -euo pipefail
+          echo "changes=${CHANGES_RESULT} loop_engine_changed=${LOOP_ENGINE_CHANGED} shard=${SHARD_RESULT}"
+          if [ "$CHANGES_RESULT" != "success" ]; then
+            echo "changes job did not succeed: $CHANGES_RESULT"
+            exit 1
+          fi
+          if [ "$LOOP_ENGINE_CHANGED" != "true" ]; then
+            echo "loop-engine unchanged; skipped cleanly"
+            exit 0
+          fi
+          if [ "$SHARD_RESULT" != "success" ]; then
+            echo "loop-engine-shard did not succeed: $SHARD_RESULT"
+            exit 1
+          fi
+          echo "both loop-engine shards succeeded"
   e2e:
     needs: changes
     if: needs.changes.outputs.e2e == 'true'

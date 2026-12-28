@@ -21,7 +21,7 @@ from starlette.responses import JSONResponse
 
 from hub_mcp import (auth, box_score, brain, c1, capability_manifest, capability_registry, chat, code_graph,
                      connector_bridge, gateway_policy, gateway_proxy, graph, intake, knowledge, loop_control, loops,
-                     memory_bridge, notebook, orient, paperclip, profile, remote, signals, studio, synergy, toolbelt,
+                     memory_bridge, notebook, operator_data, orient, paperclip, profile, remote, signals, studio, synergy, toolbelt,
                      trust_ledger, work, x_radar)
 
 mcp = MCPServer("hub-mcp")
@@ -783,6 +783,12 @@ def x_distill(
     Off unless HUB_MCP_LOOP_API_URL is set.
     """
     return x_radar.x_distill(url=url, urls=urls, bookmarks=bookmarks, offline=offline)
+
+
+if os.environ.get("HUB_MCP_OPERATOR_DATA_ENABLED") == "1":
+    mcp.tool()(operator_data.get_active_rules)
+    mcp.tool()(operator_data.commit_idea_batch)
+    mcp.tool()(operator_data.list_idea_ledger)
 
 
 if x_radar.enabled():

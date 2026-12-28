@@ -232,6 +232,7 @@ def test_sqlite_tables_match_the_postgres_schema_file(store):
         "scheduled_triggers", "skill_sources", "box_templates", "effect_ledger",
         "agent_messages", "ontology_versions", "ontology_history",  # spec 0057, the checkpoint store's
         "connector_approvals",  # spec 0059, the workbench store's
+        "operator_rules", "idea_ledger",  # spec 0125
         "studio_dashboards",  # spec 0080, the workbench store's
         "handoff_packets", "minted_ids", "synergy_sequences", "workspace_lease_events", "workspace_leases",  # spec 0082
         "signal_sources", "signals",  # Research & Signal Radar
@@ -249,7 +250,7 @@ def test_sqlite_tables_match_the_postgres_schema_file(store):
                   else synergy._db if table in ("handoff_packets", "minted_ids", "synergy_sequences", "workspace_lease_events", "workspace_leases")
                   else sig._db if table in ("signal_sources", "signals")
                   else wb._db if table.startswith(("workbench_", "chat_", "harness_", "ontology_", "box_", "scheduled_", "skill_",
-                                                   "connector_", "studio_"))
+                                                   "connector_", "studio_", "operator_rules", "idea_ledger"))
                   else work._db if table.startswith("work_")
                   else facts._db if table == "runtime_facts" else store._db)
             sqlite_columns = [r[1] for r in db.execute(f"PRAGMA table_info({table})")]

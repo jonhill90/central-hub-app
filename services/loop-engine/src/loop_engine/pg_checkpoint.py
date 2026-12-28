@@ -975,6 +975,7 @@ class PgWorkbenchStore(WorkbenchStore):
         sql = _SCHEDULE_TABLE.sub("loop.scheduled_triggers", sql)  # spec 0047
         sql = _SKILL_SOURCE_TABLE.sub("loop.skill_sources", sql)  # spec 0049
         sql = _APPROVAL_TABLE.sub("loop.connector_approvals", sql)  # spec 0059
+        sql = re.sub(r"\b(operator_rules|idea_ledger)\b", r"loop.\1", sql)
         sql = _STUDIO_TABLE.sub("loop.studio_dashboards", sql)  # spec 0080
         return _CHAT_TABLE.sub(r"loop.chat_\1", sql).replace("?", "%s")
 

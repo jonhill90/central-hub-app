@@ -85,6 +85,7 @@ import ssl
 import threading
 import time
 import unicodedata
+import uuid
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable, Iterable
 from urllib.parse import urlsplit
@@ -772,6 +773,9 @@ def _money_text(value: Any) -> str | None:
     return None if value is None else str(Decimal(str(value)).quantize(COST_STEP))
 
 
+DISPOSITIONS = ("UNTRIAGED", "ACT", "PARK", "DONE", "KILL")
+
+
 class WorkbenchStore:
     """What both stores share: the checks, the merging and the answers. A store supplies `_rows` (a SELECT's rows as
     dicts), `_write` (one statement; the rows it changed), `_param` (a value as its driver takes it) and
@@ -791,6 +795,121 @@ class WorkbenchStore:
 
     def _now(self) -> datetime.datetime:
         return as_utc(self._clock())
+
+    # SPEC-0125. The authenticated actor owns these rows. No directive is executed.
+    def change_rule(self, actor: str, data: dict) -> dict:
+        action = _choice(data.get("action"), "action", ("propose", "confirm", "supersede"))
+        now = self._now()
+        with self._tx():
+            if action == "propose":
+                if data.keys() - {"action", "rule_key", "directive", "scope_predicate", "priority",
+                                  "enforcement_mode", "regex_check", "evidence_ref"}:
+                    raise WorkbenchInvalid("unknown proposal field")
+                mode = _choice(data.get("enforcement_mode"), "enforcement_mode", ("inject", "lint", "both"))
+                pattern = data.get("regex_check")
+                if mode != "inject" or pattern is not None:
+                    pattern = _text(pattern, "regex_check", 1, 512)
+                    try:
+                        re.compile(pattern)
+                    except (re.error, OverflowError, RecursionError):
+                        raise WorkbenchInvalid("invalid regex_check") from None
+                priority = data.get("priority", 0)
+                if type(priority) is not int or not -32768 <= priority <= 32767:
+                    raise WorkbenchInvalid("priority must be a signed 16-bit integer")
+                rule_id = uuid.uuid4().hex
+                self._insert("operator_rules", {
+                    "id": rule_id, "operator_id": actor, "rule_key": _text(data.get("rule_key"), "rule_key", 1, 128),
+                    "scope_predicate": _text(data.get("scope_predicate", "*"), "scope_predicate", 1, 128),
+                    "directive": _text(data.get("directive"), "directive", 1, 2000),
+                    "evidence_ref": _text(data.get("evidence_ref"), "evidence_ref", 1, 512),
+                    "enforcement_mode": mode, "regex_check": pattern, "priority": priority,
+                    "created_at": now, "updated_at": now,
+                })
+                return {"id": rule_id, "status": "candidate"}
+
+            fields = {"action", "id"}
+            if action == "supersede":
+                fields.add("supersedes_id")
+            if data.keys() != fields:
+                raise WorkbenchInvalid("transition requires only action, id and, for supersede, supersedes_id")
+            rule_id = _text(data["id"], "id", 1, 128)
+            previous = None
+            if action == "supersede":
+                previous = _text(data["supersedes_id"], "supersedes_id", 1, 128)
+                if self._write("UPDATE operator_rules SET status = 'superseded', updated_at = ?"
+                               " WHERE id = ? AND operator_id = ? AND status = 'confirmed'",
+                               (self._param(now), previous, actor)) != 1:
+                    raise WorkbenchConflict("predecessor is not confirmed")
+            if self._write("UPDATE operator_rules SET status = 'confirmed', updated_at = ?, supersedes_id = ?"
+                           " WHERE id = ? AND operator_id = ? AND status = 'candidate'",
+                           (self._param(now), previous, rule_id, actor)) != 1:
+                raise WorkbenchConflict("rule is not a candidate")
+            return {"id": rule_id, "status": "confirmed", "supersedes_id": previous}
+
+    def active_rules(self, actor: str, scope: str = "*") -> dict:
+        rows = self._rows("SELECT id, rule_key, directive, enforcement_mode, regex_check, priority FROM operator_rules"
+                          " WHERE operator_id = ? AND status = 'confirmed' AND scope_predicate IN ('*', ?)",
+                          (actor, _text(scope, "scope", 1, 128)))
+        # Python ordering avoids database collation differences. Keep checks even beyond the digest budget.
+        rows.sort(key=lambda row: (-row["priority"], row["rule_key"]))
+        lines, checks = [], []
+        remaining = 300
+        for row in rows:
+            if row["enforcement_mode"] != "inject":
+                checks.append({key: row[key] for key in ("id", "rule_key", "regex_check")})
+            if row["enforcement_mode"] != "lint":
+                words = row["directive"].split()
+                if len(words) <= remaining:
+                    lines.append(" ".join(words))
+                    remaining -= len(words)
+        return {"data_only": True, "digest": "\n".join(lines), "checks": checks}
+
+    def commit_idea_batch(self, actor: str, data: dict) -> dict:
+        drops = data.get("drops")
+        if data.keys() != {"drops", "source_harness"} or not isinstance(drops, list) or not 1 <= len(drops) <= 100:
+            raise WorkbenchInvalid("expected source_harness and 1 to 100 drops")
+        source = _text(data["source_harness"], "source_harness", 1, 128)
+        batch = uuid.uuid4().hex
+        now = self._now()
+        with self._tx():
+            for drop in drops:
+                if not isinstance(drop, dict) or drop.keys() - {"raw_text", "summary", "target_ref", "disposition"}:
+                    raise WorkbenchInvalid("invalid drop")
+                target = drop.get("target_ref")
+                self._insert("idea_ledger", {
+                    "id": uuid.uuid4().hex, "batch_id": batch, "operator_id": actor, "source_harness": source,
+                    "raw_text": _text(drop.get("raw_text"), "raw_text", 1, 4000, multiline=True),
+                    "summary": _text(drop.get("summary", ""), "summary", 0, 512),
+                    "target_ref": None if target is None else _text(target, "target_ref", 1, 512),
+                    "disposition": _choice(drop.get("disposition", "UNTRIAGED"), "disposition", DISPOSITIONS),
+                    "created_at": now, "updated_at": now,
+                })
+            counts = self._idea_counts(actor, batch)
+            if counts["total"] != len(drops):
+                raise WorkbenchError("incomplete batch")
+        return {"batch_id": batch, "counts": counts}
+
+    def _idea_counts(self, actor: str, batch: str | None = None) -> dict:
+        sql = "SELECT disposition, count(*) AS n FROM idea_ledger WHERE operator_id = ?"
+        rows = self._rows(sql + (" AND batch_id = ?" if batch else "") + " GROUP BY disposition",
+                          (actor, batch) if batch else (actor,))
+        counts = {name.lower(): 0 for name in DISPOSITIONS}
+        for row in rows:
+            counts[row["disposition"].lower()] = row["n"]
+        return {"total": sum(counts.values()), **counts}
+
+    def list_ideas(self, actor: str, disposition: str | None = None, offset: int = 0) -> dict:
+        sql = "SELECT * FROM idea_ledger WHERE operator_id = ?"
+        params = (actor,)
+        if disposition is not None:
+            sql += " AND disposition = ?"
+            params += (_choice(disposition, "disposition", DISPOSITIONS),)
+        rows = self._rows(sql + " ORDER BY created_at DESC, id LIMIT 10 OFFSET ?", (*params, offset))
+        for row in rows:
+            for key in ("created_at", "updated_at"):
+                if isinstance(row[key], datetime.datetime):
+                    row[key] = _iso(row[key])
+        return {"items": rows, "counts": self._idea_counts(actor)}
 
     # --- agents ------------------------------------------------------------------------------------------------------
 
@@ -1452,6 +1571,40 @@ def _model(row: dict) -> dict:
 
 
 SQLITE_WORKBENCH_SCHEMA = """
+CREATE TABLE IF NOT EXISTS operator_rules (
+    id TEXT PRIMARY KEY,
+    rule_key TEXT NOT NULL UNIQUE,
+    operator_id TEXT NOT NULL,
+    scope_predicate TEXT NOT NULL,
+    directive TEXT NOT NULL,
+    enforcement_mode TEXT NOT NULL CHECK (enforcement_mode IN ('inject','lint','both')),
+    regex_check TEXT,
+    priority INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'candidate' CHECK (status IN ('candidate','confirmed','superseded','revoked')),
+    supersedes_id TEXT UNIQUE REFERENCES operator_rules(id),
+    evidence_ref TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK (enforcement_mode = 'inject' OR length(coalesce(regex_check, '')) > 0),
+    CHECK (supersedes_id <> id)
+);
+CREATE INDEX IF NOT EXISTS operator_rules_active ON operator_rules (operator_id, status);
+
+CREATE TABLE IF NOT EXISTS idea_ledger (
+    id TEXT PRIMARY KEY,
+    batch_id TEXT NOT NULL,
+    operator_id TEXT NOT NULL,
+    raw_text TEXT NOT NULL CHECK (length(trim(raw_text)) > 0),
+    summary TEXT NOT NULL,
+    disposition TEXT NOT NULL DEFAULT 'UNTRIAGED' CHECK (disposition IN ('UNTRIAGED','ACT','PARK','DONE','KILL')),
+    target_ref TEXT,
+    source_harness TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idea_ledger_operator ON idea_ledger (operator_id, created_at, id);
+CREATE INDEX IF NOT EXISTS idea_ledger_batch ON idea_ledger (batch_id);
+
 PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS workbench_agents (
   agent_id             TEXT PRIMARY KEY,

@@ -770,3 +770,89 @@ def test_serve_opens_the_workbench_on_its_own_database(tmp_path, pg_db, monkeypa
     monkeypatch.setenv(ENV, pg_db)
     with _workbench_factory(argparse.Namespace(pg_dsn_env=ENV, db=None))() as store:
         assert isinstance(store, PgWorkbenchStore) and store.list_agents() == []
+
+
+def test_operator_rules(serve, factory):
+    import re
+
+    call = serve(factory)
+    path = "/workbench/operator-rules"
+    # Match a Markdown table header, separator and six or more data rows.
+    pattern = r"(?m)^\|[^\n]+\|\n\|[-| :]+\|\n(?:\|[^\n]+\|(?:\n|$)){6}"
+    proposal = {"action": "propose", "rule_key": "max_table_rows", "directive": "At most five rows",
+                "evidence_ref": "example", "enforcement_mode": "both", "regex_check": pattern}
+    assert call("POST", path, dict(proposal, regex_check="["))[0] == 400
+    status, first, _ = call("POST", path, proposal)
+    assert status == 201
+    assert call("GET", path)[1] == {"data_only": True, "digest": "", "checks": []}
+    assert call("POST", path, dict(proposal, directive="overwrite"))[0] == 409
+    assert call("POST", path, {"action": "confirm", "id": first["id"]})[0] == 200
+    active = call("GET", path)[1]
+    assert active["digest"] == proposal["directive"]
+    check = re.compile(active["checks"][0]["regex_check"])
+    table = "| x |\n|---|\n" + "| a |\n" * 5
+    assert not check.search(table)
+    assert check.search(table + "| b |")
+    replacement = call("POST", path, dict(proposal, rule_key="v2", directive="New"))[1]
+    change = {"action": "supersede", "id": replacement["id"], "supersedes_id": first["id"]}
+    assert call("POST", path, dict(change, id="missing"))[0] == 409
+    assert call("GET", path)[1] == active
+    assert call("POST", path, change, headers={api.ACTOR_HEADER: "other"})[0] == 409
+    assert call("POST", path, change)[0] == 200
+    assert call("POST", path, change)[0] == 409
+    assert call("GET", path)[1]["digest"] == "New"
+    for key, priority, size in [("b", 1, 149), ("a", 1, 150), ("c", 2, 1)]:
+        item = dict(proposal, rule_key=key, directive=(key + " ") * size, scope_predicate="chat",
+                    priority=priority, enforcement_mode="inject")
+        del item["regex_check"]
+        made = call("POST", path, item)[1]
+        assert call("POST", path, {"action": "confirm", "id": made["id"]})[0] == 200
+    result = call("GET", path + "?scope=chat")[1]
+    assert result == call("GET", path + "?scope=chat")[1]
+    assert result["digest"].split() == ["c"] + ["a"] * 150 + ["b"] * 149
+    assert [c["id"] for c in result["checks"]] == [replacement["id"]]
+    assert call("GET", path, headers={api.ACTOR_HEADER: "other"})[1]["digest"] == ""
+
+
+def test_idea_conservation(serve, factory):
+    call = serve(factory)
+    path = "/workbench/ideas"
+    batch = path + "/batch"
+    drops = [{"raw_text": " original\n"}] + [{"raw_text": d, "disposition": d} for d in ("ACT", "PARK", "DONE", "KILL")]
+    for invalid in [[], drops * 21, drops + [{"raw_text": "bad", "disposition": "DROP"}]]:
+        assert call("POST", batch, {"source_harness": "test", "drops": invalid})[0] == 400
+    assert call("GET", path)[1]["counts"]["total"] == 0
+    expected = dict(total=5, untriaged=1, act=1, park=1, done=1, kill=1)
+    for _ in range(2):
+        status, result, _ = call("POST", batch, {"source_harness": "test", "drops": drops})
+        assert status == 201 and result["counts"] == expected
+    listed = call("GET", path + "?disposition=UNTRIAGED")[1]
+    assert [row["raw_text"] for row in listed["items"]] == [" original\n"] * 2
+    assert listed["counts"] == {k: v * 2 for k, v in expected.items()}
+    assert call("GET", path + "?disposition=ACT&disposition=PARK")[0] == 400
+    assert call("GET", path + "?disposition=NO")[0] == 400
+    assert call("GET", path, headers={api.ACTOR_HEADER: "other"})[1]["counts"]["total"] == 0
+    assert call("GET", path, headers={"Authorization": "invalid"})[0] == 401
+
+
+def test_operator_mcp_routes():
+    for method, route in [("GET", "ideas"), ("GET", "operator-rules"), ("POST", "ideas/batch")]:
+        assert api._mcp_route_allowed(method, ["workbench", *route.split("/")]) == (True, True)
+    assert api._mcp_route_allowed("POST", ["workbench", "operator-rules"]) == (False, False)
+
+
+def test_operator_schema_survives_migration(pg_db):
+    from loop_engine.pg_checkpoint import PgWorkbenchStore, migrate
+
+    with PgWorkbenchStore(pg_db) as store:
+        store.commit_idea_batch("api", {"drops": [{"raw_text": "keep"}], "source_harness": "test"})
+        store.change_rule("api", {"action": "propose", "rule_key": "keep", "directive": "keep",
+                                  "enforcement_mode": "inject", "evidence_ref": "example"})
+    migrate(pg_db)
+    assert pg(pg_db, "SELECT raw_text, disposition FROM loop.idea_ledger") == [("keep", "UNTRIAGED")]
+    assert pg(pg_db, "SELECT rule_key, status FROM loop.operator_rules") == [("keep", "candidate")]
+    for sql in ("UPDATE loop.idea_ledger SET disposition = 'DROP'",
+                "UPDATE loop.operator_rules SET status = 'active'",
+                "UPDATE loop.operator_rules SET enforcement_mode = 'execute'"):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            pg(pg_db, sql)

@@ -156,7 +156,7 @@ def test_the_schema_applies_cleanly_on_postgres_16(server, db):
         db,
     )
     assert tables == (
-        "agent_anti_resume,agent_channel_bindings,agent_governance_events,agent_messages,agent_peer_reviews,agent_stop_states,box_events,box_exec_audit,box_executions,box_templates,canary_runs,capability_gaps,chat_messages,chat_threads,connector_approvals,effect_ledger,events,handoff_packets,harness_events,harness_jobs,harness_thread_acks,harness_workers,intake_events,intake_items,loop_decision_cards,loop_preferences,minted_ids,ontology_history,ontology_kinds,ontology_meta,ontology_predicates,ontology_versions,ops_brief_candidates,ops_brief_edges,ops_brief_nodes,pr_roti_records,rag_chunks,rag_documents,rag_retrievals,run_receipts,runs,runtime_facts,"
+        "agent_anti_resume,agent_channel_bindings,agent_governance_events,agent_messages,agent_peer_reviews,agent_stop_states,box_events,box_exec_audit,box_executions,box_templates,canary_runs,capability_gaps,chat_messages,chat_threads,connector_approvals,effect_ledger,events,handoff_packets,harness_events,harness_jobs,harness_thread_acks,harness_workers,idea_ledger,intake_events,intake_items,loop_decision_cards,loop_preferences,minted_ids,ontology_history,ontology_kinds,ontology_meta,ontology_predicates,ontology_versions,operator_rules,ops_brief_candidates,ops_brief_edges,ops_brief_nodes,pr_roti_records,rag_chunks,rag_documents,rag_retrievals,run_receipts,runs,runtime_facts,"
         "scheduled_triggers,signal_sources,signals,skill_sources,steer_inbox,step_timing_spans,steps,studio_dashboards,studio_room_history,studio_room_layouts,synergy_sequences,tool_mastery_cards,trigger_events,usage_ledger,"
         "work_events,work_tasks,workbench_agents,workbench_changes,workbench_connectors,workbench_models,workbench_plugins,workbench_providers,workspace_lease_events,workspace_leases,x_radar_items"
     )
@@ -170,6 +170,7 @@ def test_columns_match_the_sqlite_store(server, db):
               "box_executions", "box_events", "scheduled_triggers", "skill_sources", "box_templates",
               "agent_messages", "ontology_versions", "ontology_history",  # spec 0057
               "connector_approvals",  # spec 0059
+              "operator_rules", "idea_ledger",  # spec 0125
               "studio_dashboards",  # spec 0080
               "signal_sources", "signals")
     with CheckpointStore() as store, SqliteUsageLedger() as ledger, SqliteRagStore() as rag, \
@@ -179,7 +180,7 @@ def test_columns_match_the_sqlite_store(server, db):
             local = (ledger._db if table == "usage_ledger" else rag._db if table.startswith("rag_")
                      else store._db if table in ("ontology_versions", "ontology_history")
                      else wb._db if table.startswith(("workbench_", "chat_", "harness_", "ontology_", "box_", "scheduled_", "skill_",
-                                                      "connector_", "studio_"))
+                                                      "connector_", "studio_", "operator_rules", "idea_ledger"))
                      else work._db if table.startswith("work_")
                      else sig._db if table in ("signal_sources", "signals")
                      else facts._db if table == "runtime_facts" else store._db)

@@ -1315,13 +1315,15 @@ function DataTableWidget({
 
 /** The typed series old workspaces shipped with. It was never measured, so it is read as "no series". */
 const LEGACY_FAKE_SERIES = 'c1:14, VPS:7, Proxmox:5, Edge:3'
+const normalizeSeries = (csv: string) => csv.trim().replace(/\s*([,:])\s*/g, '$1')
 
 function MetricChartWidget({ title: rawTitle, chartType, seriesCsv: rawCsv, liveData }: { title: string; chartType: string; seriesCsv: string; liveData: TinkerLiveData }) {
   const { filters } = useHubWorkspace()
   const active = useMemo(() => hasActiveFilters(filters), [filters])
 
-  const fromRuns = !rawCsv.trim() || rawCsv === LEGACY_FAKE_SERIES
-  const title = rawCsv === LEGACY_FAKE_SERIES && rawTitle === 'Active Services by Platform' ? 'Recent Runs by Status' : rawTitle
+  const isLegacy = normalizeSeries(rawCsv) === normalizeSeries(LEGACY_FAKE_SERIES)
+  const fromRuns = !rawCsv.trim() || isLegacy
+  const title = isLegacy && rawTitle === 'Active Services by Platform' ? 'Recent Runs by Status' : rawTitle
   const seriesCsv = useMemo(() => {
     if (!fromRuns) return rawCsv
     const counts = new Map<string, number>()

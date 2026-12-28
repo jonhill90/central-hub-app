@@ -89,6 +89,16 @@ describe('widgets without live data', () => {
     expect(live).toContain('Recent Runs by Status')
   })
 
+  it('reads a saved fake series as unmeasured whatever its whitespace', () => {
+    for (const seriesCsv of ['c1:14, VPS:7, Proxmox:5, Edge:3 ', ' c1:14,VPS:7 ,  Proxmox : 5, Edge:3']) {
+      const h = block({ id: 'c', type: 'MetricChart', props: { title: 'Active Services by Platform', seriesCsv } })
+      expect(h).toContain('Waiting for live probe')
+      expect(h).toContain('Recent Runs by Status')
+      expect(h).not.toContain('Typed values')
+      expect(h).not.toContain('Proxmox')
+    }
+  })
+
   it('drops the invented agent box name from a saved stage block', () => {
     const h = block({ id: 's', type: 'LiveAgentStage', props: { title: 'Agent Watch', agentName: 'agent-box-1' } })
     expect(h).not.toMatch(FAKE)

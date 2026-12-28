@@ -52,6 +52,22 @@ describe('browseNotes', () => {
     expect(r.counts).toEqual({ research: 1, handbooks: 1, areas: 0, atomic: 1, repos: 0, other: 0 })
     expect(browseNotes(NOTES, { query: 'nothing-like-it' })).toMatchObject({ matched: 0, items: [], topTags: [] })
   })
+  it('counts and matches a tag once, whatever its case', () => {
+    const notes = [note('a.md', 'A', ['Agents', 'agents']), note('b.md', 'B', ['AGENTS'])]
+    expect(browseNotes(notes).topTags).toEqual([{ tag: 'agents', count: 2 }])
+    expect(browseNotes(notes, { tag: 'Agents' }).matched).toBe(2)
+  })
+  it('trims a padded tag and ignores a blank one', () => {
+    const notes = [note('a.md', 'A', [' spaced ', 'spaced', '   ']), note('b.md', 'B', [''])]
+    expect(browseNotes(notes).topTags).toEqual([{ tag: 'spaced', count: 1 }])
+    expect(browseNotes(notes, { tag: 'spaced' }).matched).toBe(1)
+    expect(browseNotes(notes, { tag: '  Spaced  ' }).matched).toBe(1)
+  })
+  it('cuts an overlong query to 300 characters and tag to 80', () => {
+    const notes = [note('a.md', 'q'.repeat(300), ['t'.repeat(80)])]
+    expect(browseNotes(notes, { query: 'q'.repeat(300) + ' absent' }).matched).toBe(1)
+    expect(browseNotes(notes, { tag: 't'.repeat(200) }).matched).toBe(1)
+  })
   it('pages, and clamps the limit and offset', () => {
     expect(browseNotes(NOTES, { limit: 4 })).toMatchObject({ matched: 6, hasMore: true })
     expect(browseNotes(NOTES, { limit: 4, offset: 4 }).items).toHaveLength(2)
@@ -158,6 +174,27 @@ describe('KnowledgeNavigator', () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 300)) })
     expect(calls).toHaveLength(1)
     expect(count()).toContain('Showing 1 of 1 matching notes')
+  })
+  it('aborts a superseded request, ignores its late answer, and aborts on leaving', async () => {
+    const pending: { signal: AbortSignal; answer: (category: string) => Promise<void> }[] = []
+    // This fetch ignores the signal, so only the sequence guard can drop a late answer.
+    vi.stubGlobal('fetch', (_: unknown, init: RequestInit) => new Promise<Response>((resolve) => {
+      pending.push({
+        signal: init.signal!,
+        answer: (category) => act(async () => resolve(new Response(JSON.stringify(browseNotes(NOTES, { category })), { status: 200 }))),
+      })
+    }))
+    await render({ connected: true, initial: browseNotes(NOTES) })
+    await click('[data-category="atomic"]')
+    await click('[data-category="areas"]')
+    expect(pending.map((p) => p.signal.aborted)).toEqual([true, false])
+    await pending[1].answer('areas')
+    await pending[0].answer('atomic')
+    expect(host.querySelector('[data-testid="navigator-notes"]')!.textContent).toContain('Platform area')
+    expect(host.querySelector('[data-testid="navigator-notes"]')!.textContent).not.toContain('One concept')
+    await click('[data-category="repos"]')
+    await act(async () => root.unmount())
+    expect(pending[2].signal.aborted).toBe(true)
   })
   it('says why when no notebook is connected, and shows no note or count', async () => {
     await render({ connected: false, reason: 'the notebook is not connected: HUB_NOTEBOOK_DIR is not set' })

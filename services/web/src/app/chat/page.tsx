@@ -5,6 +5,8 @@ import { controlAllowed } from '../runs/control'
 
 export const dynamic = 'force-dynamic'
 
+const PROMPT_MAX = 500
+
 type Search = Promise<Record<string, string | string[] | undefined>>
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)
 
@@ -34,6 +36,7 @@ export default async function Chat({ searchParams }: { searchParams: Search }) {
         agents={agents}
         initialAgent={one(sp.agent)}
         initialThread={one(sp.thread)}
+        initialPrompt={one(sp.q)?.slice(0, PROMPT_MAX)}
         availableModels={availableModels}
         liveControl={liveControl}
       />

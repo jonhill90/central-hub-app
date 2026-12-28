@@ -125,10 +125,12 @@ describe('/developer/api', () => {
 })
 
 describe('structure invariants', () => {
-  it('keeps exactly 18 top-level src/app/*/page.tsx (including W27-S1 /speedrun and W32-S1 /screens) and a depth-2 developer/api route', () => {
+  it('keeps 21 top-level pages including /knowledge and /learn, with a depth-2 developer/api route', () => {
     const app = path.join(process.cwd(), 'src', 'app')
     const tops = readdirSync(app).filter((d) => statSync(path.join(app, d)).isDirectory() && statSync(path.join(app, d, 'page.tsx'), { throwIfNoEntry: false })?.isFile())
-    expect(tops.length + 1).toBe(20) // +1 SPEC-0134 /knowledge; 15 prior + W27-S1 /speedrun + W32-S1 /screens + W46-S1b /graphs + W55-S1a /architecture; see docs/reference/images/build.py for the counted set
+    expect(tops).toContain('knowledge')
+    expect(tops).toContain('learn')
+    expect(tops.length + 1).toBe(21) // +1 for /; see docs/reference/images/build.py for the counted set
   })
   it('/profile no longer ships an avatar studio and the harness has no API tab', () => {
     expect(src('src/components/ProfileClient.tsx')).not.toMatch(/Avatar studio|PRESET_IDS|avatar-preset|preset-grid/)

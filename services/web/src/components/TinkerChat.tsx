@@ -50,7 +50,6 @@ import {
   JOB_POLL_MAX,
   JOB_POLL_MS,
   harnessJobPath,
-  heartbeatAge,
   pendingText,
   type JobStatus,
   type WbHarnessJob,
@@ -112,7 +111,8 @@ import { useHubWorkspace } from './studio/HubWorkspaceProvider'
 import { TutorialHud } from './studio/TutorialHud'
 import { LiveLoopOverlay } from './LiveLoopOverlay'
 import { useHarnessWorkers } from './useHarnessWorkers'
-import { computeLiveStatus } from '@/lib/live-status'
+import { WorkerList } from '@/components/WorkerList'
+import { computeLiveStatus, connected } from '@/lib/live-status'
 
 export interface ChatAgentItem {
   id: string
@@ -148,6 +148,8 @@ interface TinkerChatProps {
   agents: ChatAgentItem[]
   initialAgent?: string
   initialThread?: string
+  /** Pre-fills the composer; only the person sends it. */
+  initialPrompt?: string
   availableModels?: string[]
   initialMessages?: TinkerChatMsg[]
   initialPendingApprovals?: readonly (PendingApprovalItem | Approval)[]
@@ -155,11 +157,13 @@ interface TinkerChatProps {
   liveControl: boolean
 }
 
-function NoAgentsChat() {
+function NoAgentsChat({ liveControl }: Pick<TinkerChatProps, 'liveControl'>) {
+  const workers = useHarnessWorkers(liveControl)
   return (
     <div className="tkr-chat-shell" data-testid="chat-no-agents">
       <div className="m-auto flex max-w-md flex-col items-center gap-3 p-6 text-center">
-        <strong className="text-sm">No agents connected</strong>
+        <strong className="text-sm">{connected(computeLiveStatus(workers)) ? 'No chat agents configured' : 'No agents connected'}</strong>
+        {workers && workers.workers.length > 0 && <WorkerList workers={workers.workers} />}
         <p className="m-0 text-xs text-[var(--muted)]">Chat needs a configured agent. None were reported by the workbench.</p>
         <div className="flex flex-wrap justify-center gap-2">
           <Link href="/connect/systems" className="tkr-btn tkr-btn-primary">Connect an Agent</Link>
@@ -172,13 +176,14 @@ function NoAgentsChat() {
 
 /** With no real agent there is nothing to chat with, so none is invented. */
 export function TinkerChat(props: TinkerChatProps) {
-  return props.agents.length === 0 ? <NoAgentsChat /> : <TinkerChatWorkspace {...props} />
+  return props.agents.length === 0 ? <NoAgentsChat liveControl={props.liveControl} /> : <TinkerChatWorkspace {...props} />
 }
 
 function TinkerChatWorkspace({
   agents,
   initialAgent,
   initialThread,
+  initialPrompt,
   availableModels = [],
   initialMessages,
   initialPendingApprovals,
@@ -203,7 +208,7 @@ function TinkerChatWorkspace({
   const streamRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
 
-  const [input, setInput] = useState('')
+  const [input, setInput] = useState(initialPrompt ?? '')
   const [sending, setSending] = useState(false)
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null)
 
@@ -435,6 +440,7 @@ function TinkerChatWorkspace({
     try {
       const u = new URL(window.location.href)
       u.searchParams.set('agent', agentId)
+      u.searchParams.delete('q')
       if (threadId && isServerThreadId(threadId)) u.searchParams.set('thread', threadId)
       else u.searchParams.delete('thread')
       window.history.replaceState(null, '', u.pathname + u.search)
@@ -1102,7 +1108,7 @@ function TinkerChatWorkspace({
 
   const workers = useHarnessWorkers(liveControl)
   const liveStatus = computeLiveStatus(workers, pendingJob !== null)
-  const noLiveAgent = liveStatus.tone === 'offline' || liveStatus.label === 'Not connected'
+  const noLiveAgent = workers !== undefined && !connected(liveStatus)
 
   const sendMessage = async () => {
     const text = input.trim()
@@ -1423,8 +1429,8 @@ function TinkerChatWorkspace({
         </div>
 
         <div className="tkr-stage-actions">
-          <span className={`tkr-badge tkr-stage-status${liveStatus.tone === 'live' ? ' ok' : ''}`} data-testid="stage-live-status">
-            {liveStatus.tone === 'live' && <span className="tkr-dot live" />}
+          <span className={`tkr-badge tkr-stage-status${connected(liveStatus) ? ' ok' : ''}`} data-testid="stage-live-status">
+            {connected(liveStatus) && <span className="tkr-dot live" />}
             {liveStatus.label}
           </span>
           <Link href="/screens" className="tkr-btn tkr-stage-btn">
@@ -1449,15 +1455,10 @@ function TinkerChatWorkspace({
                     {pendingJob.note ? ` · ${pendingJob.note}` : ''}
                   </code>
                 </>
-              ) : workers && workers.workers.length > 0 ? (
-                <ul className="m-0 list-none p-0">
-                  {workers.workers.map((w) => (
-                    <li key={w.worker_id}>
-                      {w.display_name}: {w.state}, heartbeat {heartbeatAge(w.heartbeat_age_seconds)}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
+              ) : null}
+              {workers && workers.workers.length > 0 ? (
+                <WorkerList workers={workers.workers} />
+              ) : pendingJob ? null : (
                 <>
                   <div>No agent activity to show.</div>
                   <Link href="/connect/systems">Connect an Agent</Link>
@@ -1498,6 +1499,15 @@ function TinkerChatWorkspace({
           >
             <ArchiveRestore size={12} /> Restore
           </button>
+        </div>
+      )}
+
+      {workers && connected(liveStatus) && (
+        <div className="tkr-chat-banner">
+          <span className="tkr-badge ok"><span className="tkr-dot live" />{liveStatus.label}</span>
+          <div className="max-h-24 overflow-auto">
+            <WorkerList workers={workers.workers} />
+          </div>
         </div>
       )}
 

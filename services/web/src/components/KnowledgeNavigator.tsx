@@ -52,14 +52,24 @@ function Navigator({ initial }: { initial?: BrowseResult }) {
   const [closed, setClosed] = useState<string | null>(null)
   // Only the newest request may write: an older, slower answer is dropped.
   const seq = useRef(0)
+  // The request in flight, aborted once it is superseded or the page is left.
+  const inFlight = useRef<AbortController | null>(null)
   const shown = useRef<Filters | null>(initial ? NO_FILTERS : null)
 
+  function supersede() {
+    inFlight.current?.abort()
+    inFlight.current = null
+    return ++seq.current
+  }
+
   async function load(f: Filters, offset: number) {
-    const mine = ++seq.current
+    const mine = supersede()
+    const controller = new AbortController()
+    inFlight.current = controller
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch('/api/v1/notebook/browse?' + browseParams({ ...f, offset }), { cache: 'no-store' })
+      const res = await fetch('/api/v1/notebook/browse?' + browseParams({ ...f, offset }), { cache: 'no-store', signal: controller.signal })
       const body = await res.json().catch(() => null)
       if (mine !== seq.current) return
       if (res.status === 503) { setClosed(body?.error ?? 'the notebook is not connected'); return }
@@ -77,6 +87,8 @@ function Navigator({ initial }: { initial?: BrowseResult }) {
     }
   }
 
+  useEffect(() => () => { supersede() }, [])
+
   useEffect(() => {
     const t = setTimeout(() => setFilters((f) => (f.query === input.trim() ? f : { ...f, query: input.trim() })), DEBOUNCE_MS)
     return () => clearTimeout(t)
@@ -86,7 +98,7 @@ function Navigator({ initial }: { initial?: BrowseResult }) {
     const s = shown.current
     if (s && s.category === filters.category && s.query === filters.query && s.tag === filters.tag) {
       // Back on the filters already shown: drop whatever is still in flight.
-      seq.current++
+      supersede()
       setLoading(false)
       return
     }

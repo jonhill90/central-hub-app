@@ -16,6 +16,11 @@ export type KnowledgeCategoryId = (typeof KNOWLEDGE_CATEGORIES)[number]['id']
 export const BROWSE_LIMIT = 40
 export const BROWSE_LIMIT_MAX = 100
 export const TOP_TAGS = 15
+export const QUERY_MAX = 300
+export const TAG_MAX = 80
+
+/** The one form a tag is counted and matched in; '' for a blank one. */
+export const normalizeTag = (t: string): string => t.trim().toLowerCase().slice(0, TAG_MAX).trimEnd()
 
 export interface BrowseOptions { category?: string; query?: string; tag?: string; limit?: number; offset?: number }
 export interface BrowseItem extends NoteMeta { category: KnowledgeCategoryId }
@@ -68,17 +73,17 @@ export function browseParams(opts: BrowseOptions): string {
 const whole = (v: number | undefined, fallback: number, min: number, max: number): number =>
   v === undefined || !Number.isFinite(v) ? fallback : Math.min(max, Math.max(min, Math.trunc(v)))
 
-/** Filter by query, tag (exact, any case) and category. With no query the order is by path; an unknown category
+/** Filter by query, tag (exact once normalized) and category; an overlong query or tag is cut. With no query the order is by path; an unknown category
  *  filters nothing (the route refuses it before this). */
 export function browseNotes(notes: readonly NoteMeta[], opts: BrowseOptions = {}): BrowseResult {
-  const query = opts.query?.trim() ?? ''
-  const tag = opts.tag?.trim().toLowerCase() ?? ''
+  const query = opts.query?.trim().slice(0, QUERY_MAX) ?? ''
+  const tag = normalizeTag(opts.tag ?? '')
   const category = opts.category && isCategoryId(opts.category) ? opts.category : null
   const limit = whole(opts.limit, BROWSE_LIMIT, 1, BROWSE_LIMIT_MAX)
   const offset = whole(opts.offset, 0, 0, Number.MAX_SAFE_INTEGER)
 
   let found = query ? rankNotes(notes, query) : [...notes].sort((a, b) => a.path.localeCompare(b.path))
-  if (tag) found = found.filter((n) => n.tags.some((t) => t.toLowerCase() === tag))
+  if (tag) found = found.filter((n) => n.tags.some((t) => normalizeTag(t) === tag))
 
   const counts = Object.fromEntries(KNOWLEDGE_CATEGORIES.map((c) => [c.id, 0])) as Record<KnowledgeCategoryId, number>
   const slice: BrowseItem[] = []
@@ -88,7 +93,7 @@ export function browseNotes(notes: readonly NoteMeta[], opts: BrowseOptions = {}
     counts[c]++
     if (category && c !== category) continue
     slice.push({ path: n.path, title: n.title, description: n.description, tags: n.tags, category: c })
-    for (const t of new Set(n.tags)) tags.set(t, (tags.get(t) ?? 0) + 1)
+    for (const t of new Set(n.tags.map(normalizeTag).filter(Boolean))) tags.set(t, (tags.get(t) ?? 0) + 1)
   }
   const topTags = [...tags].map(([t, count]) => ({ tag: t, count }))
     .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag)).slice(0, TOP_TAGS)

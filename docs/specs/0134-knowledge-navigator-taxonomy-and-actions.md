@@ -33,22 +33,25 @@ Search, which stays the default and is unchanged.
   | Other Notes | everything else the notebook index holds |
 
 - **Browse API.** `GET /api/v1/notebook/browse?category=&q=&tag=&limit=&offset=` reads through the data client and the
-  notebook index, so sign-in and hidden-folder rules are those of SPEC-0010. `q` matches as notebook search does; `tag`
-  is exact in any case; without `q` notes are in path order; `limit` is 40 by default and at most 100. It answers `total`
+  notebook index, so sign-in and hidden-folder rules are those of SPEC-0010. `q` matches as notebook search does and is cut
+  at 300 characters; `tag` is cut at 80. Tags are trimmed and lowercased before they are matched or counted (once per
+  note; blank ones are ignored); without `q` notes are in path order; `limit` is 40 by default and at most 100. It answers `total`
   (all notes), `matched`, `counts` (per category, of the notes matching `q` and `tag`), `topTags` (15 commonest in the
   matching notes), `items` and `hasMore`. An unknown category is 400; no notebook is 503.
 - **Page.** Category filters with counts, a debounced search, tag filters, Clear filters, Load more, and links to
   `/notebook`, `/facts`, `/knowledge/memories` and `/learn`. Each card links to the note, `/learn?topic=<title>` and
-  `/chat?q=<prompt>`.
+  `/chat?q=<prompt>`. A superseded request is aborted and its answer ignored.
+- **Ask in Chat.** `/chat` puts the first 500 characters of `q` in the composer as plain text and never sends it. With no
+  chat agent configured there is no composer, so the prompt is not shown.
 - **No notebook.** The page says why and lists no note and no count.
 
 Limits: titles, descriptions and tags come from the first 4,096 bytes of each note, and the index is kept for 5 minutes.
-`/learn` is a separate change; until it lands those links answer 404. `/chat` does not read `q` yet, so Ask in Chat opens
-chat without the prompt filled in.
+`/learn` is [SPEC-0133](0133-brain-training-visual-learning-studio.md).
 
 ## Acceptance criteria
 
 - `services/web/tests/knowledge-navigator.test.ts` proves the six categories, the filters, counts, tags and paging, the
   route's answers and refusals, the page's filtering and action links, and the no-notebook state.
+- `services/web/tests/chat-prefill.test.ts` proves `?q=` fills the composer, bounded, without sending.
 - `services/web/tests/notebook.test.ts` and `services/web/tests/ia-v3-knowledge-overlay.test.ts` pass unchanged: notebook
   search and the library's Hybrid RAG Search.

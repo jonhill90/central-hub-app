@@ -250,12 +250,48 @@ const defaultAgyStatusAdapter: ScreenSourceAdapter = {
     const data = (await res.json()) as Record<string, unknown>
     const connected = data.status === 'connected' || data.status === 'cli_available'
     const isMeasured = data.measured === true
-    if (!connected && !isMeasured) {
+    const lt =
+      data.live_telemetry && typeof data.live_telemetry === 'object'
+        ? (data.live_telemetry as Record<string, unknown>)
+        : null
+    const liveTelemetryFresh = lt !== null && lt.fresh === true && lt.status === 'live'
+    if (!connected && !isMeasured && !liveTelemetryFresh) {
       return []
     }
     const configuredToken = readBearerToken(env)
     const extraSecrets = configuredToken ? [configuredToken] : undefined
     const now = new Date().toISOString()
+    if (liveTelemetryFresh && !(connected && isMeasured)) {
+      const workerId = scrubSecrets(String(lt.worker_id || 'agent-box'), extraSecrets)
+      const ltSummary = scrubSecrets(String(lt.summary || 'agy CLI ready'), extraSecrets)
+      const metaParts: string[] = []
+      if (typeof lt.latency_ms === 'number' && Number.isFinite(lt.latency_ms)) {
+        metaParts.push(`latency: ${Math.max(0, Math.round(lt.latency_ms))}ms`)
+      }
+      if (typeof lt.age_seconds === 'number' && Number.isFinite(lt.age_seconds)) {
+        metaParts.push(`age: ${Math.max(0, Math.round(lt.age_seconds))}s`)
+      }
+      const agyTile: ScreenTile = {
+        id: 'tile-agy-terminal',
+        agentId: 'orchestrator',
+        agentName: 'Antigravity Runner',
+        role: 'Coordinator',
+        laneLabel: workerId,
+        sourceKind: 'terminal_pty',
+        status: 'live',
+        provenance: 'measured_live',
+        controlMode: normalizeControlMode(data.control_mode),
+        host: workerId,
+        target: 'pty/agy-orchestrator',
+        contextFillPct: null,
+        previewLines: sanitizePreviewLines(
+          metaParts.length > 0 ? [`status: live`, ltSummary, metaParts.join(' · ')] : [`status: live`, ltSummary],
+          extraSecrets,
+        ),
+        lastUpdated: now,
+      }
+      return [agyTile]
+    }
     const summary =
       data.usage && typeof data.usage === 'object' && typeof (data.usage as Record<string, unknown>).summary === 'string'
         ? scrubSecrets(String((data.usage as Record<string, unknown>).summary), extraSecrets)

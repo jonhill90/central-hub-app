@@ -62,6 +62,9 @@ Spec 0044, on the same store: the subscription meta-harness's pull queue (harnes
     POST   /workbench/harness/jobs/<id>/complete   {"worker_id", "status", "result_text"?, "error_text"?, "tokens_in"?,
                                                   "tokens_out"?, "duration_ms"?}
     GET    /workbench/harness/jobs/<id>       {"job"}: its status and result, never its prompt
+    *      /workbench/harness/auth-sessions*  spec 0130's in-memory CLI sign-in broker (harness_auth_broker.py): the API
+                                              token starts/reads/feeds a code; the worker token alone claims, reports the
+                                              URL, takes the code once and completes. Never stored, never logged.
 
 With `worker_token` (serve's --worker-token-env), that second bearer token reaches the four worker routes only (register,
 poll, heartbeat, complete) and every other path answers it 403, so the worker's box never holds the admin token. A
@@ -419,6 +422,7 @@ from .harness_dispatch import (
 )
 from .capability_gaps import CapabilityGapInvalid, CapabilityGapStore
 from .box_exec import BoxExecForbidden, BoxExecInvalid, BoxExecStore, execute_box_command
+from .harness_auth_broker import AuthBrokerError, AuthSessionBroker
 from .harness_events import HarnessEventInvalid, HarnessEventsStore
 from .screen_takeovers import PgScreenTakeoverStore, ScreenTakeoverInvalid, ScreenTakeoverStore
 from .graph_replay import build_demo_wave_replay, build_run_replay
@@ -919,11 +923,13 @@ def make_handler(
     x_radar_factory: Callable[[], Any] | None = None,
     pg_dsn: str | None = None,
     pg_dsn_env: str | None = None,
+    auth_broker: AuthSessionBroker | None = None,
 ) -> type:
     boxes = box_controller if box_controller is not None else BoxController()
     if dispatcher is not None and agent_governance_factory is not None and dispatcher.governance_factory is None:
         dispatcher.governance_factory = agent_governance_factory
     telemetry = pack_telemetry if pack_telemetry is not None else PackTelemetryStore()
+    brokered_logins = auth_broker if auth_broker is not None else AuthSessionBroker()  # spec 0130: memory only
     action_executor = pack_actions if pack_actions is not None else PackActionExecutor()
     if trigger_subscribers is not None:
         subscribers: TriggerSubscriberManager | None = trigger_subscribers
@@ -4757,6 +4763,8 @@ def make_handler(
         # --- the harness queue (spec 0044) ---------------------------------------------------------------------------
 
         def _harness(self, method: str, rest: list[str], query: str) -> None:
+            if rest[:1] == ["auth-sessions"]:
+                return self._auth_sessions(method, rest[1:], query)
             if method != "POST" and self.headers.get("Content-Length", "0") not in ("", "0"):
                 self.close_connection = True
             routes = {("jobs",): "POST", ("workers", "register"): "POST", ("workers",): "GET", ("poll",): "POST",
@@ -4796,6 +4804,48 @@ def make_handler(
                 if rest[2] == "heartbeat":
                     return self._send(200, {"job": heartbeat_job(store, job_id, body)})  # type: ignore[arg-type]
                 return self._send(200, complete_job(store, job_id, body))  # type: ignore[arg-type]
+
+        def _auth_sessions(self, method: str, rest: list[str], query: str) -> None:
+            """Spec 0130: the in-memory CLI sign-in broker. The admin token starts, reads and feeds a code to a session;
+            the worker token alone claims it, reports its URL, takes the code once and completes it. Nothing is stored
+            or logged; the log line shows only the route shape (_logged_route), never an id, a URL or a code."""
+            if method != "POST" and self.headers.get("Content-Length", "0") not in ("", "0"):
+                self.close_connection = True
+            if not all(rest) or len(rest) > 2:
+                raise _Refused(404, "not found")
+            worker_route = rest == ["claim"] or (len(rest) == 2 and rest[1] in ("url", "poll", "complete"))
+            admin_route = not worker_route and (len(rest) <= 1 or rest[1] == "code")
+            if not worker_route and not admin_route:
+                raise _Refused(404, "not found")
+            wanted = "GET" if admin_route and len(rest) == 1 else "POST"
+            if method != wanted:
+                raise _Refused(405, "method not allowed")
+            if worker_route and not self._worker_only:
+                raise _Refused(403, "the worker token alone reaches the auth-session worker routes")
+            if admin_route and (expected is None or self._worker_only or self._mcp_only):
+                raise _Refused(403, "API authentication required")
+            if query:
+                raise _Refused(400, "the auth-session paths take no query")
+            body = self._body(WORKBENCH_MAX_BODY) if method == "POST" else None
+            sid = urllib.parse.unquote(rest[0]) if rest and rest != ["claim"] else None
+            try:
+                if not rest:
+                    return self._send(201, {"session": brokered_logins.start(body)})
+                if rest == ["claim"]:
+                    claimed = brokered_logins.claim(body)
+                    return self._send(200, {"session": claimed}) if claimed is not None else self._empty(204)
+                if len(rest) == 1:
+                    return self._send(200, {"session": brokered_logins.status(sid)})
+                if rest[1] == "code":
+                    return self._send(202, {"session": brokered_logins.submit_code(sid, body)})
+                if rest[1] == "url":
+                    return self._send(200, {"session": brokered_logins.report_url(sid, body)})
+                if rest[1] == "poll":
+                    code = brokered_logins.take_code(sid, body)
+                    return self._send(200, {"code": code}) if code is not None else self._empty(204)
+                return self._send(200, {"session": brokered_logins.complete(sid, body)})
+            except AuthBrokerError as exc:
+                raise _Refused(exc.status, exc.message) from None
 
         def _empty(self, status: int) -> None:
             self.send_response(status)
@@ -5053,7 +5103,7 @@ _LOG_KNOWLEDGE_ACTIONS = {"facts": frozenset({"analyze"}), "rag": frozenset({"in
                           "paperclip": frozenset({"status", "tasks", "agents", "routines", "overview"}), "studio": frozenset({"dashboards"}),
                           "signals": frozenset({"sources", "ingest"}), "ids": frozenset({"mint"}),
                           "glossary": frozenset({"lint"})}
-_LOG_HARNESS_ACTIONS = frozenset({"register", "heartbeat", "complete"})
+_LOG_HARNESS_ACTIONS = frozenset({"register", "heartbeat", "complete", "code", "url", "poll"})
 _LOG_RUN_ACTIONS = frozenset({"steer", "answer", "resume", "reclaim", "heartbeat", "messages", "lessons"})
 _LOG_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 
@@ -5309,6 +5359,7 @@ def make_server(
     x_radar_factory: Callable[[], Any] | None = None,
     pg_dsn: str | None = None,
     pg_dsn_env: str | None = None,
+    auth_broker: AuthSessionBroker | None = None,
 ) -> ThreadingHTTPServer:
     """A bound, not yet serving, server; `serve_forever()` runs it. StartupError for a refused host or token."""
     check_bind(host, token)
@@ -5349,7 +5400,7 @@ def make_server(
                      agent_governance_factory=agent_governance_factory,
                      x_radar_factory=x_radar_factory,
                      pg_dsn=pg_dsn,
-                     pg_dsn_env=pg_dsn_env),
+                     pg_dsn_env=pg_dsn_env, auth_broker=auth_broker),
     )
     server.daemon_threads = True
     proxy_bind = str(os.environ.get("HUB_BOX_EGRESS_PROXY_BIND", "") or "").strip()

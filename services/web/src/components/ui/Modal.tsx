@@ -31,6 +31,32 @@ export interface ModalProps {
   children: ReactNode
 }
 
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+type ModalKey = Pick<KeyboardEvent, 'key' | 'shiftKey' | 'preventDefault' | 'stopPropagation'>
+
+/** The modal's keyboard contract (SPEC-0130 tests it directly): Escape closes, Tab and Shift+Tab stay inside the panel. */
+export function handleModalKeyDown(e: ModalKey, panel: HTMLElement | null, onClose: () => void): void {
+  if (e.key === 'Escape') {
+    e.stopPropagation()
+    onClose()
+    return
+  }
+  if (!(e.key === 'Tab' && panel)) return
+  const focusable = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE))
+  if (focusable.length === 0) return
+  const first = focusable[0]
+  const last = focusable[focusable.length - 1]
+  if (e.shiftKey && (document.activeElement === first || !panel.contains(document.activeElement))) {
+    e.preventDefault()
+    last.focus()
+  } else if (!e.shiftKey && (document.activeElement === last || !panel.contains(document.activeElement))) {
+    e.preventDefault()
+    first.focus()
+  }
+}
+
 export function Modal({
   open = true,
   onClose,
@@ -58,28 +84,7 @@ export function Modal({
     if (!open) return
     lastFocusedRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     closeRef.current?.focus()
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation()
-        onCloseRef.current()
-      } else if (e.key === 'Tab' && panelRef.current) {
-        const focusable = Array.from(
-          panelRef.current.querySelectorAll<HTMLElement>(
-            'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
-          ),
-        )
-        if (focusable.length === 0) return
-        const first = focusable[0]
-        const last = focusable[focusable.length - 1]
-        if (e.shiftKey && (document.activeElement === first || !panelRef.current.contains(document.activeElement))) {
-          e.preventDefault()
-          last.focus()
-        } else if (!e.shiftKey && (document.activeElement === last || !panelRef.current.contains(document.activeElement))) {
-          e.preventDefault()
-          first.focus()
-        }
-      }
-    }
+    const onKeyDown = (e: KeyboardEvent) => handleModalKeyDown(e, panelRef.current, () => onCloseRef.current())
     window.addEventListener('keydown', onKeyDown)
     return () => {
       window.removeEventListener('keydown', onKeyDown)

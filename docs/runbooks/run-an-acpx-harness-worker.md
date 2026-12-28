@@ -60,7 +60,11 @@ Here "box" is the agent box, the platform's jumpbox VM, not a live box (a Kubern
    why: proves the whole path: the queue, the worker, acpx, and the reply kept in its thread.
    expect: on `/chat`, with an agent whose primary model is `claude-max-acpx/default`, a reply with a pill such as `2 skills · 3 facts · ontology v2.0 · via claude-acpx`; the worker logs `job hj-… completed in … ms`.
 
-5. Keep it running (optional): run step 2's command under the box's service manager, with `Restart=on-failure`.
+5. Let `/connect/systems` sign harnesses in (optional, spec 0130): add `--auth-broker`, and list the subscription harnesses (`antigravity`, `claude-code`, `codex`) in `--harnesses`.
+   why: the worker then also claims brokered CLI sign-ins started from a pack card's **Connect → 1-Click Sign-In**, runs the CLI's own headless login (`~/.local/bin/agy login --no-browser`, `claude auth login`, `codex login`) with no shell, reports its https sign-in URL and types the pasted code into it. Sessions live in loop-engine's memory only, 180 seconds; the CLI's output and the code are never logged.
+   expect: `brokered sign-in claimed for antigravity`, then `brokered sign-in for antigravity: signed_in`; without a running `--auth-broker` worker, **Start sign-in** answers an honest 503.
+
+6. Keep it running (optional): run step 2's command under the box's service manager, with `Restart=on-failure`.
    why: SIGTERM stops it cleanly: a running job is reported failed and the worker says `offline`.
    expect: after a restart, `/connect` shows it `online` again within seconds.
 

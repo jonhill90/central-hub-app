@@ -49,6 +49,7 @@ from .agy_adapter import (
     scrub_text,
     validate_cwd,
 )
+from .harness_auth_broker import AUTH_HARNESSES, LOGIN_COMMANDS, run_brokered_login
 from .providers import redact
 
 HARNESSES = (
@@ -236,7 +237,7 @@ class HarnessWorker:
                  host_label: str = "agent-box", template: str = DEFAULT_TEMPLATE,
                  studio: bool = False, workdir: str | None = None, job_timeout: float = 900.0, poll_interval: float = 2.0,
                  push_pack_telemetry: bool = False, telemetry_interval: float = DEFAULT_TELEMETRY_INTERVAL,
-                 log: Callable[[str], None] | None = None) -> None:
+                 auth_broker: bool = False, log: Callable[[str], None] | None = None) -> None:
         if not WORKER_ID.match(worker_id):
             raise WorkerError("--worker-id is 1 to 64 lower-case letters, digits, '.', '_' or '-'")
         if not harnesses or any(h not in HARNESSES for h in harnesses) or len(set(harnesses)) != len(harnesses):
@@ -260,6 +261,8 @@ class HarnessWorker:
         self._child_lock = threading.Lock()
         self._log = log or (lambda line: sys.stderr.write(f"loop-engine worker: {line}\n"))
         self.jobs_done = 0
+        # Spec 0130: also claim brokered CLI sign-ins for the subscription harnesses this worker runs.
+        self.auth_harnesses = [h for h in self.harnesses if h in AUTH_HARNESSES] if auth_broker else []
 
     # --- the hub ---------------------------------------------------------------------------------------------------
 
@@ -468,7 +471,38 @@ class HarnessWorker:
         )
         return answer.body
 
+    def login_command(self, harness: str) -> list[str]:
+        """The harness's own headless login; agy from ~/.local/bin when it is installed there."""
+        argv = list(LOGIN_COMMANDS[harness])
+        local = os.path.expanduser(f"~/.local/bin/{argv[0]}")
+        if os.path.isfile(local) and os.access(local, os.X_OK):
+            argv[0] = local
+        return argv
+
+    def auth_once(self) -> str | None:
+        """Spec 0130: claim one brokered sign-in and drive it; its final state, or None when nothing waits."""
+        if not self.auth_harnesses:
+            return None
+        answer = self.client.post("/workbench/harness/auth-sessions/claim",
+                                  {"worker_id": self.worker_id, "harnesses": self.auth_harnesses})
+        if answer.status == 204:
+            return None
+        if answer.status != 200 or not answer.body or not isinstance(answer.body.get("session"), dict):
+            raise WorkerError(f"loop-engine refused the sign-in claim (HTTP {answer.status})")
+        session = answer.body["session"]
+        self._log(f"brokered sign-in claimed for {session.get('harness')}")
+        state = run_brokered_login(self.client.post, self.worker_id, session,
+                                   command=self.login_command(session["harness"]))
+        self._log(f"brokered sign-in for {session.get('harness')}: {state}")  # the state only, never output or code
+        return state
+
     def run_once(self) -> str | None:
+        if self.auth_harnesses:
+            try:
+                if self.auth_once() is not None:
+                    return "auth"
+            except WorkerError as exc:
+                self._log(str(exc))
         job = self.poll()
         return None if job is None else self.run_job(job)
 
@@ -528,6 +562,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                         help="periodically run pack probes and push snapshots to POST /workbench/harness/packs/telemetry")
     parser.add_argument("--telemetry-interval", type=float, default=DEFAULT_TELEMETRY_INTERVAL,
                         help=f"seconds between pack telemetry pushes (default {int(DEFAULT_TELEMETRY_INTERVAL)})")
+    parser.add_argument("--auth-broker", action="store_true",
+                        help="also claim brokered CLI sign-ins (spec 0130) for antigravity, claude-code and codex")
     parser.add_argument("--max-jobs", type=int, help="stop after this many jobs (default: run until stopped)")
 
 
@@ -541,7 +577,8 @@ def main(args: argparse.Namespace) -> int:
             studio=getattr(args, "studio", False), workdir=args.workdir, job_timeout=args.job_timeout,
             poll_interval=args.poll_interval,
             push_pack_telemetry=bool(getattr(args, "push_pack_telemetry", False)),
-            telemetry_interval=float(getattr(args, "telemetry_interval", DEFAULT_TELEMETRY_INTERVAL)))
+            telemetry_interval=float(getattr(args, "telemetry_interval", DEFAULT_TELEMETRY_INTERVAL)),
+            auth_broker=bool(getattr(args, "auth_broker", False)))
     except WorkerError as exc:
         print(f"loop-engine worker: {exc}", file=sys.stderr)
         return 2

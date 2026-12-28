@@ -17,6 +17,8 @@ import type { ScreenTile, ScreenWallResponse } from '@/lib/screen-wall'
 
 export interface ScreenWallClientProps {
   initialData: ScreenWallResponse
+  /** SPEC-0130: /screens?filter=terminal|desktop|browser|app opens on that mode (the Connect drawer's fallback links). */
+  initialFilter?: 'all' | ScreenMode
 }
 
 const MODE_FILTERS: { id: 'all' | ScreenMode; label: string }[] = [
@@ -76,10 +78,10 @@ function getVerifiedEmbedUrl(tile: ScreenTile): string | null {
   return isSafeEmbedUrl(tile.embedUrl ?? tile.embed_url)
 }
 
-export function ScreenWallClient({ initialData }: ScreenWallClientProps) {
+export function ScreenWallClient({ initialData, initialFilter = 'all' }: ScreenWallClientProps) {
   const { devMock, fixtures } = useDevMock()
   const [data, setData] = useState<ScreenWallResponse>(initialData)
-  const [modeFilter, setModeFilter] = useState<'all' | ScreenMode>('all')
+  const [modeFilter, setModeFilter] = useState<'all' | ScreenMode>(initialFilter)
   const [selectedId, setSelectedId] = useState<string | null>(initialData.tiles[0]?.id ?? null)
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)

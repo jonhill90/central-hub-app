@@ -35,14 +35,14 @@ const LEAK = new RegExp(['/' + 'Users/', 'agent-' + 'notebook', '\\.' + 'gemini'
 
 describe('the side menu synced with IA v4 (spec 0067 + IA v4)', () => {
   const nav = buildNav(loadCatalog('catalog'))
-  it('has Core and the three IA v7 drawers with 26 sidebar links + Preferences in account, and /harness named System Architecture', () => {
+  it('has Core and the three IA v7 drawers with 27 sidebar links + Preferences in account, and /harness named System Architecture', () => {
     expect(nav.sections.map((s) => s.label)).toEqual(['Core', 'Integrations', 'Knowledge', 'System'])
     const links = nav.sections.flatMap((s) => s.links)
-    expect(links).toHaveLength(26)
+    expect(links).toHaveLength(27)
     expect(links.map((l) => l.href)).toEqual([
       '/', '/chat', '/screens', '/studio', '/runs', '/operations/approvals',
       '/connect/systems', '/connect/harnesses', '/connect', '/connect/extensions', '/connect/guardrails',
-      '/notebook', '/knowledge/library', '/knowledge/memories', '/dictionary', '/facts', '/graphs', '/signals',
+      '/notebook', '/knowledge/library', '/knowledge/memories', '/dictionary', '/facts', '/graphs', '/signals', '/learn',
       '/systems', '/systems/sandboxes', '/agents', '/work', '/loops', '/developer/api', '/connect/identity', '/harness',
     ])
     const harness = links.find((l) => l.href === '/harness')!

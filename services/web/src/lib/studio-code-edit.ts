@@ -115,7 +115,7 @@ export function scrubSecrets(text: string): string {
     .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]')
     .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, '$1[REDACTED]')
     .replace(/\b(sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{12,}|xox[baprs]-[A-Za-z0-9-]{12,}|AIza[0-9A-Za-z_-]{20,})\b/g, '[REDACTED]')
-    .replace(/\b((?:API_KEY|AUTH_TOKEN|ACCESS_TOKEN|SECRET|PASSWORD|PRIVATE_KEY|TOKEN)\s*[=:]\s*)['"]?[^\s'",;]{8,}['"]?/gi, '$1[REDACTED]')
+    .replace(/(\b[A-Z0-9_]*(?:API_?KEY|SECRET|PASSWORD|PRIVATE_KEY|TOKEN)[A-Z0-9_]*["']?\s*[=:]\s*)['"]?[^\s'",;]{8,}['"]?/gi, '$1[REDACTED]')
 }
 
 const SENSITIVE_PATH_RE = /(^|\/)(\.env(\..*)?|secrets(\..*)?|id_rsa(\..*)?|.*\.pem|.*\.key|.*\.p12|.*\.pfx)$/i

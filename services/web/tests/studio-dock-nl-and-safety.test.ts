@@ -30,6 +30,7 @@ import {
   getWorktreeDiff,
   resolveCodeEditWorktree,
   sanitizeChildEnv,
+  scrubSecrets,
   validateRelativeRepoPath,
 } from '@/lib/studio-code-edit'
 import { GET as getStudioDiff } from '@/app/api/v1/studio/diff/route'
@@ -232,6 +233,19 @@ describe('Matrix A — Positive Natural-Language Capabilities', () => {
     expect(compiled).toContain('Picked element: header.dv-bar')
     expect(compiled).toContain('rect: 0,0 1280x64')
     expect(compiled).toContain('<svg')
+  })
+})
+
+describe('scrubSecrets', () => {
+  it.each(['LOOP_ENGINE_API_TOKEN', 'DB_PASSWORD', 'AWS_SECRET_ACCESS_KEY'])(
+    'redacts %s assignments',
+    (name) => {
+      expect(scrubSecrets(`${name}=example123`)).toBe(`${name}=[REDACTED]`)
+    },
+  )
+
+  it('redacts a JSON password', () => {
+    expect(scrubSecrets('{"password": "example123"}')).toBe('{"password": [REDACTED]}')
   })
 })
 

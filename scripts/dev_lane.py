@@ -67,7 +67,7 @@ def watch():
     while not stopping:
         before = sources()
         child = sp.Popen([PY, "-m", "loop_engine", "serve", "--pg-dsn-env", "RTS_DSN",
-                          "--graphs-dir", ENGINE / "graphs", "--port", "8088"],
+                          "--graphs-dir", ENGINE / "graphs", "--host", "127.0.0.1", "--port", "8088"],
                          cwd=ENGINE, env=ENV)
         (CACHE / "engine.pid").write_text(str(child.pid))
         try:

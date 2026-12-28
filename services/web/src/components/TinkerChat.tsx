@@ -148,6 +148,8 @@ interface TinkerChatProps {
   agents: ChatAgentItem[]
   initialAgent?: string
   initialThread?: string
+  /** Pre-fills the composer; only the person sends it. */
+  initialPrompt?: string
   availableModels?: string[]
   initialMessages?: TinkerChatMsg[]
   initialPendingApprovals?: readonly (PendingApprovalItem | Approval)[]
@@ -181,6 +183,7 @@ function TinkerChatWorkspace({
   agents,
   initialAgent,
   initialThread,
+  initialPrompt,
   availableModels = [],
   initialMessages,
   initialPendingApprovals,
@@ -205,7 +208,7 @@ function TinkerChatWorkspace({
   const streamRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
 
-  const [input, setInput] = useState('')
+  const [input, setInput] = useState(initialPrompt ?? '')
   const [sending, setSending] = useState(false)
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null)
 
@@ -437,6 +440,7 @@ function TinkerChatWorkspace({
     try {
       const u = new URL(window.location.href)
       u.searchParams.set('agent', agentId)
+      u.searchParams.delete('q')
       if (threadId && isServerThreadId(threadId)) u.searchParams.set('thread', threadId)
       else u.searchParams.delete('thread')
       window.history.replaceState(null, '', u.pathname + u.search)

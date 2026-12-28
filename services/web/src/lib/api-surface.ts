@@ -9,6 +9,7 @@ export const API_SURFACE: ApiOperation[] = [
   { method: "GET", path: "/api/v1/notebook/folder", summary: "One folder of the notebook (the root when path is empty)", tier: "signed-in" },
   { method: "GET", path: "/api/v1/notebook/note", summary: "One note, its properties and its body as safe HTML", tier: "signed-in" },
   { method: "GET", path: "/api/v1/notebook/search", summary: "Notes whose title, tags, description or path match every word of q", tier: "signed-in" },
+  { method: "GET", path: "/api/v1/notebook/browse", summary: "Notes by taxonomy category, words and tag, with real per-category counts (spec 0134)", tier: "signed-in" },
   { method: "GET", path: "/api/v1/notebook/graph", summary: "Every note of the notebook (at most 2,500) and the wikilinks and relative markdown links between them, for the 3D notebook graph (spec 0066)", tier: "signed-in" },
   { method: "GET", path: "/api/v1/dictionary", summary: "One page (24 cards) of the visual dictionary, the owner's 1,453 words and the 996 terms of arXiv:2608.21156v2, with the paper's word index for q (spec 0055)", tier: "signed-in" },
   { method: "GET", path: "/api/v1/capabilities", summary: "ASK-25 grounded capability registry (51 capabilities across 11 primitive families), filterable by family, status, STD-0006 compliance and q", tier: "signed-in" },

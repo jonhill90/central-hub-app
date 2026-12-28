@@ -14,11 +14,15 @@ describe('notebook API', () => {
     const folder = await fetch(BASE + '/api/v1/notebook/folder')
     const search = await fetch(BASE + '/api/v1/notebook/search?q=a')
     const graph = await fetch(BASE + '/api/v1/notebook/graph')
-    if (!st.connected) { expect(folder.status).toBe(503); expect(search.status).toBe(503); expect(graph.status).toBe(503); return }
+    // Spec 0134: the taxonomy browse.
+    const browse = await fetch(BASE + '/api/v1/notebook/browse?limit=2')
+    if (!st.connected) { expect(browse.status).toBe(503); expect(folder.status).toBe(503); expect(search.status).toBe(503); expect(graph.status).toBe(503); return }
     expect(validator('NotebookFolder')(await folder.json()).ok).toBe(true)
     // Spec 0066: the vault graph.
     expect(validator('NotebookGraph')(await graph.json()).ok).toBe(true)
     expect(validator('NotebookSearch')(await search.json()).ok).toBe(true)
+    expect(validator('NotebookBrowse')(await browse.json()).ok).toBe(true)
+    expect((await fetch(BASE + '/api/v1/notebook/browse?category=nope')).status).toBe(400)
     expect((await fetch(BASE + '/api/v1/notebook/note?path=../x.md')).status).toBe(400)
     expect((await fetch(BASE + '/api/v1/notebook/note?path=nothing.md')).status).toBe(404)
   })

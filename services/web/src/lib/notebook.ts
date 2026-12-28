@@ -5,6 +5,7 @@ import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, 
 import path from 'node:path'
 import { parse } from 'yaml'
 import { renderNote, type LinkResolver } from './notebook-render'
+import { rankNotes } from './knowledge-taxonomy'
 import { BACKLOG_MAX_BYTES, BACKLOG_MAX_TEXT, BACKLOG_PATH } from './backlog'
 
 export interface NoteMeta { path: string; title: string; description: string; tags: string[] }
@@ -137,20 +138,8 @@ export function getNote(rel: string): NoteView {
 }
 
 export function search(q: string, limit = 40): NoteMeta[] {
-  const terms = q.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8)
-  if (!terms.length) return []
-  const scored: { n: NoteMeta; s: number }[] = []
-  for (const n of index().notes) {
-    const t = n.title.toLowerCase(), d = n.description.toLowerCase(), g = n.tags.join(' ').toLowerCase(), p = n.path.toLowerCase()
-    let s = 0
-    for (const w of terms) {
-      const hit = (t.includes(w) ? 10 : 0) + (g.includes(w) ? 4 : 0) + (d.includes(w) ? 3 : 0) + (p.includes(w) ? 1 : 0)
-      if (!hit) { s = 0; break }
-      s += hit
-    }
-    if (s) scored.push({ n, s })
-  }
-  return scored.sort((a, b) => b.s - a.s || a.n.path.localeCompare(b.n.path)).slice(0, limit).map((x) => x.n)
+  if (!q.trim()) return []
+  return rankNotes(index().notes, q).slice(0, limit)
 }
 
 export const connected = (): boolean => !!root() && existsSync(root())

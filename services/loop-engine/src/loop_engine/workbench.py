@@ -798,60 +798,135 @@ class WorkbenchStore:
 
     # SPEC-0125. The authenticated actor owns these rows. No directive is executed.
     def change_rule(self, actor: str, data: dict) -> dict:
+        action = data.get("action")
+        with self._tx():
+            if action == "save":
+                return self._save_profile_rule(actor, data)
+            if action == "deactivate":
+                if data.keys() != {"action", "id"}:
+                    raise WorkbenchInvalid("deactivate requires only action and id")
+                rule_id = _text(data["id"], "id", 1, 128)
+                if self._rule_slot(actor, rule_id):
+                    raise WorkbenchConflict("a locked priority can be replaced, not removed")
+                if self._write("UPDATE operator_rules SET status = 'revoked', updated_at = ?"
+                               " WHERE id = ? AND operator_id = ? AND status = 'confirmed'",
+                               (self._param(self._now()), rule_id, actor)) != 1:
+                    raise WorkbenchConflict("rule is not confirmed")
+                return {"id": rule_id, "status": "revoked"}
+            if action == "propose" and str(data.get("rule_key")).startswith("top5:"):
+                raise WorkbenchInvalid("the top5: prefix is reserved for the profile")
+            if action == "supersede" and (self._rule_slot(actor, data.get("id"))
+                                          != self._rule_slot(actor, data.get("supersedes_id"))):
+                raise WorkbenchConflict("a locked priority is replaced from the profile only")
+            return self._transition_rule(actor, data)
+
+    def _rule_slot(self, actor: str, rule_id: Any) -> int | None:
+        from .operator_profile import slot_of
+
+        rows = self._rows("SELECT rule_key FROM operator_rules WHERE id = ? AND operator_id = ?",
+                          (rule_id if isinstance(rule_id, str) else "", actor))
+        return slot_of(rows[0]["rule_key"]) if rows else None
+
+    # SPEC-0128. One step for the profile page: insert the rule and confirm it, or supersede `id` with it. The text of a
+    # stored rule never changes.
+    def _save_profile_rule(self, actor: str, data: dict) -> dict:
+        from .operator_profile import DIRECTIVE_MAX, GATES, PRIORITY_MAX, SLOTS, TOP, slot_key
+
+        if data.keys() - {"action", "id", "directive", "gate", "priority"}:
+            raise WorkbenchInvalid("unexpected profile field")
+        gate = _choice(data.get("gate"), "gate", tuple(GATES))
+        directive = " ".join(_text(data.get("directive"), "directive", 1, DIRECTIVE_MAX).split())
+        previous = _text(data["id"], "id", 1, 128) if "id" in data else None
+        priority = data.get("priority", 0)
+        low, high = (1, SLOTS) if gate == TOP else (-PRIORITY_MAX, PRIORITY_MAX)
+        if type(priority) is not int or not low <= priority <= high:
+            raise WorkbenchInvalid(f"priority is a whole number from {low} to {high}")
+        if previous and self._rule_slot(actor, previous) != (priority if gate == TOP else None):
+            raise WorkbenchConflict("a locked priority keeps its slot")
+        key = uuid.uuid4().hex
+        if gate == TOP:
+            key = f"{TOP}:{priority}:{key}" if previous else slot_key(priority, actor)
+            if not previous and self._rows("SELECT id FROM operator_rules WHERE rule_key = ?", (key,)):
+                raise WorkbenchConflict("the priority slot is taken; edit it instead")
+            priority = 32767 - priority  # slot 1 first in every digest
+        before = set(self.active_rules(actor, profile=True)["omitted"])
+        candidate = self._transition_rule(actor, {
+            "action": "propose", "rule_key": key, "directive": directive, "priority": priority,
+            "evidence_ref": "profile", "enforcement_mode": "both" if GATES[gate] else "inject",
+            "regex_check": GATES[gate],
+        })
+        result = self._transition_rule(actor, {
+            "action": "supersede", "id": candidate["id"], "supersedes_id": previous,
+        } if previous else {"action": "confirm", "id": candidate["id"]})
+        profile = self.active_rules(actor, profile=True)
+        if set(profile["omitted"]) - before:  # the raise rolls the whole save back
+            raise WorkbenchConflict(f"the slice would pass {profile['limit']} bytes; shorten or remove a rule first")
+        return result
+
+    def check_reply(self, actor: str, data: dict) -> dict:
+        from .operator_profile import REPLY_MAX, check_reply
+
+        if data.keys() != {"action", "reply"}:
+            raise WorkbenchInvalid("test requires only action and reply")
+        reply = _text(data["reply"], "reply", 1, REPLY_MAX, multiline=True)
+        return check_reply(self.active_rules(actor, profile=True), reply)
+
+    def _transition_rule(self, actor: str, data: dict) -> dict:
         action = _choice(data.get("action"), "action", ("propose", "confirm", "supersede"))
         now = self._now()
-        with self._tx():
-            if action == "propose":
-                if data.keys() - {"action", "rule_key", "directive", "scope_predicate", "priority",
-                                  "enforcement_mode", "regex_check", "evidence_ref"}:
-                    raise WorkbenchInvalid("unknown proposal field")
-                mode = _choice(data.get("enforcement_mode"), "enforcement_mode", ("inject", "lint", "both"))
-                pattern = data.get("regex_check")
-                if mode != "inject" or pattern is not None:
-                    pattern = _text(pattern, "regex_check", 1, 512)
-                    try:
-                        re.compile(pattern)
-                    except (re.error, OverflowError, RecursionError):
-                        raise WorkbenchInvalid("invalid regex_check") from None
-                priority = data.get("priority", 0)
-                if type(priority) is not int or not -32768 <= priority <= 32767:
-                    raise WorkbenchInvalid("priority must be a signed 16-bit integer")
-                rule_id = uuid.uuid4().hex
-                self._insert("operator_rules", {
-                    "id": rule_id, "operator_id": actor, "rule_key": _text(data.get("rule_key"), "rule_key", 1, 128),
-                    "scope_predicate": _text(data.get("scope_predicate", "*"), "scope_predicate", 1, 128),
-                    "directive": _text(data.get("directive"), "directive", 1, 2000),
-                    "evidence_ref": _text(data.get("evidence_ref"), "evidence_ref", 1, 512),
-                    "enforcement_mode": mode, "regex_check": pattern, "priority": priority,
-                    "created_at": now, "updated_at": now,
-                })
-                return {"id": rule_id, "status": "candidate"}
+        if action == "propose":
+            if data.keys() - {"action", "rule_key", "directive", "scope_predicate", "priority",
+                              "enforcement_mode", "regex_check", "evidence_ref"}:
+                raise WorkbenchInvalid("unknown proposal field")
+            mode = _choice(data.get("enforcement_mode"), "enforcement_mode", ("inject", "lint", "both"))
+            pattern = data.get("regex_check")
+            if mode != "inject" or pattern is not None:
+                pattern = _text(pattern, "regex_check", 1, 512)
+                try:
+                    re.compile(pattern)
+                except (re.error, OverflowError, RecursionError):
+                    raise WorkbenchInvalid("invalid regex_check") from None
+            priority = data.get("priority", 0)
+            if type(priority) is not int or not -32768 <= priority <= 32767:
+                raise WorkbenchInvalid("priority must be a signed 16-bit integer")
+            rule_id = uuid.uuid4().hex
+            self._insert("operator_rules", {
+                "id": rule_id, "operator_id": actor, "rule_key": _text(data.get("rule_key"), "rule_key", 1, 128),
+                "scope_predicate": _text(data.get("scope_predicate", "*"), "scope_predicate", 1, 128),
+                "directive": _text(data.get("directive"), "directive", 1, 2000),
+                "evidence_ref": _text(data.get("evidence_ref"), "evidence_ref", 1, 512),
+                "enforcement_mode": mode, "regex_check": pattern, "priority": priority,
+                "created_at": now, "updated_at": now,
+            })
+            return {"id": rule_id, "status": "candidate"}
+        fields = {"action", "id"}
+        if action == "supersede":
+            fields.add("supersedes_id")
+        if data.keys() != fields:
+            raise WorkbenchInvalid("transition requires only action, id and, for supersede, supersedes_id")
+        rule_id = _text(data["id"], "id", 1, 128)
+        previous = None
+        if action == "supersede":
+            previous = _text(data["supersedes_id"], "supersedes_id", 1, 128)
+            if self._write("UPDATE operator_rules SET status = 'superseded', updated_at = ?"
+                           " WHERE id = ? AND operator_id = ? AND status = 'confirmed'",
+                           (self._param(now), previous, actor)) != 1:
+                raise WorkbenchConflict("predecessor is not confirmed")
+        if self._write("UPDATE operator_rules SET status = 'confirmed', updated_at = ?, supersedes_id = ?"
+                       " WHERE id = ? AND operator_id = ? AND status = 'candidate'",
+                       (self._param(now), previous, rule_id, actor)) != 1:
+            raise WorkbenchConflict("rule is not a candidate")
+        return {"id": rule_id, "status": "confirmed", "supersedes_id": previous}
 
-            fields = {"action", "id"}
-            if action == "supersede":
-                fields.add("supersedes_id")
-            if data.keys() != fields:
-                raise WorkbenchInvalid("transition requires only action, id and, for supersede, supersedes_id")
-            rule_id = _text(data["id"], "id", 1, 128)
-            previous = None
-            if action == "supersede":
-                previous = _text(data["supersedes_id"], "supersedes_id", 1, 128)
-                if self._write("UPDATE operator_rules SET status = 'superseded', updated_at = ?"
-                               " WHERE id = ? AND operator_id = ? AND status = 'confirmed'",
-                               (self._param(now), previous, actor)) != 1:
-                    raise WorkbenchConflict("predecessor is not confirmed")
-            if self._write("UPDATE operator_rules SET status = 'confirmed', updated_at = ?, supersedes_id = ?"
-                           " WHERE id = ? AND operator_id = ? AND status = 'candidate'",
-                           (self._param(now), previous, rule_id, actor)) != 1:
-                raise WorkbenchConflict("rule is not a candidate")
-            return {"id": rule_id, "status": "confirmed", "supersedes_id": previous}
-
-    def active_rules(self, actor: str, scope: str = "*") -> dict:
+    def active_rules(self, actor: str, scope: str = "*", *, profile: bool = False) -> dict:
         rows = self._rows("SELECT id, rule_key, directive, enforcement_mode, regex_check, priority FROM operator_rules"
                           " WHERE operator_id = ? AND status = 'confirmed' AND scope_predicate IN ('*', ?)",
                           (actor, _text(scope, "scope", 1, 128)))
         # Python ordering avoids database collation differences. Keep checks even beyond the digest budget.
         rows.sort(key=lambda row: (-row["priority"], row["rule_key"]))
+        if profile:
+            from .operator_profile import compile_profile
+            return compile_profile([dict(row) for row in rows])
         lines, checks = [], []
         remaining = 300
         for row in rows:

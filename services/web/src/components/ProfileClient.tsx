@@ -1,5 +1,5 @@
 'use client'
-// /profile's two calm cards: session & identity (with deep link to /connect/identity and a compact Profile Photo row), and display
+// /profile: the live operator profile (SPEC-0128, OperatorProfilePanel.tsx), then two calm cards: session & identity (with deep link to /connect/identity and a compact Profile Photo row), and display
 // & cockpit defaults (synced with HubWorkspaceDoc's 6 theme presets (Linear Mono the default) + density without touching hub-workspace-doc.ts).
 // An uploaded image is cut to a centred square and redrawn at 128 by 128 pixels on a canvas here, then kept only as a
 // PNG, WebP or JPEG data URL of at most 64 KB; SVG is never taken.
@@ -13,6 +13,7 @@ import {
   type FactsView, type Motion, type Prefs, type RunsView,
 } from '@/lib/profile-prefs'
 import { AvatarFace } from './AvatarFace'
+import { OperatorProfilePanel } from './OperatorProfilePanel'
 import { useHubWorkspace } from './studio/HubWorkspaceProvider'
 import { usePrefs } from './TopBarTools'
 import { when } from './RunParts'
@@ -109,6 +110,7 @@ export function ProfileClient({ viewer }: { viewer: Viewer }) {
   const expires = viewer.exp ? when(new Date(viewer.exp * 1000).toISOString(), '') : null
   return (
     <div className="profile-grid hub-sf-scroll">
+      <OperatorProfilePanel />
       <section className="card" aria-labelledby="p-identity">
         <div className="head"><span className="icon-box"><UserRound size={20} aria-hidden="true" /></span><h2 id="p-identity">Identity &amp; session</h2></div>
         <div className="identity">

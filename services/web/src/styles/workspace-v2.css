@@ -691,7 +691,8 @@ main:has(.chw) .ch-page-head p { min-width: 0; margin: 0; font-size: 13px; white
   .hub-sf-page .lx-main > .lx-canvas { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
   .hub-sf-page .lx-canvas > .lg { flex: 1 1 0; min-height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); align-items: stretch; }
   /* At least 440px of drawing, more on a tall window; the pane above scrolls to it. */
-  .hub-sf-page .lx-main > .lx-canvas { flex: 0 0 auto; height: max(520px, calc(100dvh - 320px)); }
+  .hub-sf-page .lx-main > .lx-canvas { flex: 0 0 auto; height: auto; min-height: 520px; }
+  .hub-sf-page .lx-canvas > .lg { flex: 1 0 auto; grid-template-rows: auto; }
   .hub-sf-page .lx-canvas .lg-stage-wrap > .lg-stage { min-height: 440px; }
   .lx-canvas:not(.insp-collapsed) .lg-stage-wrap > .lg-stage { width: auto; margin-right: calc(min(300px, 42%) + 10px); }
   .lx-canvas > .lx-insp { position: absolute; z-index: 5; top: 0; right: 0; width: min(300px, 42%); max-height: 58%; margin: 0; }

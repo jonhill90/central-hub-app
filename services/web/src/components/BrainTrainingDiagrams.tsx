@@ -13,7 +13,7 @@ export function BrainTrainingDiagrams({ lesson, solved }: { lesson: Lesson; solv
   const [selected, select] = useState(0)
   const arrow = useId()
   const kind = lesson.diagramId
-  const solutionEdge: Record<DiagramId, number> = { halves: 0, pipeline: 6, diamond: 4, stop: 3, swarm: 3 }
+  const solutionEdge: Record<DiagramId, number | null> = { halves: 0, pipeline: 6, diamond: null, stop: 3, swarm: 3 }
   return <figure>
     <svg viewBox="0 0 480 230" aria-label={lesson.title} role="group">
       <defs><marker id={arrow} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto">
@@ -32,7 +32,7 @@ export function BrainTrainingDiagrams({ lesson, solved }: { lesson: Lesson; solv
         <rect x="155" y="14" width="170" height="200" rx="14" stroke="var(--accent)" strokeDasharray="5 4" fill="none"/>
         <text x="240" y="120">≤3</text><text x="400" y="194">stop</text>
       </>}
-      {kind === 'swarm' && <text x="400" y="117">irreversible</text>}
+      {kind === 'swarm' && <text x="392" y="117" style={{ textAnchor: "end" }}>irreversible</text>}
       {lesson.nodes.map(([label,x,y],i) => <g key={label} role="button" tabIndex={0} aria-pressed={selected === i}
         onClick={() => select(i)} onKeyDown={e => {
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(i) }

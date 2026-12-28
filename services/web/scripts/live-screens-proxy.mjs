@@ -17,6 +17,8 @@ const SESSION_COOKIE = 'hub_session'
 const MAX_FEEDS = 4
 const MAX_HEAD_BYTES = 16 * 1024
 const CONNECT_TIMEOUT_MS = 10_000
+// `app` feeds are framed directly, never proxied.
+const PROXIED_MODES = new Set(['desktop', 'browser', 'terminal'])
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1', '[::1]', '::ffff:127.0.0.1'])
 
 // ---------------------------------------------------------------- feeds
@@ -54,9 +56,13 @@ export function parseLiveScreens(raw) {
   const taken = new Set()
   for (const e of feeds) {
     const id = first(e.id)
+    // As in screen-wall.ts: any case, and a missing or unknown mode is a desktop.
+    const rawMode = first(e.mode).toLowerCase()
+    const mode = rawMode === 'app' || PROXIED_MODES.has(rawMode) ? rawMode : 'desktop'
     if (taken.has(id)) continue
     taken.add(id)
     if (!/^[a-z0-9-]{1,32}$/.test(id) || /^tile-(box|env|agy)-/.test(id)) continue
+    if (!PROXIED_MODES.has(mode)) continue
     const upstream = internalUpstream(first(e.probeUrl, e.probe_url))
     if (upstream) map.set(id, upstream)
   }
@@ -160,7 +166,9 @@ export function authorize(req, env, needsOrigin, readFile = read) {
   const session = sessionFrom(req.headers.cookie, cfg.key)
   if (!session) return { status: 401 }
   if (needsOrigin) {
-    const ok = cfg.mode === 'oidc' ? cfg.origins.some((o) => o.toLowerCase() === String(origin).toLowerCase()) : sameHost()
+    const listed = cfg.mode !== 'oidc' || cfg.origins.some((o) => o.toLowerCase() === String(origin).toLowerCase())
+    // Every listed hub address is not enough: the Origin must be the one this request was sent to.
+    const ok = listed && sameHost()
     if (!ok) return { status: 403 }
   }
   return { expires: session.exp * 1000 }
@@ -219,7 +227,7 @@ export function rewriteLocation(value, id, upstream) {
 export function route(url = '') {
   if (!url.startsWith(PREFIX)) return null
   const m = /^\/live-screens\/([a-z0-9-]{1,32})(\/[^?#]*)?(\?.*)?$/.exec(url)
-  if (!m || /(^|\/|\\)(\.|%2e){2}(\/|\\|$)|%2f|%5c|\\/i.test(m[2] ?? '')) return { id: null }
+  if (!m || m[2]?.startsWith('//') || /(^|\/|\\)(\.|%2e){2}(\/|\\|$)|%2f|%5c|\\/i.test(m[2] ?? '')) return { id: null }
   return { id: m[1], path: `${m[2] || '/'}${m[3] || ''}` }
 }
 
@@ -320,7 +328,8 @@ export function createFrontDoor({ inner, env = process.env, screens = parseLiveS
     if (req.headers['service-worker']) return reply(res, 403)
     const auth = authorize(req, env, req.method !== 'GET' && req.method !== 'HEAD')
     if (auth.status) return reply(res, auth.status)
-    const upstream = to.id && screens.get(to.id)
+    if (!to.id) return reply(res, 400)
+    const upstream = screens.get(to.id)
     if (!upstream) return reply(res, 404)
     forward(req, res, {
       method: req.method,
@@ -351,7 +360,8 @@ export function createFrontDoor({ inner, env = process.env, screens = parseLiveS
     }
     const auth = authorize(req, env, true)
     if (auth.status) return refuse(socket, auth.status)
-    const upstream = to.id && screens.get(to.id)
+    if (!to.id) return refuse(socket, 400)
+    const upstream = screens.get(to.id)
     if (!upstream) return refuse(socket, 404)
     if (req.method !== 'GET' || String(req.headers.upgrade).toLowerCase() !== 'websocket') return refuse(socket, 400)
     tunnelScreen(req, socket, clientHead, to.id, upstream, to.path, auth.expires)

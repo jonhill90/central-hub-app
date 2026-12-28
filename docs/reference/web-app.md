@@ -795,7 +795,7 @@ A JSON entry with an internal `probeUrl` (loopback, a single-label or `*.svc[.cl
 
 `app` entries are not proxied. The built `server.js` is a front door (`scripts/live-screens-proxy.mjs`) that serves `/live-screens/` and passes everything else to Next.js on a free loopback port (`HUB_INNER_PORT` fixes it). `next dev` and `next start` do not serve `/live-screens/`.
 
-- With `HUB_AUTH=oidc` or local sign-in, every request and WebSocket needs a valid `hub_session` (`401`). A WebSocket or a write must also come from one of the hub's own origins (`403`). A socket is closed when its session expires. With sign-in off, only loopback is served.
+- With `HUB_AUTH=oidc` or local sign-in, every request and WebSocket needs a valid `hub_session` (`401`). A WebSocket or a write must also come from one of the hub's own origins, the same host as the request's `Host` (`403`), so a reverse proxy in front must keep `Host`. A path starting `//`, or holding `\` or `..`, is `400`. A socket is closed when its session expires. With sign-in off, only loopback is served.
 - Any signed-in user, of any admitted group, can use a proxied screen, input included.
 - The screen service never receives the cookie. It receives its own address as `Host` and `Origin`. It cannot set cookies or register a service worker.
 - The frame is same-origin, so **script served by a screen service runs as the signed-in viewer on the hub**. Proxy only services whose pages you trust.

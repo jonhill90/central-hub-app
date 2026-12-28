@@ -17,7 +17,8 @@ const HUB = 'https://hub.example.test'
 const dir = mkdtempSync(path.join(tmpdir(), 'hub-proxy-'))
 writeFileSync(path.join(dir, 'issuer'), 'https://sso.example.test/realms/lab\n')
 writeFileSync(path.join(dir, 'client-secret'), 'test-only-secret\n')
-writeFileSync(path.join(dir, 'public-urls'), `${HUB}\n`)
+const OTHER_HUB = 'https://hub2.example.test'
+writeFileSync(path.join(dir, 'public-urls'), `${HUB}\n${OTHER_HUB}\n`)
 const oidcEnv = { HUB_AUTH: 'oidc', HUB_OIDC_DIR: dir }
 const config = loadConfig(oidcEnv)
 if (config.mode !== 'oidc') throw new Error('fixture')
@@ -139,6 +140,14 @@ describe('sign-in at the front door', () => {
     expect(unseal(value, (cfg as { key: Buffer }).key)).toMatchObject({ sub: 'local:u' })
   })
 
+  it('refuses a listed origin that is not the Host the request was sent to', async () => {
+    seen = { headers: {} }
+    expect((await upgrade('/live-screens/desktop/websockify', { Origin: OTHER_HUB, Cookie: cookie() })).head).toMatch(/^HTTP\/1\.1 403 /)
+    expect((await upgrade('/live-screens/desktop/websockify', { Host: 'other.example.test', Origin: HUB, Cookie: cookie() })).head).toMatch(/^HTTP\/1\.1 403 /)
+    expect((await request('/live-screens/desktop/x', { host: 'hub.example.test', origin: OTHER_HUB, cookie: cookie() }, 'POST', 'a')).status).toBe(403)
+    expect(seen.url).toBeUndefined()
+  })
+
   it('refuses a socket or a write from another origin, even with a session', async () => {
     for (const Origin of ['https://sibling.example.test', 'null']) {
       expect((await upgrade('/live-screens/desktop/websockify', { Origin, Cookie: cookie() })).head).toMatch(/^HTTP\/1\.1 403 /)
@@ -163,18 +172,30 @@ describe('forwarding', () => {
   it('defaults to /, carries a chunked body and rewrites a redirect', async () => {
     await request('/live-screens/desktop', { cookie: cookie() })
     expect(seen.url).toBe('/')
-    await request('/live-screens/desktop/x', { cookie: cookie(), origin: HUB, 'transfer-encoding': 'chunked' }, 'DELETE', 'gone')
+    await request('/live-screens/desktop/x', { cookie: cookie(), host: 'hub.example.test', origin: HUB, 'transfer-encoding': 'chunked' }, 'DELETE', 'gone')
     expect([seen.method, seen.body]).toEqual(['DELETE', 'gone'])
     const res = await request('/live-screens/desktop/redirect', { cookie: cookie() })
     expect(res.headers.location).toBe('/live-screens/desktop/login?x=1')
   })
 
-  it('answers 404 for an unlisted id or a traversal, and refuses a service worker', async () => {
-    for (const url of ['/live-screens/other/', '/live-screens/desktop/../x', '/live-screens/desktop/%2e%2e/x']) {
-      expect((await request(url, { cookie: cookie() })).status).toBe(404)
-    }
+  it('answers 404 for an unlisted id, and refuses a service worker', async () => {
+    expect((await request('/live-screens/other/', { cookie: cookie() })).status).toBe(404)
     expect((await request('/live-screens/desktop/sw.js', { cookie: cookie(), 'service-worker': 'script' })).status).toBe(403)
     expect(route('/live-screens-other')).toBeNull()
+  })
+
+  it.each([
+    '/live-screens/desktop//example.org',
+    '/live-screens/desktop/\\example.org',
+    '/live-screens/desktop/../x',
+    '/live-screens/desktop/%2e%2e/x',
+  ])('rejects the path %s with 400, for a page and a socket', async (url) => {
+    seen = { headers: {} }
+    expect(route(url)).toEqual({ id: null })
+    expect((await request(url, { cookie: cookie() })).status).toBe(400)
+    const ws = await upgrade(url, { Origin: HUB, Cookie: cookie() })
+    expect(ws.head).toMatch(/^HTTP\/1\.1 400 /)
+    expect(seen.url).toBeUndefined()
   })
 
   it('tunnels a WebSocket both ways with the upstream origin and no cookie', async () => {
@@ -227,6 +248,11 @@ describe('same-origin embed addresses', () => {
     for (const bad of [{ id: 'Bad_Id' }, { id: 'ok', probeUrl: 'http://u:p@screen:1/' }]) {
       expect(parseLiveScreens(JSON.stringify([{ probeUrl: 'http://screen:1/', ...bad }])).size).toBe(0)
     }
+  })
+
+  it('leaves app feeds out of the proxy allowlist', () => {
+    const feeds = [svc('a1', 'app', 80), svc('a2', 'APP', 80), svc('desk', '', 80), svc('term', 'Terminal', 80)]
+    expect([...parseLiveScreens(JSON.stringify(feeds)).keys()]).toEqual(['desk', 'term'])
   })
 
   it('accepts only clean proxy paths', () => {

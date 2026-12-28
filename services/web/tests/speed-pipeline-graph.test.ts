@@ -5,6 +5,8 @@ import { existsSync } from 'node:fs'
 import { SpeedPipelineGraph, SpeedPipelineView } from '@/components/SpeedPipelineGraph'
 import { GraphsWorkspaceClient, filterDags } from '@/components/GraphsWorkspaceClient'
 import { BUNDLED_GRAPHS } from '@/lib/bundled-graphs'
+import { layoutLoopGraph, loopBodies } from '@/lib/loop-graph-layout'
+import { loopRules } from '@/lib/loop-governance'
 import { parseGraphsView } from '@/lib/page-views'
 import {
   PIPELINE_EDGES, PIPELINE_NODES, criticalSteps, longestChain, matchesFilter, topologicalOrder, type PipelineFilter,
@@ -136,6 +138,19 @@ describe('/graphs separates pure DAGs from bounded loops', () => {
     expect(names(filterDags(BUNDLED_GRAPHS, 'pure'))).toEqual(names(pure))
     expect(names(filterDags(BUNDLED_GRAPHS, 'loops'))).toEqual(names(loops))
     expect(filterDags(BUNDLED_GRAPHS, 'all')).toHaveLength(BUNDLED_GRAPHS.length)
+  })
+
+  it('counts a bounded self-loop as a bounded loop, not a pure DAG', () => {
+    const g: (typeof BUNDLED_GRAPHS)[number] = {
+      ...BUNDLED_GRAPHS[0], id: 'self-loop', name: 'self-loop', entry: 's', panels: [],
+      nodes: [{ ...BUNDLED_GRAPHS[0].nodes[0], id: 's' }, { ...BUNDLED_GRAPHS[0].nodes[0], id: 'stop', kind: 'abort' }],
+      edges: [{ from: 's', to: 's', on: null, max_rounds: 2, on_exhausted: 'stop' }],
+    }
+    expect(filterDags([g], 'pure')).toHaveLength(0)
+    expect(filterDags([g], 'loops')).toHaveLength(1)
+    expect(loopRules([g])).toHaveLength(1)
+    const folded = layoutLoopGraph(g, { collapsed: loopBodies(g).map((b) => b.id) })
+    expect(folded.nodes.find((n) => n.kind === 'subloop')?.sub).toEqual({ members: ['s'], maxRounds: 2 })
   })
 
   it('draws only the filtered topologies, with a link to /loops', () => {

@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 
-from .harness_worker import WorkerError, check_hub_url
+from .harness_worker import WorkerError, check_hub_url, read_token
 
 MAC_VPN = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 VPN = shutil.which("tailscale") or (MAC_VPN if os.access(MAC_VPN, os.X_OK) else "tailscale")
@@ -88,7 +88,7 @@ def publish(url, token, payload):
     connection = http.client.HTTPSConnection if target.scheme == "https" else http.client.HTTPConnection
     client = connection(target.hostname, target.port, timeout=3)
     try:
-        client.request("POST", target.path.rstrip("/") + "/workbench/pack-telemetry", json.dumps(payload),
+        client.request("POST", target.path.rstrip("/") + "/workbench/harness/packs/telemetry", json.dumps(payload),
                        {"Content-Type": "application/json", "Authorization": "Bearer " + token})
         response = client.getresponse()
         return response.status == 200 and json.loads(response.read(16384))["accepted"] == len(payload["packs"])
@@ -101,12 +101,18 @@ def add_arguments(parser: argparse.ArgumentParser):
     mode.add_argument("--once", action="store_true")
     mode.add_argument("--loop", action="store_true")
     parser.add_argument("--api-url", required=True)
-    parser.add_argument("--bearer-token-env", required=True)
+    credential = parser.add_mutually_exclusive_group(required=True)
+    credential.add_argument("--bearer-token-env")
+    credential.add_argument("--token-file")
     parser.add_argument("--domain", default=os.getenv("PACK_DNS_DOMAIN"))
 
 
 def main(args):
-    token = os.getenv(args.bearer_token_env)
+    try:
+        token = read_token(args.token_file) if args.token_file is not None else os.getenv(args.bearer_token_env)
+    except WorkerError as exc:
+        print(exc, file=sys.stderr)
+        return 2
     if not token or not args.domain or not re.fullmatch(r"[a-zA-Z0-9.-]+", args.domain):
         print("Set the worker credential and PACK_DNS_DOMAIN", file=sys.stderr)
         return 2

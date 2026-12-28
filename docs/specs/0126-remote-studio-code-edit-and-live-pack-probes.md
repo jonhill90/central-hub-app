@@ -27,7 +27,9 @@ the existing loopback development flow, even when that checkout is invalid.
 
 Run the following from the installed loop-engine environment on a trusted
 workstation. Supply credentials through the existing secret manager. Give
-the publisher the worker credential in the named environment variable.
+the publisher exactly one credential source. Use `--token-file` to reuse
+the worker's existing mode 0600 file or `--bearer-token-env` to name an
+environment variable containing the worker credential.
 Set `PACK_DNS_DOMAIN` to the private DNS suffix. Override individual full
 probe URLs with `PACK_URL_<ID>` using uppercase and underscores for hyphens.
 In particular set `PACK_URL_APPS_HOST` to the application host HTTPS URL.
@@ -36,7 +38,7 @@ before interpreting an unreachable endpoint as a service outage.
 
 ```sh
 python -m loop_engine probe-packs --once --api-url "$ENGINE_URL" --bearer-token-env PACK_WORKER
-python -m loop_engine probe-packs --loop --api-url "$ENGINE_URL" --bearer-token-env PACK_WORKER
+python -m loop_engine probe-packs --loop --api-url "$ENGINE_URL" --token-file "$WORKER_FILE"
 python -m loop_engine worker --studio --harnesses antigravity --worker-id studio-editor \
   --hub-url "$ENGINE_URL" --token-file "$WORKER_FILE" --workdir "$EDIT_TREE"
 ```
@@ -44,7 +46,7 @@ python -m loop_engine worker --studio --harnesses antigravity --worker-id studio
 Supervise the two long-running processes independently. Run one publisher
 per store and disable overlapping worker snapshots. Every 30 seconds after
 a sweep, the publisher repeats the checks. It posts to
-`/workbench/pack-telemetry`. CLI versions establish availability only.
+`/workbench/harness/packs/telemetry`. CLI versions establish availability only.
 Antigravity also checks sign-in and Docker queries the server version.
 HTTPS GETs discard bodies and never follow redirects. HTTP 401 and 403
 mean authentication is needed. Success maps from `ok` to the widget

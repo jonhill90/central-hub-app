@@ -1,13 +1,20 @@
-// SPEC-0131: the ten-question calibration quiz behind /profile. Pure data and functions: the questions, what each pick
-// means in plain words, the written preview replies, and the save through /api/v1/profile/rules. A pick only ever
-// changes how an agent presents things; none of these rules grants a permission.
-import type { OperatorProfile, SoftRule } from './operator-profile'
+// SPEC-0131/0135: the eight-question calibration behind /profile. Pure data and functions: the questions, what each pick
+// means in plain words, the live compare call, the offline examples and the save through /api/v1/profile/rules. A rule
+// is a preference agents read; it never widens what an agent's tools or approvals allow.
+import type { CompareReply, CompareResponse, OperatorProfile, SoftRule } from './operator-profile'
 
 export const CHOICES = ['a', 'b', 'both', 'depends', 'skip'] as const
 export type Choice = (typeof CHOICES)[number]
 type Picked = Exclude<Choice, 'skip'>
 
-export interface Option { title: string; lines: readonly string[]; actions?: readonly string[] }
+export type Tone = 'ok' | 'warn' | 'bad' | 'idle'
+/** A small drawing of the reply a pick asks for. */
+export type Preview =
+  | { kind: 'table'; head: readonly string[]; rows: readonly (readonly string[])[]; more?: string }
+  | { kind: 'status'; rows: readonly (readonly [Tone, string, string])[] }
+  | { kind: 'flow'; steps: readonly string[] }
+  | { kind: 'text'; lines: readonly string[] }
+export interface Option { title: string; previews: readonly Preview[] }
 export interface Question {
   id: string
   /** The jump pill and summary label. */
@@ -19,125 +26,103 @@ export interface Question {
   rules: Record<Picked, string>
 }
 
+const text = (...lines: string[]): Preview => ({ kind: 'text', lines })
+
 export const QUESTIONS: readonly Question[] = [
   {
-    id: 'morning', short: 'Morning view', appliesTo: 'Morning views and status reports',
-    title: 'You open Central Hub in the morning. What do you want to see first?',
-    a: { title: 'What needs me?', lines: ['2 decisions waiting', 'Choose a layout', 'Approve a change'], actions: ['Start here'] },
-    b: { title: 'What’s happening?', lines: ['14 things finished', '7 things underway', '2 decisions waiting'], actions: ['See everything'] },
+    id: 'format', short: 'Lead format', appliesTo: 'The first thing in a reply',
+    title: 'You ask how the deploy pipeline works. What should the reply lead with?',
+    a: { title: 'Diagram or compact table', previews: [{ kind: 'flow', steps: ['PR', 'CI', 'image', 'rollout'] }, { kind: 'table', head: ['Stage', 'Gate'], rows: [['CI', 'tests'], ['rollout', 'health check']] }] },
+    b: { title: 'Prose', previews: [text('The pipeline begins when a pull request opens. CI runs the tests, then an image is built and rolled out once the health check passes.')] },
     rules: {
-      a: 'Open status reports with what needs my decision. Keep everything else behind it.',
-      b: 'Open status reports with an overview: finished, underway, then what needs my decision.',
-      both: 'Open status reports with what needs my decision, then a short overview of the rest.',
-      depends: 'Choose the status report order by context: decisions first when any are waiting.',
+      a: 'Lead with a small diagram or compact table, then only the prose it needs.',
+      b: 'Explain in short plain prose; use a diagram or table only when I ask.',
+      both: 'Lead with a small diagram or compact table, then a short prose walkthrough.',
+      depends: 'Use a diagram or table for systems and comparisons, prose for single ideas.',
     },
   },
   {
-    id: 'finish', short: 'Finish updates', appliesTo: 'Updates that say work is finished',
-    title: 'How should an agent tell you it finished something?',
-    a: { title: 'Short, with proof', lines: ['Done. Your dashboard is working.'], actions: ['See it', 'See proof'] },
-    b: { title: 'Three-line summary', lines: ['Your dashboard is working.', 'I fixed the menu, checked it on your phone and confirmed all the buttons work.'], actions: ['See it', 'See proof'] },
+    id: 'proof', short: 'Proof tags', appliesTo: 'Claims about what is true or done',
+    title: 'An agent says the fix is live. How should it back that up?',
+    a: { title: 'Strict evidence tags', previews: [{ kind: 'status', rows: [['ok', 'measured live', 'GET /health returned 200'], ['idle', 'sourced', 'deploy.yml line 41'], ['warn', 'inferred', 'mobile also fixed']] }] },
+    b: { title: 'Casual', previews: [text('The fix is live and everything looks good on my end.')] },
     rules: {
-      a: 'Report finished work in one line, with a link to the proof.',
-      b: 'Report finished work in up to three lines: result, what changed, what was checked, with proof.',
-      both: 'Report finished work in one line first, then up to two lines of detail, with proof.',
-      depends: 'Keep finish reports to one line for small changes and three lines for larger ones, with proof.',
+      a: 'Tag every factual claim [measured live], [sourced] or [inferred]; never say done without proof.',
+      b: 'State results plainly without evidence tags; give proof when I ask.',
+      both: 'Say the result plainly first, then list the proof with [measured live] or [sourced] tags.',
+      depends: 'Tag claims about live systems, money or data; speak plainly for small talk and drafts.',
     },
   },
   {
-    id: 'learning', short: 'Learning', appliesTo: 'Explanations of something new',
-    title: 'When you need to understand something new, what helps first?',
-    a: { title: 'A picture', lines: ['Your idea', '↓ Agent researches', '↓ You choose', '↓ Agent builds'] },
-    b: { title: 'An example', lines: ['Imagine remodeling a kitchen. They show you designs, you choose one, and they manage the construction.'] },
+    id: 'autonomy', short: 'Autonomy', appliesTo: 'Reversible engineering work',
+    title: 'A test fails and the fix is obvious. What should the agent do?',
+    a: { title: 'Do the reversible work', previews: [{ kind: 'status', rows: [['ok', 'done', 'patched the parser'], ['ok', 'done', 'tests 42/42'], ['ok', 'done', 'opened a PR'], ['warn', 'asks', 'before merge or delete']] }] },
+    b: { title: 'Ask first', previews: [text('I found the cause in the parser. May I change it, run the tests and open a PR?')] },
     rules: {
-      a: 'Explain new things with a small diagram or picture first.',
-      b: 'Explain new things with a concrete everyday example first.',
-      both: 'Explain new things with a small diagram and one concrete example.',
-      depends: 'Explain new things with a diagram for systems and flows, and an example for ideas.',
+      a: 'Do reversible work (code, tests, PRs) without asking; ask before anything hard to undo.',
+      b: 'Propose the change and wait for my yes before editing code or opening a PR.',
+      both: 'Do reversible code and test work right away; ask before opening a PR.',
+      depends: 'Act on small reversible fixes; ask first when the change is wide or the intent unclear.',
     },
   },
   {
-    id: 'choices', short: 'Choices', appliesTo: 'Questions with several good options',
-    title: 'When there are several good choices, how should we present them?',
-    a: { title: 'One recommendation', lines: ['I recommend the second design because you can see everything without scrolling.'], actions: ['Try it', 'See alternatives'] },
-    b: { title: 'Side by side', lines: ['First design: more room, fewer things visible', 'Second design: more information, everything together'], actions: ['Try first', 'Try second'] },
+    id: 'ideas', short: 'Idea drops', appliesTo: 'New ideas added during a task',
+    title: 'Mid-task you drop a new idea. What should happen?',
+    a: { title: 'Capture, bucket, stay on task', previews: [{ kind: 'table', head: ['Idea', 'Bucket'], rows: [['export button', 'ACT next'], ['dark mode', 'PARK']] }, { kind: 'status', rows: [['ok', 'WIP 1', 'still fixing the parser']] }] },
+    b: { title: 'Switch immediately', previews: [{ kind: 'status', rows: [['warn', 'paused', 'parser fix'], ['ok', 'started', 'export button']] }] },
     rules: {
-      a: 'When there are choices, give one recommendation and keep the alternatives one step away.',
-      b: 'When there are choices, compare them side by side in a short table.',
-      both: 'When there are choices, name your recommendation, then compare the options in a short table.',
-      depends: 'Recommend one option for routine choices; compare side by side when trade-offs matter.',
+      a: 'Capture each mid-task idea as ACT or PARK, confirm it, and finish the current task first.',
+      b: 'When I raise a new idea mid-task, switch to it right away and note what was paused.',
+      both: 'Capture each mid-task idea as ACT or PARK; switch only when I say it is urgent.',
+      depends: 'Switch for urgent or blocking ideas; otherwise capture as ACT or PARK and continue.',
     },
   },
   {
-    id: 'progress', short: 'Progress', appliesTo: 'Updates while work is running',
-    title: 'While agents are working, how often do you want to hear from them?',
-    a: { title: 'Meaningful changes only', lines: ['✓ Research finished', '✓ Preview ready', '! One decision needed'] },
-    b: { title: 'Let me watch', lines: ['✓ Research finished', '✓ Design selected', '▶ Building the preview', '○ Checking the buttons', '○ Testing on your phone'] },
+    id: 'status', short: 'Status reports', appliesTo: 'Status and progress reports',
+    title: 'You ask where things stand. What belongs in the report?',
+    a: { title: 'Only your asks, four statuses', previews: [{ kind: 'status', rows: [['ok', 'Done', 'login fix'], ['idle', 'Doing', 'export button'], ['warn', 'Needs you', 'pick a layout'], ['bad', 'Blocked', 'DNS record']] }] },
+    b: { title: 'Full activity log', previews: [text('09:02 read 14 files', '09:05 searched for the parser', '09:09 ran lint', '09:14 retried CI', '… 31 more lines')] },
     rules: {
-      a: 'Send progress updates only for milestones, blockers and decisions.',
-      b: 'Show a live checklist of steps while working.',
-      both: 'Message me only for milestones and decisions, and keep a live checklist I can open.',
-      depends: 'Send milestones for routine work and a live checklist for long or risky work.',
+      a: 'Report only the things I asked for, each as Done, Doing, Needs you or Blocked.',
+      b: 'Report the full activity log, including internal steps and retries.',
+      both: 'Lead with my asks as Done, Doing, Needs you or Blocked; keep the activity log below.',
+      depends: 'Report my asks in four statuses; add the activity log only while debugging.',
     },
   },
   {
-    id: 'ideas', short: 'Idea drop', appliesTo: 'New ideas added during a task',
-    title: 'You remember five things while we’re already working. What should happen?',
-    a: { title: 'Save quietly, stay focused', lines: ['✓ Saved all five.', 'I’ll keep working on the current task. Review the list whenever you want.'] },
-    b: { title: 'Save and suggest buckets', lines: ['✓ Saved all five.', '2 to do today, 2 to research, 1 for later'], actions: ['Looks right', 'Move things'] },
+    id: 'failure', short: 'Failures', appliesTo: 'Errors and mistakes',
+    title: 'Something breaks. What do you want to read first?',
+    a: { title: 'Root cause and live fix', previews: [{ kind: 'status', rows: [['bad', 'cause', 'disk full on the runner'], ['idle', 'fixing', 'pruning old images now']] }] },
+    b: { title: 'Apology and options', previews: [text('Sorry about that. There are a few ways we could approach it: clear the cache, add disk, or move the runner. Which would you like?')] },
     rules: {
-      a: 'When I add ideas mid-task, save every one, confirm the count and keep on the current task.',
-      b: 'When I add ideas mid-task, save every one, suggest buckets, then keep on the current task.',
-      both: 'When I add ideas mid-task, save every one, keep working, and offer suggested buckets to open later.',
-      depends: 'When I add ideas mid-task, save every one, and ask before sorting or changing course.',
+      a: 'On failure give the root cause in one line and the fix already under way; no apology.',
+      b: 'On failure, acknowledge it and lay out recovery options before acting.',
+      both: 'On failure give the one-line root cause and fix under way, then other options.',
+      depends: 'Fix reversible failures at once with a one-line cause; offer options for risky ones.',
     },
   },
   {
-    id: 'failure', short: 'Failures', appliesTo: 'Errors and incidents',
-    title: 'When something goes wrong, what do you want first?',
-    a: { title: 'The recovery', lines: ['The backup failed. I’m retrying it using the other location. Your existing backup is safe.'] },
-    b: { title: 'Cause, then recovery', lines: ['The backup failed because the storage filled up. Your existing backup is safe. I’m retrying at the other location.'] },
+    id: 'decisions', short: 'Decisions', appliesTo: 'Choices and disagreements',
+    title: 'You propose an approach the agent thinks is wrong. What should it do?',
+    a: { title: 'Recommend and push back', previews: [{ kind: 'status', rows: [['warn', 'disagree', 'polling adds 30s lag'], ['ok', 'do this', 'use the webhook']] }] },
+    b: { title: 'Open options', previews: [{ kind: 'table', head: ['Option', 'Trade-off'], rows: [['polling', 'simple, slower'], ['webhook', 'fast, more setup']] }, text('Whichever you prefer.')] },
     rules: {
-      a: 'When something fails, lead with what is safe and what you are doing to recover.',
-      b: 'When something fails, give the cause, what is safe and the recovery, in that order.',
-      both: 'When something fails, lead with the recovery and what is safe, then add the cause.',
-      depends: 'When something fails, lead with recovery if it is urgent; otherwise start with the cause.',
+      a: 'Give one direct recommendation and push back with evidence when I am wrong.',
+      b: 'Lay out the options and trade-offs neutrally and let me choose.',
+      both: 'Name your recommendation with evidence, then the other options in a short table.',
+      depends: 'Recommend directly on technical matters; give open options on taste and product calls.',
     },
   },
   {
-    id: 'unfinished', short: 'Unfinished work', appliesTo: 'Work that is not finished',
-    title: 'How do you want to see work that hasn’t finished?',
-    a: { title: 'A simple progress bar', lines: ['████████░░  8 of 10 finished', '2 remaining'], actions: ['See what’s left'] },
-    b: { title: 'A visible list', lines: ['✓ Research', '✓ Design', '✓ Build', '▶ Check the results', '○ Show me'] },
+    id: 'density', short: 'Table density', appliesTo: 'Tables and long lists',
+    title: 'The result has 23 rows. How much should you see?',
+    a: { title: 'Five rows, then +N more', previews: [{ kind: 'table', head: ['Test', 'ms'], rows: [['auth', '910'], ['search', '640'], ['export', '420']], more: '+20 more' }] },
+    b: { title: 'The full list', previews: [{ kind: 'table', head: ['Test', 'ms'], rows: [['auth', '910'], ['search', '640'], ['export', '420'], ['login', '300'], ['sync', '280'], ['feed', '270'], ['mail', '260'], ['tags', '250']] }] },
     rules: {
-      a: 'Show unfinished work as a count, such as 8 of 10, with what is left one step away.',
-      b: 'Show unfinished work as a step-by-step list marked done, now and next.',
-      both: 'Show unfinished work as a count first, then the step-by-step list.',
-      depends: 'Show a count for unfinished routine work and a step list when I have to follow along.',
-    },
-  },
-  {
-    id: 'builds', short: 'New builds', appliesTo: 'Building something new',
-    title: 'When we’re building something new, when do you want to see it?',
-    a: { title: 'Early, rough', lines: ['Here are two rough versions. Try them before we spend more time building.'] },
-    b: { title: 'When ready to judge', lines: ['I checked the alternatives and built a working version. Try it and tell me what you would change.'] },
-    rules: {
-      a: 'When building something new, show me rough versions early, before the full build.',
-      b: 'When building something new, show me a working version I can try and judge.',
-      both: 'When building something new, show a rough version early and again when it works.',
-      depends: 'Show rough versions early for look and layout, and working versions for behaviour.',
-    },
-  },
-  {
-    id: 'corrections', short: 'Corrections', appliesTo: 'When you correct an agent',
-    title: 'When you correct an agent, what should happen next?',
-    a: { title: 'Ask to make it permanent', lines: ['Fixed. Should all your agents do it this way from now on?'], actions: ['Yes', 'Just this time'] },
-    b: { title: 'Save for my review', lines: ['Fixed. I saved your feedback for your next profile review.'], actions: ['Review now', 'Undo'] },
-    rules: {
-      a: 'After a correction, fix it, then ask whether to make it a permanent rule.',
-      b: 'After a correction, fix it and note it for my next profile review; do not ask now.',
-      both: 'After a correction, fix it, note it for review, and ask only if it should apply everywhere.',
-      depends: 'After a correction, fix it; ask about a permanent rule only if the same correction repeats.',
+      a: 'Cap tables and lists at 5 rows and end with "+N more".',
+      b: 'Show complete tables and lists without truncating.',
+      both: 'Show 5 rows and "+N more", with the full list available below.',
+      depends: 'Cap at 5 rows in chat; show full lists in files and when I ask.',
     },
   },
 ]
@@ -146,9 +131,9 @@ export type Answers = Record<string, Choice>
 
 export const PRESETS: readonly { id: string; label: string; answers: Answers }[] = (
   [
-    ['fast', 'Fast ADHD Operator (Recommended)', 'aaaaaaaaaa'],
-    ['deep', 'Deep Builder', 'bbabbbbbaa'],
-    ['calm', 'Calm Minimal', 'aabaaaaabb'],
+    ['operator', 'Operator High-Signal (Recommended)', ['a', 'a', 'a', 'a', 'a', 'a', 'a', 'a']],
+    ['balanced', 'Balanced Engineering', ['both', 'depends', 'depends', 'a', 'both', 'a', 'both', 'depends']],
+    ['detailed', 'Detailed Walkthrough', ['both', 'both', 'b', 'a', 'both', 'b', 'b', 'b']],
   ] as const
 ).map(([id, label, picks]) => ({
   id, label, answers: Object.fromEntries(QUESTIONS.map((q, i) => [q.id, picks[i] as Choice])),
@@ -174,7 +159,7 @@ export function questionFor(directive: string): Question | undefined {
 
 // --- this browser ----------------------------------------------------------------------------------------------------
 
-export const ANSWERS_KEY = 'hub_calibration_v1'
+export const ANSWERS_KEY = 'hub_calibration_v2'
 type Store = Pick<Storage, 'getItem' | 'setItem'>
 
 export function parseAnswers(raw: string | null): Answers {
@@ -197,12 +182,15 @@ export function storeAnswers(answers: Answers, store?: Store): boolean {
 /** Which saved rules the quiz made: rule id to question id. Text never proves who wrote a rule. */
 export const RULE_IDS_KEY = 'hub_calibration_rules_v1'
 export type OwnedRules = Record<string, string>
+/** Retired SPEC-0131 questions whose saved rule a new question now decides, so a save replaces it. */
+const LEGACY: Record<string, string> = { morning: 'status', choices: 'decisions', learning: 'format', finish: 'proof' }
 
 export function loadOwnedRules(store?: Store): OwnedRules {
   try {
     const data: unknown = JSON.parse((store ?? window.localStorage).getItem(RULE_IDS_KEY) ?? '')
     if (!data || typeof data !== 'object') return {}
-    return Object.fromEntries(Object.entries(data).filter((e): e is [string, string] => QUESTIONS.some((q) => q.id === e[1])))
+    const known = Object.entries(data).map(([rule, q]) => [rule, LEGACY[String(q)] ?? q])
+    return Object.fromEntries(known.filter((e): e is [string, string] => QUESTIONS.some((q) => q.id === e[1])))
   } catch { return {} }
 }
 
@@ -283,107 +271,129 @@ export function settledStatus(said: SaveStatus, sentRevision: number, currentRev
   return { kind: 'error', text: `Your picks changed while saving, so the newest ones are not saved. Save again. Earlier picks: ${said.text}` }
 }
 
-// --- the written previews --------------------------------------------------------------------------------------------
+// --- live compare ----------------------------------------------------------------------------------------------------
+
+export const COMPARE_API = '/api/v1/profile/compare'
+export const COMPARE_PROMPT_MAX = 2000
+
+export const TEST_PROMPTS: readonly { id: string; label: string; prompt: string }[] = [
+  { id: 'status', label: 'Status check', prompt: 'Where are we on the login bug, the export button and the flaky CI job? The login fix is merged, export is half built, CI needs a runner I have not approved.' },
+  { id: 'failure', label: 'Broken deploy', prompt: 'The deploy failed with "no space left on device" on the build runner. What happened and what now?' },
+  { id: 'idea', label: 'Mid-task idea', prompt: 'You are fixing a parser bug. I just thought of it: we should also add dark mode to the export page.' },
+  { id: 'design', label: 'Design call', prompt: 'I want to poll the build API every 30 seconds instead of using its webhook. Good idea?' },
+]
+
+export type CompareSide = CompareReply
+export type CompareResult = CompareResponse
+export type Compared = { ok: true; result: CompareResult } | { ok: false; error: string }
+
+const VERDICTS = new Set(['PASS', 'REJECT', 'UNCHECKED'])
+
+const isViolation = (v: unknown): boolean => {
+  const x = v as Record<string, unknown> | null
+  return !!x && typeof x === 'object'
+    && typeof x.id === 'string' && typeof x.gate === 'string'
+    && typeof x.directive === 'string' && typeof x.match === 'string'
+}
+
+const isSide = (v: unknown): v is CompareSide => {
+  const s = v as CompareSide | null
+  return !!s && typeof s.text === 'string' && typeof s.words === 'number' && typeof s.latency_ms === 'number'
+    && !!s.stop_gate && typeof s.stop_gate.verdict === 'string' && VERDICTS.has(s.stop_gate.verdict)
+    && typeof s.stop_gate.checked === 'number'
+    && Array.isArray(s.stop_gate.violations) && s.stop_gate.violations.every(isViolation)
+    && Array.isArray(s.stop_gate.unchecked) && s.stop_gate.unchecked.every((u) => typeof u === 'string')
+}
+
+/** Ask the server for a real reply with and without the rules. Every failure is its own words; no reply is made up. */
+export async function runCompare(prompt: string, directives: string[], signal?: AbortSignal): Promise<Compared> {
+  try {
+    const res = await fetch(COMPARE_API, {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store', signal,
+      headers: { 'Content-Type': 'application/json', 'X-Central-Hub-Action': '1' },
+      body: JSON.stringify({ prompt, directives }),
+    })
+    const data = await res.json().catch(() => null)
+    if (res.ok && data?.ok === true && typeof data.model === 'string' && typeof data.provider === 'string'
+      && typeof data.agent_id === 'string' && typeof data.prompt === 'string'
+      && typeof data.injected_slice === 'string' && typeof data.injected_bytes === 'number'
+      && typeof data.injected_rules === 'number'
+      && isSide(data.baseline) && isSide(data.calibrated)) return { ok: true, result: data as CompareResult }
+    const said = typeof data?.error === 'string' ? data.error : typeof data?.detail === 'string' ? data.detail : null
+    return { ok: false, error: `${res.status}: ${said ?? 'the server did not return a valid comparison'}` }
+  } catch (err) {
+    if ((err as { name?: string })?.name === 'AbortError') return { ok: false, error: 'aborted' }
+    return { ok: false, error: 'the app could not be reached' }
+  }
+}
+
+/** How many rules the saved profile holds: priorities, hard boundaries and preferences. A compare of the saved
+ *  profile sends no directives, and the engine then compiles these itself. */
+export function savedRuleCount(p: OperatorProfile): number {
+  return p.priorities.filter((x) => x.directive).length + p.hard.length + p.soft.length
+}
+
+export function wordDelta(base: number, mine: number): string {
+  if (!base) return 'no baseline words to compare'
+  const pct = Math.round((Math.abs(mine - base) / base) * 100)
+  return pct === 0 ? 'same length' : `${pct}% ${mine < base ? 'shorter' : 'longer'}`
+}
+
+/** UTF-8 size of the picks as the lines an agent would read. The saved slice's size comes from the engine instead. */
+export function picksBytes(rules: readonly DerivedRule[]): number {
+  return new TextEncoder().encode(rules.map((r) => `- ${r.directive}\n`).join('')).length
+}
+
+// --- the offline examples --------------------------------------------------------------------------------------------
 
 export const SCENARIOS = [
-  { id: 'morning', label: 'Morning Status Check', ask: 'Morning. Where are we?', uses: ['morning', 'choices', 'unfinished', 'progress'] },
-  { id: 'ideas', label: '5-Idea Brain Dump', ask: 'Also: dark mode, export button, faster search, fix the typo, a weekly digest.', uses: ['ideas', 'builds', 'progress'] },
-  { id: 'broke', label: 'Something Broke', ask: 'Did last night’s backup run?', uses: ['failure', 'learning', 'finish', 'corrections'] },
+  { id: 'status', label: 'Status check', ask: 'Where are we?', uses: ['status', 'proof', 'density', 'format'] },
+  { id: 'ideas', label: 'Mid-task idea', ask: 'Also add dark mode to the export page.', uses: ['ideas', 'autonomy', 'decisions'] },
+  { id: 'broke', label: 'Something broke', ask: 'Did the deploy go out?', uses: ['failure', 'proof', 'autonomy'] },
 ] as const
 export type ScenarioId = (typeof SCENARIOS)[number]['id']
 
 export const VERBOSE_REPLIES: Record<ScenarioId, string> = {
-  morning: `Good morning! Great question. I've put together a comprehensive overview of where things currently stand.
+  status: `Great question! I've put together a comprehensive overview. Since we last spoke, a number of workstreams have progressed, and several smaller items were addressed along the way. Let me know if you'd like me to elaborate on any of them!`,
+  ideas: `Love it! Dark mode is a fantastic addition. There are several ways to implement it, each with trade-offs. Should I drop what I'm doing and start now?`,
+  broke: `Thanks for checking in! Deploys can fail for many reasons. It appears there may have been an issue related to storage. I'm really sorry about this. Would you like me to look into possible solutions?`,
+}
 
-Since we last spoke, a number of workstreams have progressed. Research wrapped up, the design phase moved forward, and several smaller items were addressed along the way. There are also a few things still in flight that I'm keeping an eye on.
-
-On the layout, there are several approaches we could take, each with its own trade-offs. The first offers more breathing room, while the second surfaces more information. Ultimately it depends on your priorities.
-
-There is also a change that may need your approval at some point. Let me know how you'd like to proceed, or if you'd like me to elaborate on any of the above!`,
-  ideas: `Love these ideas! Let me think through each one.
-
-Dark mode is a fantastic addition that many users appreciate. There are several ways to implement it...
-
-An export button could be really valuable. We'd want to consider formats such as CSV, JSON and PDF...
-
-Faster search is important. We could look at indexing, caching, or debouncing...
-
-Shall I drop what I'm doing and start on these? Which would you like first?`,
-  broke: `Thanks for checking in! I took a look into the backup situation and wanted to give you a full picture of what I found.
-
-Backups are a critical part of any system. There are many reasons one might fail, including network issues, permission problems or storage limits. After investigating, it appears there may have been an issue related to storage.
-
-I'm really sorry about this. I'll do better at monitoring it going forward. Would you like me to look into possible solutions?`,
+/** Written example lines per question and scenario; `a` and `b` follow the two cards. */
+const EXAMPLES: Record<ScenarioId, Record<string, { a: string; b: string }>> = {
+  status: {
+    status: { a: 'Done: login fix\nDoing: export button\nNeeds you: approve a runner\nBlocked: flaky CI', b: '09:02 read 14 files\n09:09 ran lint\n09:14 retried CI\nThen the login fix merged.' },
+    proof: { a: '[measured live] login returns 200\n[inferred] CI flake is the runner', b: 'Login works fine now.' },
+    density: { a: 'auth, search, export, login, sync (+3 more)', b: 'auth, search, export, login, sync, feed, mail, tags' },
+    format: { a: 'fix → merged → live ✓', b: 'The fix was merged and is now live.' },
+  },
+  ideas: {
+    ideas: { a: 'Parked: dark mode. Still on the parser.', b: 'Pausing the parser. Starting dark mode now.' },
+    autonomy: { a: 'Parser fix: tests run, PR opened.', b: 'May I change the parser and open a PR?' },
+    decisions: { a: 'My call: theme tokens first; a second stylesheet will drift.', b: 'Theme tokens or a second stylesheet? Your choice.' },
+  },
+  broke: {
+    failure: { a: 'No: the runner disk was full. Pruning images and re-running now.', b: 'No, sorry. We could prune images, add disk or move runners.' },
+    proof: { a: '[measured live] disk 100% on the runner', b: 'The disk looked full.' },
+    autonomy: { a: 'Re-run started; I will ask before resizing the disk.', b: 'Shall I re-run it?' },
+  },
 }
 
 /** The reply the picks describe to one scenario, as written example text. No model is asked. */
 export function calibratedReply(scenario: ScenarioId, answers: Answers): string {
-  const pick = (id: string): Picked | undefined => { const c = answers[id]; return c === 'skip' ? undefined : c }
-  const parts: string[] = []
-  if (scenario === 'morning') {
-    const needs = '2 decisions waiting:\n1. Choose a layout\n2. Approve a change'
-    const overview = '14 finished, 7 underway.'
-    const order = pick('morning')
-    if (order === 'a') parts.push(needs)
-    else if (order === 'b') parts.push(`${overview}\n${needs}`)
-    else parts.push(`${needs}\n\n${overview}`)
-    const choice = pick('choices')
-    const rec = 'I recommend layout 2: everything fits without scrolling. [See alternatives]'
-    const table = 'Layout 1 | more room, fewer things visible\nLayout 2 | more information, all together'
-    parts.push(choice === 'a' ? rec : choice === 'both' ? `${rec}\n${table}` : table)
-    const left = pick('unfinished')
-    const bar = '████████░░  8 of 10 finished, 2 left'
-    const list = '✓ Research\n✓ Design\n✓ Build\n▶ Check the results\n○ Show you'
-    parts.push(left === 'b' ? list : left === 'both' ? `${bar}\n${list}` : bar)
-    const often = pick('progress')
-    if (often === 'a') parts.push('Next message when the preview is ready or I need you.')
-    else if (often === 'b' || often === 'both') parts.push('Live checklist is open if you want to watch.')
-  } else if (scenario === 'ideas') {
-    const drop = pick('ideas')
-    const buckets = 'Today: typo, export button\nResearch: faster search, weekly digest\nLater: dark mode'
-    parts.push('✓ Saved all five.')
-    if (drop === 'b') parts.push(`${buckets}\n[Looks right] [Move things]`)
-    else if (drop === 'both') parts.push('Suggested buckets are ready when you want them. [Open buckets]')
-    else if (drop === 'depends') parts.push('Sort them now or later?')
-    parts.push('Still on the current task.')
-    const show = pick('builds')
-    if (show === 'a') parts.push('When I reach the export button: two rough versions first.')
-    else if (show === 'b') parts.push('When I reach the export button: I’ll show it once it works.')
-    else if (show === 'both') parts.push('When I reach the export button: a rough version, then the working one.')
-    const often = pick('progress')
-    if (often === 'b' || often === 'both') parts.push('▶ Current task\n○ Typo\n○ Export button')
-  } else {
-    const first = pick('failure')
-    const recovery = 'Your existing backup is safe. I’m retrying at the other location.'
-    const cause = 'Cause: the storage filled up.'
-    if (first === 'b') parts.push(`Last night’s backup failed.\n${cause}\n${recovery}`)
-    else if (first === 'both' || first === 'depends') parts.push(`Last night’s backup failed. ${recovery}\n${cause}`)
-    else parts.push(`Last night’s backup failed. ${recovery}`)
-    const how = pick('learning')
-    const picture = 'Nightly job → storage full ✗ → other location ▶'
-    const example = 'Like a full mailbox: new mail bounces, old mail stays.'
-    if (first === 'b' || first === 'both') {
-      if (how === 'a') parts.push(picture)
-      else if (how === 'b') parts.push(example)
-      else if (how === 'both') parts.push(`${picture}\n${example}`)
-    }
-    const done = pick('finish')
-    const short = 'When the retry ends: “Done. Backup complete.” [See proof]'
-    const long = 'When the retry ends:\nBackup complete.\nSaved to the other location.\nRestore check passed. [See proof]'
-    parts.push(done === 'b' || done === 'both' ? long : short)
-    const fix = pick('corrections')
-    if (fix === 'a') parts.push('If you correct me, I’ll ask whether to keep it for good.')
-    else if (fix === 'b') parts.push('If you correct me, I’ll note it for your next profile review.')
-    else if (fix === 'both') parts.push('If you correct me, I’ll note it and ask only if it applies everywhere.')
-  }
-  return parts.join('\n\n')
+  const parts = Object.entries(EXAMPLES[scenario]).flatMap(([id, line]) => {
+    const c = answers[id]
+    if (!c || c === 'skip') return []
+    return [c === 'a' ? line.a : c === 'b' ? line.b : c === 'both' ? `${line.a}\n${line.b}` : `Depends on the case:\n${line.a}`]
+  })
+  return parts.join('\n\n') || 'No pick covers this yet.'
 }
 
 // --- the tabs --------------------------------------------------------------------------------------------------------
 
 export const PROFILE_TABS = [
-  { id: 'quiz', label: 'Calibration Quiz' },
-  { id: 'test-drive', label: 'Test-Drive Agents' },
+  { id: 'quiz', label: 'Calibration' },
+  { id: 'test-drive', label: 'Test Drive' },
   { id: 'rules', label: 'Rules & Harness Sync' },
   { id: 'display', label: 'Display & Account' },
 ] as const

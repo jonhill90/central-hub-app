@@ -20,13 +20,26 @@ function ruleId(v: unknown): string {
   return typeof v === 'string' && RULE_ID.test(v) ? v : bad('id is a rule id')
 }
 
-async function upstreamBody(req: Request): Promise<Record<string, unknown>> {
+const EXTRA_SECRET = /(?:AIza[0-9A-Za-z_-]{12,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.)/
+
+async function upstreamBody(req: Request, compare = false): Promise<Record<string, unknown>> {
   if (!(req.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json')) bad('the body must be application/json')
   const raw = await req.text()
-  if (Buffer.byteLength(raw) > MAX_REQUEST) bad(`the body is at most ${MAX_REQUEST} bytes`)
+  const limit = compare ? 64 * 1024 : MAX_REQUEST
+  if (Buffer.byteLength(raw) > limit) bad(`the body is at most ${limit} bytes`)
   let body: unknown
   try { body = JSON.parse(raw) } catch { bad('the body is not JSON') }
   if (!isObj(body)) return bad('the body must be a JSON object')
+  if (compare) {
+    const valid = (value: unknown, limit: number) => typeof value === 'string' && value.trim().length > 0
+      && Array.from(value).length <= limit && !looksLikeAKey(value) && !EXTRA_SECRET.test(value)
+    if (Object.keys(body).some(k => !['prompt', 'directives', 'agent_id', 'model_id'].includes(k))) bad('unexpected compare field')
+    if (!valid(body.prompt, 4000)) bad('provide a prompt of 1 to 4000 characters without keys or tokens')
+    if (body.directives !== undefined && (!Array.isArray(body.directives) || body.directives.length > 20
+      || !body.directives.every(d => valid(d, 300)))) bad('provide up to 20 directives of 1 to 300 characters without keys or tokens')
+    for (const k of ['agent_id', 'model_id']) if (body[k] !== undefined && !valid(body[k], 300)) bad('invalid identifier')
+    return body
+  }
   const { action, ...fields } = body
   if (action === 'test') {
     if (Object.keys(fields).join() !== 'reply') bad('a test takes only reply')
@@ -40,7 +53,15 @@ async function upstreamBody(req: Request): Promise<Record<string, unknown>> {
   return { action, ...fields }
 }
 
-export async function respondProfile(req: Request): Promise<Response> {
+export function respondProfile(req: Request) {
+  return respond(req, false)
+}
+
+export function respondProfileCompare(req: Request) {
+  return respond(req, true)
+}
+
+async function respond(req: Request, compare: boolean): Promise<Response> {
   const answer = (status: number, body: object) => NextResponse.json(body, { status, headers: { 'cache-control': 'no-store' } })
   try {
     if (!configured()) deny(503, 'loop_control_not_configured')
@@ -50,7 +71,12 @@ export async function respondProfile(req: Request): Promise<Response> {
     if (!isAdmin(session)) deny(403, 'forbidden_admin_required', 'only an admin may read or change operator rules')
     const actor = changeActor(session)
     const headers = { [ACTOR_HEADER]: actor }
-    const deps = callDeps(process.env, {})
+    const deps = callDeps(process.env, compare ? { timeoutMs: 125_000 } : {})
+    if (compare) {
+      if (req.method !== 'POST' || new URL(req.url).search) bad('compare takes a POST without query parameters')
+      const { status, body } = await call(`${RULES}/compare`, await upstreamBody(req, true), deps, 'POST', headers)
+      return answer(status, body.ok === true && isObj(body.result) ? body.result : { ...body, ok: false })
+    }
     const a = req.method === 'GET' ? await call(`${RULES}?view=profile`, null, deps, 'GET', headers)
       : req.method === 'DELETE' ? await call(RULES, { action: 'deactivate', id: ruleId(new URL(req.url).searchParams.get('id')) }, deps, 'POST', headers)
         : await call(RULES, await upstreamBody(req), deps, 'POST', headers)

@@ -49,6 +49,12 @@ export function contextOut(r: unknown, hint = false): Json | null {
   if (!isObj(r) || !int(r.skills_injected) || !int(r.facts_injected) || typeof r.ontology_version !== 'string' || !VERSION.test(r.ontology_version)) return null
   if (!Array.isArray(r.skills) || r.skills.length > 64 || !r.skills.every((s) => typeof s === 'string' && SKILL.test(s))) return null
   const out: Json = { skills_injected: r.skills_injected, facts_injected: r.facts_injected, ontology_version: r.ontology_version, skills: [...r.skills] }
+  if (isObj(r.operator_profile) && int(r.operator_profile.bytes) && int(r.operator_profile.hard) && int(r.operator_profile.soft)) {
+    out.operator_profile = { bytes: r.operator_profile.bytes, hard: r.operator_profile.hard, soft: r.operator_profile.soft }
+  }
+  if (isObj(r.stop_gate) && (r.stop_gate.verdict === 'PASS' || r.stop_gate.verdict === 'REJECT' || r.stop_gate.verdict === 'UNCHECKED') && int(r.stop_gate.checked)) {
+    out.stop_gate = r.stop_gate as Json
+  }
   if (hint) {
     if (!(r.model_hint === null || (typeof r.model_hint === 'string' && MODEL_ID.test(r.model_hint)))) return null
     out.model_hint = r.model_hint

@@ -125,6 +125,33 @@ function SyncCommands({ actor }: { actor: string }) {
   )
 }
 
+/** Where a saved rule takes effect, and how strongly. */
+function AppliesWhere({ profile }: { profile: OperatorProfile }) {
+  const gates = profile.hard.filter((r) => r.gate !== 'custom').length
+  return (
+    <section className="card ap-card" aria-labelledby="ap-h" data-testid="rules-apply">
+      <h2 id="ap-h">Where your saved rules apply</h2>
+      <ul className="ap-list">
+        <li>
+          <strong>/chat</strong>
+          <span>Auto-injected into the system prompt on every turn.</span>
+          <a className="btn sm" href="/chat">Open /chat</a>
+        </li>
+        <li>
+          <strong>Stop-Gate</strong>
+          <span>{gates} built-in {gates === 1 ? 'gate checks' : 'gates check'} replies by pattern, in /chat and Test Drive. A reject is flagged, not blocked.</span>
+          <span className="cq-badge enforced">Code-checked</span>
+        </li>
+        <li>
+          <strong>CLI harnesses</strong>
+          <span>{HARNESS_EXPORTS.map((h) => h.label).join(', ')}: updated only when you run that harness&apos;s sync command below.</span>
+          <CopyButton text={profile.slice} label="Copy rules text" />
+        </li>
+      </ul>
+    </section>
+  )
+}
+
 /** The profile as loop-engine last answered it. `save` and `remove` resolve true once stored. */
 export function OperatorProfileView({ profile, actor, busy, error, save, remove }: {
   profile: OperatorProfile; actor: string; busy: boolean; error: string | null; save: Save; remove: (id: string) => Promise<boolean>
@@ -160,6 +187,7 @@ export function OperatorProfileView({ profile, actor, busy, error, save, remove 
   return (
     <div className="op-panel" data-testid="operator-profile">
       {error && <p className="run-control-note error" role="alert">{error}</p>}
+      <AppliesWhere profile={profile} />
       <div className="op-cols two">
         <section className="card" aria-labelledby="op-soft-h">
           <h2 id="op-soft-h">Preferences <span className="op-n">{profile.soft.length}</span></h2>
@@ -213,7 +241,6 @@ export function OperatorProfileView({ profile, actor, busy, error, save, remove 
           </div>
           <SyncCommands actor={actor} />
           <pre className="op-code op-slice" data-testid="op-slice" tabIndex={0} aria-label="Compiled slice">{profile.slice}</pre>
-          <div className="op-samples"><CopyButton text={profile.slice} label="Copy rules text" /></div>
         </section>
       </div>
     </div>

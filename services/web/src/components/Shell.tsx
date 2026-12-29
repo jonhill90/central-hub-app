@@ -561,10 +561,11 @@ export function Shell({
 
         <div className="tools">
           <DevMockToggle compact />
-          {!fixedMetaPage && (
+          {!fixedMetaPage && path !== '/studio' && (
             <Link
               href={`/studio?page=${encodeURIComponent(path)}`}
-              className="tkr-theme-pill"
+              className="tkr-theme-pill no-underline"
+              style={{ textDecoration: 'none' }}
               aria-label="Open Studio for this page"
               title="Open Studio visual canvas for this page"
             >

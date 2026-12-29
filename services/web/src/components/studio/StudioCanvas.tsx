@@ -69,7 +69,7 @@ function CurrentLiveArtboard({ route, label, viewport }: { route: string; label:
         </div>
         <span className="studio-artboard-badge">Live</span>
       </header>
-      <div className="studio-iframe-stage" ref={frameWrapRef} style={{ height: `${Math.max(220, scaledHeight)}px` }}>
+      <div className="studio-iframe-stage" ref={frameWrapRef} style={{ height: `${Math.max(180, scaledHeight)}px` }}>
         <iframe
           src={`${route}?studioPreview=1`}
           title={`Live preview of ${label}`}
@@ -83,9 +83,6 @@ function CurrentLiveArtboard({ route, label, viewport }: { route: string; label:
           }}
         />
       </div>
-      <footer className="studio-artboard-foot">
-        <span className="font-mono text-[11px] text-[var(--muted)]">{route}</span>
-      </footer>
     </article>
   )
 }
@@ -164,8 +161,24 @@ export function StudioCanvas({ initialPage }: { initialPage?: string | null }) {
         activeEntries.map(async (entry) => {
           if (!entry.jobId) return
           try {
-            const res = await fetch(`/api/v1/studio/code-edit/${encodeURIComponent(entry.jobId)}`, { cache: 'no-store' })
-            if (!res.ok) return
+            const res = await fetch(`/api/v1/studio/code-edit/${encodeURIComponent(entry.jobId)}`, {
+              cache: 'no-store',
+              headers: { 'x-central-hub-action': '1' },
+            })
+            if (!res.ok) {
+              const errBody = (await res.json().catch(() => ({}))) as Record<string, unknown>
+              const msg = typeof errBody.error === 'string' ? errBody.error : `Job status check failed (HTTP ${res.status})`
+              setVariants((prev) => ({
+                ...prev,
+                [entry.optionId]: {
+                  ...prev[entry.optionId],
+                  status: res.status === 401 || res.status === 403 || res.status === 404 ? 'failed' : prev[entry.optionId].status,
+                  error: msg,
+                  endedAt: res.status === 401 || res.status === 403 || res.status === 404 ? Date.now() : prev[entry.optionId].endedAt,
+                },
+              }))
+              return
+            }
             const data = (await res.json()) as Record<string, unknown>
             const status = (typeof data.status === 'string' ? data.status : entry.status) as StudioVariantState['status']
             setVariants((prev) => ({

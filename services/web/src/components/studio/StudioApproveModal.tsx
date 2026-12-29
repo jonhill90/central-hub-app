@@ -51,8 +51,20 @@ export function StudioApproveModal({
     }
     const timer = window.setInterval(async () => {
       try {
-        const res = await fetch(`/api/v1/studio/publish/${encodeURIComponent(publishJob.jobId)}`, { cache: 'no-store' })
-        if (!res.ok) return
+        const res = await fetch(`/api/v1/studio/publish/${encodeURIComponent(publishJob.jobId)}`, {
+          cache: 'no-store',
+          headers: { 'x-central-hub-action': '1' },
+        })
+        if (!res.ok) {
+          const errBody = (await res.json().catch(() => ({}))) as Record<string, unknown>
+          const msg = typeof errBody.error === 'string' ? errBody.error : `Publish status check failed (HTTP ${res.status})`
+          setPublishJob({
+            ...publishJob,
+            status: res.status === 401 || res.status === 403 || res.status === 404 ? 'failed' : publishJob.status,
+            error: msg,
+          })
+          return
+        }
         const data = (await res.json()) as Record<string, unknown>
         const nextStatus = typeof data.status === 'string' ? data.status : publishJob.status
         const nextUrl = typeof data.prUrl === 'string' ? data.prUrl : typeof data.pr_url === 'string' ? data.pr_url : undefined

@@ -363,8 +363,8 @@ describe.skip('Global bottom-center FloatingStudioDock (SPEC-0102)', () => {
   })
 })
 
-describe.skip('Silo subtraction, Shell mount, zero hex literals, and locked deps', () => {
-  it('deletes both disconnected silos and mounts FloatingStudioDock globally in Shell.tsx', () => {
+describe('Silo subtraction, Shell mount, zero hex literals, and locked deps', () => {
+  it.skip('deletes both disconnected silos and mounts FloatingStudioDock globally in Shell.tsx', () => {
     expect(existsSync('src/components/agent-profiles/CustomizeStudio.tsx')).toBe(false)
     expect(existsSync('src/components/studio/StudioPresetsAndWidgets.tsx')).toBe(false)
 

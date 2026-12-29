@@ -484,3 +484,65 @@ def test_pg_preferences_get_ontology_projection() -> None:
     assert isinstance(proj.get("facts"), list)
     assert proj["counts"]["nodes"] >= 1
     assert proj["counts"]["edges"] >= 1
+
+
+def test_pg_preferences_seed_from_yaml_idempotent_and_preserves_existing(tmp_path) -> None:
+    """_seed_from_yaml seeds once when table is empty and never overwrites existing rows."""
+    import contextlib
+    import threading
+    from pathlib import Path
+
+    yaml_file = tmp_path / "preferences.yaml"
+    yaml_file.write_text(
+        'schema_version: 1\n'
+        'likes:\n'
+        '  - id: "like-1"\n'
+        '    text: "Use neutral synthetic rules in tests"\n'
+        '    scope: "global"\n'
+        'dislikes: []\n'
+        'active_constraints: []\n'
+        'retired_constraints: []\n',
+        encoding="utf-8",
+    )
+
+    class FakeResult:
+        def __init__(self, row):
+            self._row = row
+
+        def fetchone(self):
+            return self._row
+
+    class FakeDB:
+        def __init__(self, count: int) -> None:
+            self.count = count
+            self.inserted: list[tuple] = []
+
+        @contextlib.contextmanager
+        def transaction(self):
+            yield
+
+        def execute(self, sql: str, params=()):
+            self.inserted.append(params)
+            self.count += 1
+            return FakeResult(None)
+
+    # Empty table seeds from YAML.
+    store = object.__new__(PgPreferencesStore)
+    store._lock = threading.Lock()
+    store._db = FakeDB(count=0)
+    store._exec = lambda sql, params=(): FakeResult({"n": store._db.count})  # type: ignore[method-assign]
+    inserted = store._seed_from_yaml(yaml_file)
+    assert inserted == 1
+    assert len(store._db.inserted) == 1
+    assert store._db.inserted[0][0] == "like-1"
+
+    # Non-empty table is untouched (idempotent).
+    inserted_again = store._seed_from_yaml(yaml_file)
+    assert inserted_again == 0
+    assert len(store._db.inserted) == 1
+
+    # Dockerfile copies preferences.yaml from services/loop-engine build context.
+    svc_root = Path(__file__).resolve().parents[1]
+    repo_root = svc_root.parents[1]
+    assert (svc_root / "preferences.yaml").read_bytes() == (repo_root / "preferences.yaml").read_bytes()
+    assert "COPY preferences.yaml ./" in (svc_root / "Dockerfile").read_text(encoding="utf-8")

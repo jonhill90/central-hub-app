@@ -42,6 +42,7 @@ def test_control_plane_routes_and_auth_flags(monkeypatch):
         ("/api/v1/events/emit", {"event_type": "wave.update", "payload": {"wave": 44, "summary": "W44 started", "source": "agy"}}, True),
         ("/api/v1/events/recent?limit=10&event_type=wave.update", None, False),
         ("/api/v1/preferences", None, False),
+        ("/workbench/operator-rules", None, False),
         ("/api/v1/preferences", {"value": "concise", "id": "p-1"}, True),
         ("/api/v1/preferences/p-1/retire", {}, True),
         ("/api/v1/decisions/cards?limit=15&status=open", None, False),
@@ -129,6 +130,56 @@ def test_preferences_list_falls_back_to_operator_rules_when_empty(monkeypatch):
     assert res["result"]["total"] == 2
     assert "Lead with a table" in res["result"]["compiled_slice"]
     assert res["result"]["operator_rules"]["checks"][0]["rule_key"] == "no_promises"
+
+
+def test_preferences_list_merges_operator_rules_when_non_empty_and_clears(monkeypatch):
+    current_digest = ["Always include concise tables"]
+
+    def fake_control(check, path_and_body, admin=True):
+        check()
+        path, _ = path_and_body()
+        if path == "/api/v1/preferences":
+            return {
+                "available": True,
+                "ok": True,
+                "status": 200,
+                "result": {
+                    "likes": [{"id": "l1", "text": "Use Mermaid diagrams"}],
+                    "dislikes": [],
+                    "active_constraints": [],
+                    "retired_constraints": [],
+                    "compiled_slice": "# Operator Preferences & Active Constraints\n\n## Likes\n- [global] Use Mermaid diagrams",
+                    "compiled_slice_bytes": 91,
+                    "total": 1,
+                    "source": "postgres",
+                },
+            }
+        return {
+            "available": True,
+            "ok": True,
+            "status": 200,
+            "result": {
+                "data_only": True,
+                "digest": "\n".join(current_digest),
+                "checks": [],
+            },
+        }
+
+    monkeypatch.setattr(loop_control, "_control", fake_control)
+
+    merged = control_plane.preferences_list()
+    assert merged["result"]["source"] == "postgres"
+    assert merged["result"]["total"] == 2
+    assert merged["result"]["operator_rules_count"] == 1
+    assert "Always include concise tables" in merged["result"]["compiled_slice"]
+    assert merged["result"]["operator_rules"]["data_only"] is True
+
+    # Clearing /workbench/operator-rules removes the rule from preferences_list.
+    current_digest.clear()
+    cleared = control_plane.preferences_list()
+    assert cleared["result"]["total"] == 1
+    assert "Always include concise tables" not in cleared["result"]["compiled_slice"]
+    assert "operator_rules" not in cleared["result"]
 
 
 def test_register_control_plane_tools():

@@ -121,6 +121,24 @@ def test_openclaw_and_hermes_in_worker_harnesses_and_safe_invocation(monkeypatch
     )
     assert h_argv2 == ["hermes", "chat", "--query-file", "-", "--oneshot", "-Q"]
 
+    # Codex runs in a non-git temp workdir on harness workers, so --skip-git-repo-check is required.
+    c_argv, c_stdin = harness_worker.build_harness_invocation(
+        harness_worker.DEFAULT_TEMPLATE,
+        "codex",
+        "Reply OK",
+        model_hint="gpt-6.3-astra",
+    )
+    assert c_argv == ["codex", "exec", "--skip-git-repo-check", "--model", "gpt-6.3-astra", "-"]
+    assert c_stdin == "Reply OK"
+
+    c_argv2, _ = harness_worker.build_harness_invocation(
+        harness_worker.DEFAULT_TEMPLATE,
+        "codex",
+        "Reply OK",
+        model_hint=" --bad",
+    )
+    assert c_argv2 == ["codex", "exec", "--skip-git-repo-check", "-"]
+
 
 def test_unified_harnesses_status_honest_offline_and_online(tmp_path) -> None:
     store = SqliteWorkbenchStore(str(tmp_path / "wb.sqlite"))

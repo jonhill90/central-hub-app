@@ -136,7 +136,7 @@ def build_harness_invocation(
             argv.extend(["--model", safe_model])
         return argv, prompt
     if harness == "codex":
-        argv = ["codex", "exec"]
+        argv = ["codex", "exec", "--skip-git-repo-check"]
         if safe_model:
             argv.extend(["--model", safe_model])
         argv.append("-")

@@ -158,7 +158,7 @@ def test_harness_worker_invocations_for_official_harnesses() -> None:
     argv, stdin_text = harness_worker.build_harness_invocation(
         harness_worker.DEFAULT_TEMPLATE, "codex", "Run tests"
     )
-    assert argv == ["codex", "exec", "-"]
+    assert argv == ["codex", "exec", "--skip-git-repo-check", "-"]
     assert stdin_text == "Run tests"
 
     argv, stdin_text = harness_worker.build_harness_invocation(

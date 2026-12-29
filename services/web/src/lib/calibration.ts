@@ -289,12 +289,20 @@ export type Compared = { ok: true; result: CompareResult } | { ok: false; error:
 
 const VERDICTS = new Set(['PASS', 'REJECT', 'UNCHECKED'])
 
+const isViolation = (v: unknown): boolean => {
+  const x = v as Record<string, unknown> | null
+  return !!x && typeof x === 'object'
+    && typeof x.id === 'string' && typeof x.gate === 'string'
+    && typeof x.directive === 'string' && typeof x.match === 'string'
+}
+
 const isSide = (v: unknown): v is CompareSide => {
   const s = v as CompareSide | null
   return !!s && typeof s.text === 'string' && typeof s.words === 'number' && typeof s.latency_ms === 'number'
     && !!s.stop_gate && typeof s.stop_gate.verdict === 'string' && VERDICTS.has(s.stop_gate.verdict)
     && typeof s.stop_gate.checked === 'number'
-    && Array.isArray(s.stop_gate.violations) && Array.isArray(s.stop_gate.unchecked)
+    && Array.isArray(s.stop_gate.violations) && s.stop_gate.violations.every(isViolation)
+    && Array.isArray(s.stop_gate.unchecked) && s.stop_gate.unchecked.every((u) => typeof u === 'string')
 }
 
 /** Ask the server for a real reply with and without the rules. Every failure is its own words; no reply is made up. */

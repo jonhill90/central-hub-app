@@ -188,6 +188,10 @@ describe('the live compare', () => {
     }
     answer(200, { ok: true })
     expect(await runCompare('x', [])).toMatchObject({ ok: false })
+    const malformed = JSON.parse(JSON.stringify(RESULT))
+    malformed.baseline.stop_gate.violations = [null]
+    answer(200, malformed)
+    expect(await runCompare('x', [])).toMatchObject({ ok: false })
     vi.stubGlobal('fetch', async () => { throw new Error('offline') })
     expect(await runCompare('x', [])).toEqual({ ok: false, error: 'the app could not be reached' })
     const html = td({ state: { kind: 'error', error: '503: chat is off' } })

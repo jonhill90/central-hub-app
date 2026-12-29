@@ -141,12 +141,12 @@ def build_harness_invocation(
         argv.append("-")
         return argv, prompt
     if harness == "hermes":
-        argv = ["hermes", "chat", "-q"]
+        argv = ["hermes", "chat", "--query-file", "-", "--oneshot", "-Q"]
         if safe_model:
             argv.extend(["--model", safe_model])
         return argv, prompt
     if harness == "openclaw":
-        argv = ["openclaw", "agent", "--stdin"]
+        argv = ["openclaw", "agent", "--agent", "main", "--message-file", "-"]
         if safe_model:
             argv.extend(["--model", safe_model])
         return argv, prompt

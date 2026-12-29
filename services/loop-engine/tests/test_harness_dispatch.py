@@ -57,6 +57,31 @@ def test_studio_queue(engine):
     assert "prompt_text" not in final
 
 
+def test_multi_harness_openclaw_roundtrip(engine):
+    port, _ = engine
+    worker = dict(worker_id="oc-worker", harnesses=["openclaw", "hermes"])
+    assert _http(port, "POST", "/workbench/harness/workers/register", worker, WORKER_TOKEN)[0] == 200
+    status, dispatched = _http(
+        port,
+        "POST",
+        "/api/v1/harnesses/dispatch",
+        dict(harness="openclaw", prompt="Check gateway status", context={"route_path": "/studio"}),
+        ADMIN_TOKEN,
+    )
+    assert status == 202 and dispatched["dispatched"] is True
+    job_id = dispatched["job"]["job_id"]
+    claim_status, claim_body = _http(port, "POST", "/workbench/harness/poll", worker, WORKER_TOKEN)
+    assert claim_status == 200 and claim_body["job"]["job_id"] == job_id
+    done = dict(worker_id="oc-worker", status="completed", result_text="OpenClaw live reply")
+    assert _http(port, "POST", f"/workbench/harness/jobs/{job_id}/complete", done, WORKER_TOKEN)[0] == 200
+    poll_status, polled = _http(port, "GET", f"/api/v1/harnesses/jobs/{job_id}", token=ADMIN_TOKEN)
+    assert poll_status == 200
+    assert polled["job_id"] == job_id
+    assert polled["harness"] == "openclaw"
+    assert polled["status"] == "completed"
+    assert polled["result_text"] == "OpenClaw live reply"
+
+
 def test_real_git_receipt(tmp_path):
     import subprocess
     from loop_engine.harness_worker import HarnessWorker, HubClient

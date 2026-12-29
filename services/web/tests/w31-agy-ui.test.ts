@@ -7,6 +7,7 @@ import {
   AGY_STATUS_OFFLINE,
   agyBadgeLabel,
   compilePromptWithApi,
+  dispatchHarnessTurn,
   fetchAgyConversations,
   fetchAgyStatus,
 } from '@/components/agent-profiles/agyClient'
@@ -290,6 +291,54 @@ describe('W31-S3 in-app agy client and graceful fallback', () => {
       expect(res.status).toBe(200)
       expect(((await res.json()) as { reason?: string }).reason).toBe('loop_control_not_configured')
       expect(fetchSpy).not.toHaveBeenCalled()
+    })
+
+    it('dispatches Hermes/OpenClaw via /api/v1/harnesses/dispatch and polls /api/v1/harnesses/jobs/:jobId for live reply', async () => {
+      const seenUrls: string[] = []
+      const queuedIds: string[] = []
+      let pollCount = 0
+      const fakeFetch: typeof fetch = async (input) => {
+        const url = String(input)
+        seenUrls.push(url)
+        if (url === '/api/v1/harnesses/dispatch') {
+          return new Response(
+            JSON.stringify({ dispatched: true, harness: 'openclaw', job: { job_id: 'hj-openclaw01', status: 'queued' } }),
+            { status: 202 },
+          )
+        }
+        if (url === '/api/v1/harnesses/jobs/hj-openclaw01') {
+          pollCount += 1
+          if (pollCount === 1) {
+            return new Response(JSON.stringify({ job_id: 'hj-openclaw01', status: 'running' }), { status: 200 })
+          }
+          return new Response(
+            JSON.stringify({ job_id: 'hj-openclaw01', status: 'completed', result_text: 'OpenClaw gateway healthy' }),
+            { status: 200 },
+          )
+        }
+        return new Response('not found', { status: 404 })
+      }
+
+      const result = await dispatchHarnessTurn(
+        'openclaw',
+        'check gateway',
+        { route_path: '/studio' },
+        (jobId) => queuedIds.push(jobId),
+        fakeFetch,
+        0,
+      )
+      expect(result).toEqual({
+        dispatched: true,
+        status: 'completed',
+        jobId: 'hj-openclaw01',
+        reply: 'OpenClaw gateway healthy',
+      })
+      expect(queuedIds).toEqual(['hj-openclaw01'])
+      expect(seenUrls).toEqual([
+        '/api/v1/harnesses/dispatch',
+        '/api/v1/harnesses/jobs/hj-openclaw01',
+        '/api/v1/harnesses/jobs/hj-openclaw01',
+      ])
     })
   })
 })

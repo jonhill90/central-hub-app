@@ -283,6 +283,13 @@ export async function proxyAgyPostConversation(req: Request) {
 }
 
 export async function proxyAgyJobGet(jobId: string) {
+  return proxyHarnessJobGet(jobId, '/api/v1/harnesses/agy/jobs')
+}
+
+export async function proxyHarnessJobGet(
+  jobId: string,
+  upstreamPrefix = '/api/v1/harnesses/jobs',
+) {
   if (!AGY_JOB_ID_RE.test(jobId)) {
     return NextResponse.json({ error: 'invalid_job_id' }, { status: 400 })
   }
@@ -294,7 +301,7 @@ export async function proxyAgyJobGet(jobId: string) {
     )
   }
   try {
-    const res = await fetch(`${base}/api/v1/harnesses/agy/jobs/${encodeURIComponent(jobId)}`, {
+    const res = await fetch(`${base}${upstreamPrefix}/${encodeURIComponent(jobId)}`, {
       method: 'GET',
       headers: loopEngineHeaders(),
       cache: 'no-store',

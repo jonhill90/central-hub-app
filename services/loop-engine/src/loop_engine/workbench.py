@@ -1851,7 +1851,7 @@ CREATE TABLE IF NOT EXISTS harness_workers (
 CREATE TABLE IF NOT EXISTS harness_jobs (
   job_id           TEXT PRIMARY KEY CHECK (length(job_id) BETWEEN 11 AND 67),
   job_kind         TEXT NOT NULL CHECK (job_kind IN ('chat', 'loop_step')),
-  harness          TEXT NOT NULL CHECK (harness IN ('claude-acpx', 'codex-acpx', 'gemini-acpx', 'antigravity', 'hermes', 'claude-code', 'codex')),
+  harness          TEXT NOT NULL CHECK (harness IN ('claude-acpx', 'codex-acpx', 'gemini-acpx', 'antigravity', 'hermes', 'openclaw', 'claude-code', 'codex')),
   agent_id         TEXT NOT NULL CHECK (length(agent_id) BETWEEN 1 AND 64),
   thread_id        TEXT,
   run_id           TEXT,
@@ -2143,7 +2143,7 @@ def _allow_new_harnesses(db: sqlite3.Connection) -> None:
     harness_jobs, which SQLite cannot alter; rebuild the table in a transaction preserving rows and its index."""
     row = db.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'harness_jobs'").fetchone()
     if row is None or all(
-        word in row["sql"] for word in ("'antigravity'", "'hermes'", "'claude-code'", "'codex'")
+        word in row["sql"] for word in ("'antigravity'", "'hermes'", "'openclaw'", "'claude-code'", "'codex'")
     ):
         return
     create = SQLITE_WORKBENCH_SCHEMA.split("CREATE TABLE IF NOT EXISTS harness_jobs (", 1)[1].split(");", 1)[0]

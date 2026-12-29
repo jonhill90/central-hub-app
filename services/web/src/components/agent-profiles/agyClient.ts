@@ -271,3 +271,83 @@ export async function dispatchAgyTurn(
     return { dispatched: false }
   }
 }
+
+export async function dispatchHarnessTurn(
+  harness: string,
+  prompt: string,
+  context?: Record<string, unknown>,
+  onQueued?: (jobId: string) => void,
+  fetcher: typeof fetch = fetch,
+  pollIntervalMs = 800,
+): Promise<AgyTurnResult> {
+  try {
+    const dispatchRes = await fetcher('/api/v1/harnesses/dispatch', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Central-Hub-Action': '1',
+      },
+      body: JSON.stringify({
+        harness,
+        prompt,
+        ...(context ? { context } : {}),
+      }),
+    })
+    const dispatched = (await dispatchRes.json().catch(() => null)) as {
+      dispatched?: boolean
+      job_id?: string
+      job?: { job_id?: string }
+      result_text?: string
+      error?: string
+    } | null
+    if (!dispatchRes.ok || !dispatched?.dispatched) {
+      return {
+        dispatched: false,
+        error: dispatched?.error || `HTTP ${dispatchRes.status}`,
+      }
+    }
+    if (typeof dispatched.result_text === 'string' && dispatched.result_text.trim()) {
+      return { dispatched: true, status: 'completed', reply: dispatched.result_text.trim() }
+    }
+    const jobId = dispatched.job_id || dispatched.job?.job_id
+    if (!jobId) return { dispatched: false, error: 'missing_job_id' }
+    onQueued?.(jobId)
+    const deadline = Date.now() + 60_000
+    let pollError: string | undefined
+    while (Date.now() < deadline) {
+      if (pollIntervalMs > 0) {
+        await new Promise((r) => setTimeout(r, pollIntervalMs))
+      }
+      try {
+        const pollRes = await fetcher(`/api/v1/harnesses/jobs/${encodeURIComponent(jobId)}`, {
+          cache: 'no-store',
+        })
+        if (!pollRes.ok) {
+          pollError = `poll_http_${pollRes.status}`
+          break
+        }
+        const polled = (await pollRes.json()) as {
+          status?: string
+          result_text?: string
+          error_text?: string
+          job?: { status?: string; result_text?: string; error_text?: string }
+        }
+        const st = polled.status || polled.job?.status
+        const reply = polled.result_text ?? polled.job?.result_text
+        const err = polled.error_text ?? polled.job?.error_text
+        if (st === 'completed') {
+          return { dispatched: true, status: 'completed', jobId, reply: (reply || 'Completed').trim() }
+        }
+        if (st === 'failed' || st === 'cancelled') {
+          return { dispatched: true, status: st, jobId, error: err || 'worker error' }
+        }
+      } catch {
+        pollError = 'poll_unreachable'
+        break
+      }
+    }
+    return { dispatched: true, status: 'running', jobId, ...(pollError ? { error: pollError } : {}) }
+  } catch {
+    return { dispatched: false, error: 'unreachable' }
+  }
+}

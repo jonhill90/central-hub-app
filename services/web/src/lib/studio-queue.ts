@@ -66,8 +66,14 @@ export async function pollEdit(req: Request, jobId: string) {
       ? job.claimed_by : null
     const error = status !== 'completed' && typeof job.error_text === 'string' && job.error_text
       ? scrubSecrets(job.error_text).slice(0, 300) : null
+    const baseSha = typeof result.baseSha === 'string' && /^[0-9a-f]{7,40}$/.test(result.baseSha)
+      ? result.baseSha : null
+    const diffSha256 = typeof result.diffSha256 === 'string' && /^[0-9a-f]{64}$/.test(result.diffSha256)
+      ? result.diffSha256 : null
     return reply(200, { ok: true, jobId, status, diff: scrubSecrets(result.diff ?? ''),
-      truncated: result.truncated === true, prUrl, ...(workerId ? { workerId } : {}), ...(error ? { error } : {}) })
+      truncated: result.truncated === true, prUrl,
+      ...(baseSha ? { baseSha } : {}), ...(diffSha256 ? { diffSha256 } : {}),
+      ...(workerId ? { workerId } : {}), ...(error ? { error } : {}) })
   } catch {
     return unavailable()
   }

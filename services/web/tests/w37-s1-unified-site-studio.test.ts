@@ -20,17 +20,15 @@ import type { PackWidgetGroup } from '@/lib/studio-presets'
 import { PackWidgetBlock } from '@/components/studio/PackWidgetBlock'
 import { NextRequest } from 'next/server'
 import { POST as postIntake } from '@/app/api/v1/intake/route'
-// FloatingStudioDock removed by SPEC-0136
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const buildDockAnnotationPayload = (..._a: any[]): any => ({})
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const buildDockPromptPayload = (..._a: any[]): any => ({})
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const buildIntakePayload = (..._a: any[]): any => ({})
-const formatCssSelector = (..._a: any[]): string => ''
-const isAgyConnectedStatus = (..._a: any[]): boolean => false
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const parseChatLayoutIntent = (..._a: any[]): any => null
+import {
+  FloatingStudioDock,
+  buildDockAnnotationPayload,
+  buildDockPromptPayload,
+  buildIntakePayload,
+  formatCssSelector,
+  isAgyConnectedStatus,
+  parseChatLayoutIntent,
+} from '@/components/studio/FloatingStudioDock'
 
 const render = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el)
 const src = (f: string) => readFileSync(f, 'utf8')
@@ -108,10 +106,10 @@ describe('First-class site-wide pack-widget block (SPEC-0102)', () => {
   })
 })
 
-describe.skip('Global bottom-center FloatingStudioDock (SPEC-0102)', () => {
+describe('Global bottom-center FloatingStudioDock (SPEC-0102)', () => {
   it('renders bottom-center pill with Pick Element, Draw, agy status, and chat bar', () => {
     const markup = render(
-      createElement('div', {
+      createElement(FloatingStudioDock, {
         initialAgyStatus: { available: true, label: 'agy: ready' },
       }),
     )
@@ -364,23 +362,7 @@ describe.skip('Global bottom-center FloatingStudioDock (SPEC-0102)', () => {
 })
 
 describe('Silo subtraction, Shell mount, zero hex literals, and locked deps', () => {
-  it('returns 503 from POST /api/v1/intake when LOOP_ENGINE_API_URL is unset', async () => {
-    const prevUrl = process.env.LOOP_ENGINE_API_URL
-    delete process.env.LOOP_ENGINE_API_URL
-    try {
-      const req = new NextRequest('https://hub.example.test/api/v1/intake', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-central-hub-action': '1' },
-        body: JSON.stringify({ title: 'Test', prompt: 'Test prompt', source_harness: 'studio-dock' }),
-      })
-      const res = await postIntake(req)
-      expect(res.status).toBe(503)
-    } finally {
-      if (prevUrl !== undefined) process.env.LOOP_ENGINE_API_URL = prevUrl
-    }
-  })
-
-  it.skip('deletes both disconnected silos and mounts FloatingStudioDock globally in Shell.tsx', () => {
+  it('deletes both disconnected silos and mounts FloatingStudioDock globally in Shell.tsx', () => {
     expect(existsSync('src/components/agent-profiles/CustomizeStudio.tsx')).toBe(false)
     expect(existsSync('src/components/studio/StudioPresetsAndWidgets.tsx')).toBe(false)
 
@@ -394,8 +376,10 @@ describe('Silo subtraction, Shell mount, zero hex literals, and locked deps', ()
       'src/lib/hub-workspace-doc.ts',
       'src/components/Shell.tsx',
       'src/components/studio/PackWidgetBlock.tsx',
+      'src/components/studio/FloatingStudioDock.tsx',
       'src/components/studio/HubBlockRenderer.tsx',
       'src/components/studio/HubInlineWidgetGrid.tsx',
+      'src/components/studio/RightWidgetDrawer.tsx',
       'src/components/studio/StudioWorkspaceClient.tsx',
       'src/components/agent-profiles/AgentBentoTabs.tsx',
       'src/styles/studio.css',

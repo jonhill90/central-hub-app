@@ -33,6 +33,7 @@ import type { TinkerLiveData } from '@/lib/tinker-data'
 import { HubBlockRenderer, type BlockEditCallbacks } from '@/components/studio/HubBlockRenderer'
 import { HubPageView } from '@/components/studio/HubPageView'
 import { HubInlineWidgetGrid } from '@/components/studio/HubInlineWidgetGrid'
+import { RightWidgetDrawer } from '@/components/studio/RightWidgetDrawer'
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el)
 const src = (f: string) => readFileSync(f, 'utf8')
@@ -340,7 +341,7 @@ describe('Studio widgets SSR rendering, ColumnBlockPicker & Studio ergonomics', 
     expect(addable).not.toContain('PageHeader')
   })
 
-  it.skip('renders the unified inline widget grid and right widget drawer and preserves Spec 0080/0081 hooks', () => {
+  it('renders the unified inline widget grid and right widget drawer and preserves Spec 0080/0081 hooks', () => {
     const gridHtml = html(createElement(HubInlineWidgetGrid, {
       page: { id: 'studio-overview', slug: 'studio-overview', name: 'Studio Overview', kind: 'dashboard', blocks: [] },
       liveData: LIVE_DATA,
@@ -349,9 +350,8 @@ describe('Studio widgets SSR rendering, ColumnBlockPicker & Studio ergonomics', 
     expect(gridHtml).toContain('data-testid="hub-inline-widget-grid"')
     expect(gridHtml).toContain('Add Widget')
 
-    const drawerHtml = ''
-    // RightWidgetDrawer removed by SPEC-0136
-    void drawerHtml // toContain('data-testid="right-widget-drawer"')
+    const drawerHtml = html(createElement(RightWidgetDrawer, { pageId: 'studio-overview', onClose: () => {} }))
+    expect(drawerHtml).toContain('data-testid="right-widget-drawer"')
 
     const pageServer = html(
       createElement(HubPageView, {
@@ -386,6 +386,7 @@ describe('CSS swatch scoping, zero hex literals, zero private leaks, and locked 
     'src/lib/studio-widget-helpers.ts',
     'src/components/studio/HubBlockRenderer.tsx',
     'src/components/studio/HubInlineWidgetGrid.tsx',
+    'src/components/studio/RightWidgetDrawer.tsx',
     'src/components/studio/HubWorkspaceProvider.tsx',
     'src/styles/tinker-v2.css',
   ]

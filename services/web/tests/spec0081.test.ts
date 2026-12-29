@@ -172,7 +172,7 @@ describe('Native Workspace Studio document tree & sync indicator (spec 0081)', (
     expect(findBlockById(tree, kpi.id)).toBeNull()
   })
 
-  it.skip('renders HubPageView with studio-sync badge when dashboard tabs are shown', () => {
+  it('renders HubPageView with studio-sync badge when dashboard tabs are shown', () => {
     const h = html(createElement(HubPageView, { pageId: 'studio-overview', liveData: LIVE_DATA, showDashboardTabs: true, sync: { server: true, canWrite: true } }))
     expect(h).toContain('data-testid="studio-sync"')
     expect(h).toContain('Loading from c1…')
@@ -228,7 +228,7 @@ describe('Mobile (390x844) and cross-page consistency polish', () => {
     const css = src('src/styles/tinker-v2.css')
     expect(shell).toContain('tkr-theme-desktop hidden sm:inline-flex')
     expect(shell).toContain('tkr-mobile-drawer-theme sm:hidden')
-    expect(shell).toContain('Open Studio for this page')
+    expect(shell).toContain('tkr-studio-pill')
     expect(css).toContain('.tkr-theme-desktop')
     expect(css).toContain('.tkr-mobile-drawer-theme')
   })
@@ -289,6 +289,7 @@ describe('Spec 0081 public-repo hygiene and locked runtime dependencies', () => 
     'src/components/studio/HubPageView.tsx',
     'src/components/studio/hub-icons.ts',
     'src/components/studio/HubInlineWidgetGrid.tsx',
+    'src/components/studio/RightWidgetDrawer.tsx',
     'src/components/studio/HubWorkManager.tsx',
     'src/components/studio/HubWorkspaceProvider.tsx',
     'src/lib/agent-sheet-v1.ts',

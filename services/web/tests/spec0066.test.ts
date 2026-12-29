@@ -145,7 +145,7 @@ describe('the vault graph in 3D (spec 0066)', () => {
     expect(nan).toBe(0)
   }, 60_000)
   it('/notebook opens on the 3D graph with folder chips and search, and a tab to the folders', async () => {
-    const h = html(await Notebook({ searchParams: Promise.resolve({ view: 'dashboards' }) }))
+    const h = html(await Notebook({ searchParams: Promise.resolve({}) }))
     expect(h).toContain('data-testid="notebook-graph" data-state="graph"')
     expect(h).toContain('data-nodes="6" data-edges="7"')
     expect(h).toMatch(/<nav class="nb-tabs" aria-label="Notebook views"><a class="nb-tab" aria-current="page" href="\/notebook">/)
@@ -160,7 +160,7 @@ describe('the vault graph in 3D (spec 0066)', () => {
   })
   it('with no notebook it says so, plainly, in the graph\'s place', async () => {
     delete process.env.HUB_NOTEBOOK_DIR; resetIndex()
-    const h = html(await Notebook({ searchParams: Promise.resolve({ view: 'dashboards' }) }))
+    const h = html(await Notebook({ searchParams: Promise.resolve({}) }))
     expect(h).toContain('data-testid="notebook-graph" data-state="empty"')
     expect(h).toContain('<strong>No notebook is connected.</strong> the notebook is not connected: HUB_NOTEBOOK_DIR is not set.')
     expect(html(createElement(NotebookGraph3D, { graph: { nodes: [], edges: [], folders: [], unresolved: 0, truncated: false }, reason: null }))).toContain('The notebook holds no note yet.')
@@ -240,7 +240,7 @@ describe('the Systems × Agents map (spec 0066)', () => {
 })
 
 describe('the /studio page (spec 0066 / spec 0081)', () => {
-  it.skip('the page reads the hub on the server and is pinned in the side menu (IA v7; native Studio since spec 0081)', async () => {
+  it('the page reads the hub on the server and is pinned in the side menu (IA v7; native Studio since spec 0081)', async () => {
     const h = html(await Studio({}))
     expect(h).toContain('>Dashboards</h1>')
     expect(h).toContain('data-testid="studio-sync"')
@@ -286,7 +286,7 @@ describe('the top bar\'s feedback pins (spec 0066)', () => {
     expect(pinsBrief([])).toContain('No pin yet.')
   })
   it('starts off and stays isolated (spec 0081 replaced the top-bar pin launcher with Studio + theme preset switcher)', () => {
-    expect(src('src/components/Shell.tsx')).toContain('Open Studio for this page')
+    expect(src('src/components/Shell.tsx')).toContain('onClick={launchStudioForCurrentRoute}')
     expect(src('src/components/Shell.tsx')).toContain('onClick={cycleTheme}')
   })
 })
@@ -297,7 +297,7 @@ describe('what spec 0066 took out, and its rules', () => {
   it('the orbital hologram, the orrery and the notebook\'s dot-globe are gone; /harness serves System Architecture', async () => {
     for (const f of ['src/components/HomeHero.tsx', 'src/components/HomeBrain3D.tsx', 'src/components/harness/LoopOrrery.tsx', 'src/components/NotebookOrbitCard.tsx', 'src/lib/notebook-orbit.ts']) expect(existsSync(f), f).toBe(false)
     delete process.env.LOOP_ENGINE_API_URL
-    const h = html(await Harness({ searchParams: Promise.resolve({ view: 'dashboards' }) }))
+    const h = html(await Harness({ searchParams: Promise.resolve({}) }))
     expect(h).not.toMatch(/harness-orrery|Loop orrery/)
     expect(h).not.toContain('Harness flow atlas')
     expect(h).toContain('data-testid="harness-control-plane"')

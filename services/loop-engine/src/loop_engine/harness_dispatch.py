@@ -26,6 +26,7 @@ the field, never its value.
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import re
 import secrets
@@ -350,6 +351,52 @@ def enqueue_studio(store: WorkbenchStore, body: Any) -> dict:
                                    f"Route: {route}\nSelection: {selection}\n{prompt}")
 
 
+_SENSITIVE_DIFF = re.compile(
+    r"BEGIN .*PRIVATE KEY|^diff --git .*[/ ](\.env\b|id_rsa|secrets\b|[^/ ]+\.(pem|key)\b)",
+    re.M | re.I,
+)
+
+
+def enqueue_studio_publish(store: WorkbenchStore, body: Any) -> dict:
+    allowed = ("baseSha", "diffSha256", "diff", "title", "summary", "slug", "truncated")
+    required = ("baseSha", "diffSha256", "diff", "title", "summary")
+    body = _only(body, allowed, required)
+    if body.get("truncated") is True:
+        raise WorkbenchInvalid("studio-publish rejects truncated diffs")
+    base_sha = body["baseSha"]
+    diff_sha = body["diffSha256"]
+    if not isinstance(base_sha, str) or not re.fullmatch(r"[0-9a-f]{7,40}", base_sha):
+        raise WorkbenchInvalid("baseSha is a 7 to 40 character lower-case hex sha")
+    if not isinstance(diff_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", diff_sha):
+        raise WorkbenchInvalid("diffSha256 is a 64 character lower-case hex sha256")
+    diff = body["diff"]
+    if not isinstance(diff, str) or not diff.strip() or len(diff) > 55_000 or "\x00" in diff:
+        raise WorkbenchInvalid("diff is 1 to 55000 characters with no NUL byte")
+    if hashlib.sha256(diff.encode("utf-8")).hexdigest() != diff_sha:
+        raise WorkbenchInvalid("diffSha256 does not match diff")
+    if redact(diff) != diff or _SENSITIVE_DIFF.search(diff):
+        raise WorkbenchInvalid("diff contains sensitive content")
+    title = _plain(body["title"], "title", 120)
+    summary = _plain(body["summary"], "summary", 500, low=0)
+    slug = body.get("slug")
+    if slug is not None:
+        slug = _plain(slug, "slug", 64)
+        if not re.fullmatch(r"[a-zA-Z0-9._-]+", slug):
+            raise WorkbenchInvalid("slug is letters, digits, '.', '_' or '-'")
+    context = {
+        "baseSha": base_sha,
+        "diffSha256": diff_sha,
+        "diff": diff,
+        "title": title,
+        "summary": summary,
+        "slug": slug,
+        "truncated": False,
+    }
+    return enqueue_job(store, job_kind="loop_step", harness="antigravity", agent_id="studio-publish",
+                       step_id="studio-publish", context=context,
+                       prompt_text=f"studio-publish: {title}")
+
+
 def poll(store: WorkbenchStore, body: Any) -> dict | None:
     """POST /workbench/harness/poll: the next job claimed for the worker (with its prompt), or None (204)."""
     body = _only(body, ("worker_id", "harnesses", "studio"), ("worker_id",))
@@ -369,8 +416,8 @@ def poll(store: WorkbenchStore, body: Any) -> dict | None:
             return None
         marks = ", ".join("?" for _ in runs)
         claimable = f"harness IN ({marks}) AND (status = 'queued' OR (status IN ('claimed', 'running') AND lease_expires_at < ?))"
-        studio = ("agent_id = 'studio-edit' AND step_id = 'studio-edit' AND harness = 'antigravity'"
-                  " AND job_kind = 'loop_step' AND run_id IS NULL")
+        studio = ("agent_id IN ('studio-edit', 'studio-publish') AND step_id = agent_id"
+                  " AND harness = 'antigravity' AND job_kind = 'loop_step' AND run_id IS NULL")
         claimable += f" AND ({studio})" if body.get("studio") is True else (
             " AND (step_id IS NULL OR NOT (" + studio + "))")
         params = (*runs, store._param(now))

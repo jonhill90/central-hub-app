@@ -1196,6 +1196,23 @@ def make_handler(
                 except PackTelemetryError as exc:
                     raise _Refused(400, str(exc)) from None
                 return self._send(200, receipt)
+            if parts == ["workbench", "studio", "publish"]:
+                if method != "POST":
+                    raise _Refused(405, "method not allowed")
+                if expected is None or self._worker_only or self._mcp_only:
+                    raise _Refused(403, "API authentication required")
+                if workbench_factory is None:
+                    raise _Refused(503, WORKBENCH_OFF)
+                if url.query:
+                    raise _Refused(400, "POST /workbench/studio/publish takes no query")
+                try:
+                    check_change_actor(self.headers.get(ACTOR_HEADER))
+                except WorkbenchInvalid:
+                    raise _Refused(400, f"{ACTOR_HEADER} is 1 to 128 letters, digits, '.', '_', ':', '@' or '-'") from None
+                body = self._body(WORKBENCH_MAX_BODY)
+                with contextlib.closing(workbench_factory()) as store:
+                    from .harness_dispatch import enqueue_studio_publish
+                    return self._send(202, {"job": enqueue_studio_publish(store, body)})
             if parts[:2] == ["workbench", "harness"]:
                 return self._harness(method, parts[2:], url.query)
             if parts == ["api", "v1", "packs", "telemetry"]:

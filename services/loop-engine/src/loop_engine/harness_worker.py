@@ -25,6 +25,7 @@ and the outcome, never the prompt, the result or the token.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import http.client
 import ipaddress
 import json
@@ -353,17 +354,120 @@ class HarnessWorker:
         except (OSError, subprocess.SubprocessError):
             pass
         size = min(len(clean), 55000)
+        diff_sha = hashlib.sha256(clean.encode("utf-8")).hexdigest()
         while True:
-            result = json.dumps({"diff": clean[:size], "truncated": size < len(clean), "prUrl": link})
+            result = json.dumps({
+                "diff": clean[:size],
+                "truncated": size < len(clean),
+                "prUrl": link,
+                "baseSha": base,
+                "diffSha256": diff_sha,
+            })
             if len(result) <= RESULT_MAX:
                 return result
             size //= 2
 
+    def _studio_reset(self, base: str) -> None:
+        try:
+            subprocess.run(["git", "reset", "--hard", base], cwd=self.workdir, check=False,
+                           timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["git", "clean", "-fd"], cwd=self.workdir, check=False,
+                           timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    def _studio_publish(self, job: dict, lost: threading.Event) -> tuple[str, str | None, str | None]:
+        context = job.get("context") if isinstance(job.get("context"), dict) else {}
+        base_sha = context.get("baseSha")
+        diff_sha = context.get("diffSha256")
+        diff = context.get("diff")
+        title = context.get("title")
+        summary = context.get("summary")
+        slug = context.get("slug")
+        if context.get("truncated") is True:
+            return "failed", None, "Studio publish rejects truncated diffs"
+        if not isinstance(diff, str) or not diff.strip():
+            return "failed", None, "Studio publish requires a non-empty diff"
+        if not isinstance(base_sha, str) or not re.fullmatch(r"[0-9a-f]{7,40}", base_sha):
+            return "failed", None, "Studio publish requires a valid baseSha"
+        if not isinstance(diff_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", diff_sha):
+            return "failed", None, "Studio publish requires a valid diffSha256"
+        if hashlib.sha256(diff.encode("utf-8")).hexdigest() != diff_sha:
+            return "failed", None, "Studio publish diffSha256 mismatch"
+        if scrub_text(redact(diff)) != diff:
+            return "failed", None, "Studio publish diff failed secret scrubbing"
+        if re.search(r"BEGIN .*PRIVATE KEY|^diff --git .*[/ ](\.env\b|id_rsa|secrets\b|[^/ ]+\.(pem|key)\b)",
+                     diff, re.M | re.I):
+            return "failed", None, "Studio publish rejected sensitive diff"
+        if not isinstance(title, str) or not title.strip() or len(title) > 120:
+            return "failed", None, "Studio publish requires a title up to 120 chars"
+        if not isinstance(summary, str) or len(summary) > 500:
+            return "failed", None, "Studio publish requires a summary up to 500 chars"
+        raw_slug = slug if isinstance(slug, str) and slug.strip() else "variant"
+        safe_slug = re.sub(r"[^a-z0-9-]+", "-", raw_slug.lower()).strip("-")[:40] or "variant"
+        branch = f"studio/{safe_slug}-{diff_sha[:8]}"
+        if lost.is_set():
+            return "failed", None, "Studio publish cancelled"
+        try:
+            self._studio_base()
+            orig_branch = self._studio_git("branch", "--show-current").strip()
+            orig_head = self._studio_git("rev-parse", "HEAD").strip()
+            subprocess.run(["git", "cat-file", "-e", f"{base_sha}^{{commit}}"], cwd=self.workdir, check=True,
+                           timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return "failed", None, "Studio publish requires a clean feature worktree and valid baseSha"
+        try:
+            subprocess.run(["git", "checkout", "-B", branch, base_sha], cwd=self.workdir, check=True,
+                           timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["git", "apply", "--check", "-"], input=diff, text=True, cwd=self.workdir, check=True,
+                           timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["git", "apply", "-"], input=diff, text=True, cwd=self.workdir, check=True,
+                           timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["git", "add", "-A"], cwd=self.workdir, check=True,
+                           timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            commit_msg = f"{title.strip()}\n\nAuthor-Lane: studio-publish"
+            subprocess.run(["git", "commit", "-m", commit_msg], cwd=self.workdir, check=True,
+                           timeout=15, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["git", "push", "-u", "origin", branch], cwd=self.workdir, check=True,
+                           timeout=60, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            pr_body = (f"{summary.strip()}\n\n"
+                       f"- Base SHA: `{base_sha}`\n"
+                       f"- Diff SHA-256: `{diff_sha}`\n"
+                       f"- Lane: `studio-publish`\n")
+            pr_url = subprocess.check_output(
+                ["gh", "pr", "create", "--draft", "--title", title.strip(), "--body", pr_body],
+                cwd=self.workdir, timeout=30, text=True, stderr=subprocess.DEVNULL,
+            ).strip()
+            if not re.fullmatch(r"https://github\.com/jonhill90/central-hub-app/pull/[1-9][0-9]*", pr_url):
+                return "failed", None, "Studio publish returned an invalid PR URL"
+            return "completed", json.dumps({
+                "prUrl": pr_url,
+                "branch": branch,
+                "baseSha": base_sha,
+                "diffSha256": diff_sha,
+            }), None
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return "failed", None, "Studio publish failed"
+        finally:
+            self._studio_reset(orig_head)
+            try:
+                subprocess.run(["git", "checkout", orig_branch], cwd=self.workdir, check=False,
+                               timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.run(["git", "branch", "-D", branch], cwd=self.workdir, check=False,
+                               timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except (OSError, subprocess.SubprocessError):
+                pass
+
     def _execute(self, job: dict, lost: threading.Event) -> tuple[str, str | None, str | None]:
         is_edit = (job.get("agent_id") == "studio-edit" and job.get("step_id") == "studio-edit"
                    and job.get("job_kind") == "loop_step" and job.get("run_id") is None)
-        if self.studio != is_edit or (is_edit and job["harness"] != "antigravity"):
+        is_publish = (job.get("agent_id") == "studio-publish" and job.get("step_id") == "studio-publish"
+                      and job.get("job_kind") == "loop_step" and job.get("run_id") is None)
+        is_studio_job = is_edit or is_publish
+        if self.studio != is_studio_job or (is_studio_job and job["harness"] != "antigravity"):
             return "failed", None, "wrong worker scope"
+        if is_publish:
+            return self._studio_publish(job, lost)
         prompt = job.get("prompt_text") or ""
         context = job.get("context") if isinstance(job.get("context"), dict) else {}
         model_hint = context.get("model_hint") if isinstance(context.get("model_hint"), str) else None
@@ -373,6 +477,7 @@ class HarnessWorker:
             argv, stdin_text = build_harness_invocation(self.template, job["harness"], prompt, model_hint=model_hint)
         except WorkerError as exc:
             return "failed", None, str(exc)
+        base: str | None = None
         try:
             safe_cwd = validate_cwd(self.workdir)
             env = None
@@ -389,29 +494,33 @@ class HarnessWorker:
         with self._child_lock:
             self._child = child
         try:
-            out, err = child.communicate(stdin_text, timeout=self.job_timeout)
-        except subprocess.TimeoutExpired:
-            self._stop_child()
-            child.communicate()
-            return "failed", None, f"the harness ran past its {int(self.job_timeout)} second timeout"
-        finally:
-            with self._child_lock:
-                self._child = None
-        if self.stopping.is_set() and child.returncode != 0:
-            return "failed", None, "the worker was stopped while the harness ran"
-        if is_edit:
-            if child.returncode or lost.is_set():
-                return "failed", None, "Studio edit failed"
             try:
-                return "completed", self._studio_result(base), None
-            except (OSError, ValueError, subprocess.SubprocessError):
-                return "failed", None, "Studio could not produce a safe tracked diff"
-        if child.returncode != 0 or not out.strip():
-            tail = scrub_text(redact((err or "").strip()))[-ERROR_MAX + 60:]
-            why = f"exit code {child.returncode}" if child.returncode != 0 else "no output"
-            return "failed", None, f"the harness failed ({why})" + (f": {tail}" if tail else "")
-        cleaned_out = extract_stream_json_text(out) if job.get("harness") == "antigravity" else out.strip()
-        return "completed", scrub_text(redact(cleaned_out))[:RESULT_MAX], None
+                out, err = child.communicate(stdin_text, timeout=self.job_timeout)
+            except subprocess.TimeoutExpired:
+                self._stop_child()
+                child.communicate()
+                return "failed", None, f"the harness ran past its {int(self.job_timeout)} second timeout"
+            finally:
+                with self._child_lock:
+                    self._child = None
+            if self.stopping.is_set() and child.returncode != 0:
+                return "failed", None, "the worker was stopped while the harness ran"
+            if is_edit:
+                if child.returncode or lost.is_set():
+                    return "failed", None, "Studio edit failed"
+                try:
+                    return "completed", self._studio_result(base), None  # type: ignore[arg-type]
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    return "failed", None, "Studio could not produce a safe tracked diff"
+            if child.returncode != 0 or not out.strip():
+                tail = scrub_text(redact((err or "").strip()))[-ERROR_MAX + 60:]
+                why = f"exit code {child.returncode}" if child.returncode != 0 else "no output"
+                return "failed", None, f"the harness failed ({why})" + (f": {tail}" if tail else "")
+            cleaned_out = extract_stream_json_text(out) if job.get("harness") == "antigravity" else out.strip()
+            return "completed", scrub_text(redact(cleaned_out))[:RESULT_MAX], None
+        finally:
+            if is_edit and base is not None:
+                self._studio_reset(base)
 
     def _heartbeat(self, job_id: str, lease_seconds: Any, lost: threading.Event, done: threading.Event) -> None:
         every = max(1.0, float(lease_seconds if isinstance(lease_seconds, (int, float)) else 120) / 4)

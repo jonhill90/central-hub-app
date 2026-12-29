@@ -142,7 +142,6 @@ describe('W43 hygiene & zero hex literals', () => {
     'src/components/control/NowStrip.tsx',
     'src/components/control/SignalFirstHome.tsx',
     'src/components/Shell.tsx',
-    'src/components/studio/FloatingStudioDock.tsx',
     'src/components/studio/HubPageView.tsx',
     'src/components/studio/LiveFeatureWidgets.tsx',
     'src/styles/workspace-v2.css',

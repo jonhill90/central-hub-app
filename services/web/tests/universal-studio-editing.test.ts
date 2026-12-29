@@ -233,7 +233,7 @@ describe('Studio opens on the current route, never silently on Home', () => {
 
   it('Shell launches Studio through ensureRoutePageDoc for non-native routes', () => {
     expect(shellSrc).toContain('ensureRoutePageDoc(doc, path)')
-    expect(shellSrc).toContain('openStudioDock(page.id)')
+    expect(shellSrc).toContain('/studio?page=')
     expect(shellSrc).toContain('resolveStudioPageIdForPath(path, doc, studioPageId)')
     expect(shellSrc).not.toContain("openStudio('home')")
   })

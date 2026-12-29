@@ -146,7 +146,7 @@ def build_harness_invocation(
             argv.extend(["--model", safe_model])
         return argv, prompt
     if harness == "openclaw":
-        argv = ["openclaw", "agent", "--agent", "main", "--message-file", "-"]
+        argv = ["openclaw", "agent", "exec", "--message-file", "-", "--no-auth-env-only"]
         if safe_model:
             argv.extend(["--model", safe_model])
         return argv, prompt

@@ -26,7 +26,7 @@ def test_openclaw_and_hermes_in_worker_harnesses_and_safe_invocation() -> None:
         "Check status",
         model_hint="open-model-1",
     )
-    assert argv == ["openclaw", "agent", "--agent", "main", "--message-file", "-", "--model", "open-model-1"]
+    assert argv == ["openclaw", "agent", "exec", "--message-file", "-", "--no-auth-env-only", "--model", "open-model-1"]
     assert stdin_text == "Check status"
 
     # Malicious flag-like model hints must be ignored.
@@ -36,7 +36,34 @@ def test_openclaw_and_hermes_in_worker_harnesses_and_safe_invocation() -> None:
         "Hello",
         model_hint="--danger",
     )
-    assert argv2 == ["openclaw", "agent", "--agent", "main", "--message-file", "-"]
+    assert argv2 == ["openclaw", "agent", "exec", "--message-file", "-", "--no-auth-env-only"]
+
+    # Two interleaved OpenClaw turns must invoke headless isolated agent exec with no shared main session.
+    t1_argv, t1_stdin = harness_worker.build_harness_invocation(
+        harness_worker.DEFAULT_TEMPLATE,
+        "openclaw",
+        "thread-alpha secret-1",
+    )
+    t2_argv, t2_stdin = harness_worker.build_harness_invocation(
+        harness_worker.DEFAULT_TEMPLATE,
+        "openclaw",
+        "thread-beta secret-2",
+        model_hint="open-model-2",
+    )
+    t1_followup_argv, t1_followup_stdin = harness_worker.build_harness_invocation(
+        harness_worker.DEFAULT_TEMPLATE,
+        "openclaw",
+        "thread-alpha followup",
+    )
+    for call_argv in (t1_argv, t2_argv, t1_followup_argv):
+        assert call_argv[:5] == ["openclaw", "agent", "exec", "--message-file", "-"]
+        assert "--no-auth-env-only" in call_argv
+        assert "--agent" not in call_argv
+        assert "main" not in call_argv
+    assert t1_stdin == "thread-alpha secret-1"
+    assert t2_stdin == "thread-beta secret-2"
+    assert t1_followup_stdin == "thread-alpha followup"
+    assert t1_argv is not t2_argv
 
     # Hermes reads stdin safely via --query-file - --oneshot -Q (bare -q rejects empty arg).
     h_argv, h_stdin = harness_worker.build_harness_invocation(

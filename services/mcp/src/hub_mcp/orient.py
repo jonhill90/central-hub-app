@@ -429,9 +429,33 @@ def preferences_active_section() -> dict | list | str | None:
         except Exception:  # noqa: BLE001 - optional section never fails hub_orient
             answer = {}
         if answer.get("ok") is True and isinstance(answer.get("result"), dict):
-            raw = answer["result"].get("preferences")
+            res = answer["result"]
+            raw = res.get("preferences")
             if raw is None:
-                raw = answer["result"]
+                is_empty_store = (
+                    res.get("total") == 0
+                    and not res.get("likes")
+                    and not res.get("dislikes")
+                    and not res.get("active_constraints")
+                )
+                if is_empty_store:
+                    try:
+                        rules = loop_control._control(
+                            lambda: None,
+                            lambda: ("/workbench/operator-rules", None),
+                            admin=False,
+                        )
+                    except Exception:  # noqa: BLE001
+                        rules = {}
+                    if rules.get("ok") is True and isinstance(rules.get("result"), dict):
+                        digest = rules["result"].get("digest")
+                        if isinstance(digest, str) and digest.strip():
+                            raw = digest.strip()
+                if raw is None:
+                    raw = res
+            if isinstance(raw, str):
+                encoded = raw.encode("utf-8")
+                return raw if len(encoded) <= PREFERENCES_MAX_BYTES else encoded[:PREFERENCES_MAX_BYTES].decode("utf-8", errors="ignore")
             encoded = json.dumps(raw, separators=(",", ":")).encode("utf-8")
             if len(encoded) <= PREFERENCES_MAX_BYTES:
                 return raw

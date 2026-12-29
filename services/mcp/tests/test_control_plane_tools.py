@@ -88,6 +88,49 @@ def test_validation_errors(monkeypatch):
         control_plane.decision_cards_list(limit=999)
 
 
+def test_preferences_list_falls_back_to_operator_rules_when_empty(monkeypatch):
+    seen: list[str] = []
+
+    def fake_control(check, path_and_body, admin=True):
+        check()
+        path, _ = path_and_body()
+        seen.append(path)
+        if path == "/api/v1/preferences":
+            return {
+                "available": True,
+                "ok": True,
+                "status": 200,
+                "result": {
+                    "likes": [],
+                    "dislikes": [],
+                    "active_constraints": [],
+                    "retired_constraints": [],
+                    "compiled_slice": "# Operator Preferences & Active Constraints",
+                    "compiled_slice_bytes": 43,
+                    "total": 0,
+                    "source": "postgres",
+                },
+            }
+        return {
+            "available": True,
+            "ok": True,
+            "status": 200,
+            "result": {
+                "data_only": True,
+                "digest": "Ship live fixes\nLead with a table",
+                "checks": [{"id": "g1", "rule_key": "no_promises", "regex_check": "(?i)promise"}],
+            },
+        }
+
+    monkeypatch.setattr(loop_control, "_control", fake_control)
+    res = control_plane.preferences_list()
+    assert seen == ["/api/v1/preferences", "/workbench/operator-rules"]
+    assert res["result"]["source"] == "operator_rules"
+    assert res["result"]["total"] == 2
+    assert "Lead with a table" in res["result"]["compiled_slice"]
+    assert res["result"]["operator_rules"]["checks"][0]["rule_key"] == "no_promises"
+
+
 def test_register_control_plane_tools():
     registered: list[str] = []
 

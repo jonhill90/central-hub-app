@@ -282,19 +282,63 @@ export async function proxyAgyPostConversation(req: Request) {
   }
 }
 
-export async function proxyAgyJobGet(jobId: string) {
+export async function proxyAgyJobGet(jobId: string, req?: Request) {
+  return proxyHarnessJobGet(jobId, '/api/v1/harnesses/agy/jobs', req)
+}
+
+export async function proxyHarnessJobGet(
+  jobId: string,
+  upstreamPrefix = '/api/v1/harnesses/jobs',
+  req?: Request,
+) {
+  const env = process.env
+  try {
+    if (req) {
+      const authCfg = loadConfig(env)
+      let isLoopbackHost = false
+      try {
+        const host = new URL(req.url).hostname.toLowerCase()
+        isLoopbackHost = host === '127.0.0.1' || host === 'localhost' || host === '::1'
+      } catch {
+        isLoopbackHost = false
+      }
+      const explicitLocalNoAuth =
+        env.HUB_AUTH_MODE?.trim() === 'loopback-none' || env.HUB_AUTH?.trim() === 'off'
+      const isLoopbackNone = explicitLocalNoAuth && authCfg.mode === 'off' && isLoopbackHost
+      if (!isLoopbackNone) {
+        const session = sessionFrom(cookieValue(req.headers, SESSION_COOKIE), env)
+        if (!session) {
+          throw new Refused(401, 'sign_in_required')
+        }
+        if (!isAdmin(session, env)) {
+          throw new Refused(403, 'forbidden_admin_required')
+        }
+      }
+    }
+  } catch (e) {
+    if (e instanceof Refused) {
+      return NextResponse.json(
+        { error: e.detail ?? REASONS[e.reason], reason: e.reason },
+        { status: e.status, headers: { 'cache-control': 'no-store' } },
+      )
+    }
+    return NextResponse.json(
+      { error: 'auth_check_failed' },
+      { status: 500, headers: { 'cache-control': 'no-store' } },
+    )
+  }
   if (!AGY_JOB_ID_RE.test(jobId)) {
-    return NextResponse.json({ error: 'invalid_job_id' }, { status: 400 })
+    return NextResponse.json({ error: 'invalid_job_id' }, { status: 400, headers: { 'cache-control': 'no-store' } })
   }
   const base = resolveLoopEngineBase()
   if (!base) {
     return NextResponse.json(
       { ok: false, status: 'not_connected', reason: 'loop_control_not_configured' },
-      { status: 503 },
+      { status: 503, headers: { 'cache-control': 'no-store' } },
     )
   }
   try {
-    const res = await fetch(`${base}/api/v1/harnesses/agy/jobs/${encodeURIComponent(jobId)}`, {
+    const res = await fetch(`${base}${upstreamPrefix}/${encodeURIComponent(jobId)}`, {
       method: 'GET',
       headers: loopEngineHeaders(),
       cache: 'no-store',
@@ -304,17 +348,17 @@ export async function proxyAgyJobGet(jobId: string) {
     const text = await res.text()
     try {
       const raw = JSON.parse(text) as unknown
-      return NextResponse.json(raw, { status: res.status })
+      return NextResponse.json(raw, { status: res.status, headers: { 'cache-control': 'no-store' } })
     } catch {
       return NextResponse.json(
         { ok: false, status: 'not_connected', reason: `upstream_${res.status}` },
-        { status: 502 },
+        { status: 502, headers: { 'cache-control': 'no-store' } },
       )
     }
   } catch {
     return NextResponse.json(
       { ok: false, status: 'not_connected', reason: 'loop_api_unreachable' },
-      { status: 503 },
+      { status: 503, headers: { 'cache-control': 'no-store' } },
     )
   }
 }

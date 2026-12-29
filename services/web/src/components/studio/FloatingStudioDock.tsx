@@ -49,7 +49,7 @@ import {
 import type { PackWidgetGroup } from '@/lib/studio-presets'
 import { usePackWidgetsCatalog } from './PackWidgetBlock'
 import { useHubWorkspace } from './HubWorkspaceProvider'
-import { dispatchAgyTurn } from '@/components/agent-profiles/agyClient'
+import { dispatchAgyTurn, dispatchHarnessTurn } from '@/components/agent-profiles/agyClient'
 import { PREFERENCES_UPDATED_EVENT } from '@/components/control/TasteConstraintDeck'
 import { DevMockToggle } from '@/components/control/DevMockContext'
 import { ACTIVE_JOB_STATUSES, StudioEditJobPanel, type StudioEditJob } from './StudioEditJobPanel'
@@ -1097,35 +1097,36 @@ export function FloatingStudioDock({
       return
     }
 
-    // Live multi-harness dispatch when Hermes or OpenClaw is explicitly selected
+    // Live multi-harness dispatch when Hermes or OpenClaw is explicitly selected:
+    // enqueue via POST /api/v1/harnesses/dispatch and poll /api/v1/harnesses/jobs/:jobId for the live reply.
     if (selectedHarness !== 'antigravity') {
       const target = harnesses.find((h) => h.id === selectedHarness)
       if (target?.available) {
-        try {
-          const res = await fetch('/api/v1/harnesses/dispatch', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Central-Hub-Action': '1',
-            },
-            body: JSON.stringify({
-              harness: selectedHarness,
-              prompt: payload.prompt,
-              context: {
-                route_path: payload.routePath,
-                page_id: payload.pageId,
-              },
-            }),
-          })
-          const json = (await res.json().catch(() => null)) as { dispatched?: boolean; job?: { job_id?: string }; error?: string } | null
-          if (res.ok && json?.dispatched) {
-            setNotice(`Dispatched to ${target.label}${json.job?.job_id ? ` (${json.job.job_id})` : ''}`)
-            setPrompt('')
+        const submittedPrompt = payload.prompt
+        const turn = await dispatchHarnessTurn(
+          selectedHarness,
+          submittedPrompt,
+          {
+            route_path: payload.routePath,
+            page_id: payload.pageId,
+          },
+          (jobId) => {
+            setNotice(`Waiting for live ${target.label} reply (${jobId})…`)
+          },
+        )
+        if (turn.dispatched) {
+          if (turn.status === 'completed') {
+            setNotice(`${target.label} reply: ${(turn.reply || 'Completed').slice(0, 240)}`)
+            setPrompt((cur) => (cur.trim() === submittedPrompt ? '' : cur))
+          } else if (turn.status === 'failed' || turn.status === 'cancelled') {
+            setNotice(`${target.label} ${turn.status}: ${(turn.error || 'worker error').slice(0, 180)}`)
+          } else if (turn.error) {
+            setNotice(`${target.label} job ${turn.jobId} queued, but status polling failed (${turn.error}).`)
           } else {
-            setNotice(`${target.label} unavailable: ${json?.error || `HTTP ${res.status}`}`)
+            setNotice(`${target.label} job ${turn.jobId} still running — check Harness status.`)
           }
-        } catch {
-          setNotice(`${target.label} dispatch unreachable.`)
+        } else {
+          setNotice(`${target.label} unavailable: ${turn.error || 'dispatch failed'}`)
         }
         setBusy(false)
         return

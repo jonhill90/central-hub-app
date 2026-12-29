@@ -17,15 +17,16 @@ from loop_engine.wave_spans import (
 from loop_engine.workbench import SqliteWorkbenchStore, WorkbenchInvalid
 
 
-def test_openclaw_in_worker_harnesses_and_safe_invocation() -> None:
+def test_openclaw_and_hermes_in_worker_harnesses_and_safe_invocation() -> None:
     assert "openclaw" in harness_worker.HARNESSES
+    assert "hermes" in harness_worker.HARNESSES
     argv, stdin_text = harness_worker.build_harness_invocation(
         harness_worker.DEFAULT_TEMPLATE,
         "openclaw",
         "Check status",
         model_hint="open-model-1",
     )
-    assert argv == ["openclaw", "agent", "--stdin", "--model", "open-model-1"]
+    assert argv == ["openclaw", "agent", "--agent", "main", "--message-file", "-", "--model", "open-model-1"]
     assert stdin_text == "Check status"
 
     # Malicious flag-like model hints must be ignored.
@@ -35,7 +36,25 @@ def test_openclaw_in_worker_harnesses_and_safe_invocation() -> None:
         "Hello",
         model_hint="--danger",
     )
-    assert argv2 == ["openclaw", "agent", "--stdin"]
+    assert argv2 == ["openclaw", "agent", "--agent", "main", "--message-file", "-"]
+
+    # Hermes reads stdin safely via --query-file - --oneshot -Q (bare -q rejects empty arg).
+    h_argv, h_stdin = harness_worker.build_harness_invocation(
+        harness_worker.DEFAULT_TEMPLATE,
+        "hermes",
+        "Run health check",
+        model_hint="deepseek-v4",
+    )
+    assert h_argv == ["hermes", "chat", "--query-file", "-", "--oneshot", "-Q", "--model", "deepseek-v4"]
+    assert h_stdin == "Run health check"
+
+    h_argv2, _ = harness_worker.build_harness_invocation(
+        harness_worker.DEFAULT_TEMPLATE,
+        "hermes",
+        "Hello",
+        model_hint="--bad",
+    )
+    assert h_argv2 == ["hermes", "chat", "--query-file", "-", "--oneshot", "-Q"]
 
 
 def test_unified_harnesses_status_honest_offline_and_online(tmp_path) -> None:
@@ -107,6 +126,24 @@ def test_dispatch_harness_turn_refuses_offline_and_enqueues_online(tmp_path) -> 
         assert res["workers_online"] == 1
         assert res["job"]["status"] == "queued"
         assert "prompt_text" not in res["job"]
+
+        # OpenClaw must also pass the SQLite harness_jobs CHECK constraint and enqueue cleanly.
+        harness_dispatch.register_worker(
+            store,
+            {
+                "worker_id": "worker-openclaw-1",
+                "host_label": "agent-box",
+                "harnesses": ["openclaw"],
+                "status": "online",
+            },
+        )
+        oc_res = harness_dispatch.dispatch_harness_turn(
+            store,
+            {"harness": "openclaw", "prompt": "check gateway", "context": {"route_path": "/studio"}},
+        )
+        assert oc_res["dispatched"] is True
+        assert oc_res["harness"] == "openclaw"
+        assert oc_res["job"]["status"] == "queued"
     finally:
         store.close()
 

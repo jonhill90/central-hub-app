@@ -1578,6 +1578,27 @@ def make_handler(
                 except HarnessRefused as exc:
                     return self._send(exc.status, {"error": exc.message, "code": exc.code})
                 return self._send(202, result)
+            if len(parts) == 5 and parts[:4] == ["api", "v1", "harnesses", "jobs"]:
+                if method != "GET":
+                    raise _Refused(405, "method not allowed")
+                if url.query:
+                    raise _Refused(400, "GET /api/v1/harnesses/jobs/* takes no query")
+                if workbench_factory is None:
+                    raise _Refused(503, WORKBENCH_OFF)
+                job_id = check_job_id(urllib.parse.unquote(parts[4]))
+                with contextlib.closing(workbench_factory()) as wb_store:
+                    job = get_job(wb_store, job_id)
+                return self._send(200, {
+                    "job_id": job["job_id"],
+                    "status": job["status"],
+                    "harness": job["harness"],
+                    "result_text": job["result_text"],
+                    "error_text": job["error_text"],
+                    "duration_ms": job["duration_ms"],
+                    "claimed_by": job["claimed_by"],
+                    "updated_at": job["updated_at"],
+                    "completed_at": job["completed_at"],
+                })
             if parts[:4] == ["api", "v1", "harnesses", "agy"]:
                 if len(parts) == 5 and parts[4] == "status":
                     if method != "GET":

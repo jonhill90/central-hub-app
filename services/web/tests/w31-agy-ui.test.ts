@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { proxyAgyGet, proxyAgyPostConversation, proxyPromptCompile, sanitizeAgyStatus } from '@/lib/agy-proxy'
+import { proxyAgyGet, proxyAgyPostConversation, proxyHarnessJobGet, proxyPromptCompile, sanitizeAgyStatus } from '@/lib/agy-proxy'
 import {
   AGY_CONVERSATIONS_OFFLINE,
   AGY_STATUS_OFFLINE,
   agyBadgeLabel,
   compilePromptWithApi,
+  dispatchHarnessTurn,
   fetchAgyConversations,
   fetchAgyStatus,
 } from '@/components/agent-profiles/agyClient'
@@ -289,6 +290,69 @@ describe('W31-S3 in-app agy client and graceful fallback', () => {
       const res = await proxyAgyGet('/api/v1/harnesses/agy/status', { ...AGY_STATUS_OFFLINE })
       expect(res.status).toBe(200)
       expect(((await res.json()) as { reason?: string }).reason).toBe('loop_control_not_configured')
+      expect(fetchSpy).not.toHaveBeenCalled()
+    })
+
+    it('dispatches Hermes/OpenClaw via /api/v1/harnesses/dispatch and polls /api/v1/harnesses/jobs/:jobId for live reply', async () => {
+      const seenUrls: string[] = []
+      const queuedIds: string[] = []
+      let pollCount = 0
+      const fakeFetch: typeof fetch = async (input) => {
+        const url = String(input)
+        seenUrls.push(url)
+        if (url === '/api/v1/harnesses/dispatch') {
+          return new Response(
+            JSON.stringify({ dispatched: true, harness: 'openclaw', job: { job_id: 'hj-openclaw01', status: 'queued' } }),
+            { status: 202 },
+          )
+        }
+        if (url === '/api/v1/harnesses/jobs/hj-openclaw01') {
+          pollCount += 1
+          if (pollCount === 1) {
+            return new Response(JSON.stringify({ job_id: 'hj-openclaw01', status: 'running' }), { status: 200 })
+          }
+          return new Response(
+            JSON.stringify({ job_id: 'hj-openclaw01', status: 'completed', result_text: 'OpenClaw gateway healthy' }),
+            { status: 200 },
+          )
+        }
+        return new Response('not found', { status: 404 })
+      }
+
+      const result = await dispatchHarnessTurn(
+        'openclaw',
+        'check gateway',
+        { route_path: '/studio' },
+        (jobId) => queuedIds.push(jobId),
+        fakeFetch,
+        0,
+      )
+      expect(result).toEqual({
+        dispatched: true,
+        status: 'completed',
+        jobId: 'hj-openclaw01',
+        reply: 'OpenClaw gateway healthy',
+      })
+      expect(queuedIds).toEqual(['hj-openclaw01'])
+      expect(seenUrls).toEqual([
+        '/api/v1/harnesses/dispatch',
+        '/api/v1/harnesses/jobs/hj-openclaw01',
+        '/api/v1/harnesses/jobs/hj-openclaw01',
+      ])
+    })
+
+    it('rejects unauthenticated GET /api/v1/harnesses/jobs/:jobId with 401 sign_in_required', async () => {
+      process.env.LOOP_ENGINE_API_URL = 'http://127.0.0.1:8080'
+      const fetchSpy = vi.fn()
+      vi.stubGlobal('fetch', fetchSpy)
+
+      const unauthRes = await proxyHarnessJobGet(
+        'hj-openclaw01',
+        '/api/v1/harnesses/jobs',
+        new Request('http://127.0.0.1:3000/api/v1/harnesses/jobs/hj-openclaw01', { method: 'GET' }),
+      )
+      expect(unauthRes.status).toBe(401)
+      expect(((await unauthRes.json()) as { reason?: string }).reason).toBe('sign_in_required')
       expect(fetchSpy).not.toHaveBeenCalled()
     })
   })

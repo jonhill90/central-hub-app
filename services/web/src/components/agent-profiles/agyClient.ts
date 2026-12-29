@@ -221,6 +221,7 @@ export async function dispatchAgyTurn(
   prompt: string,
   onQueued?: (jobId: string) => void,
   fetcher: typeof fetch = fetch,
+  pollIntervalMs = 800,
 ): Promise<AgyTurnResult> {
   try {
     const dispatchRes = await fetcher('/api/v1/harnesses/agy/conversations', {
@@ -244,34 +245,48 @@ export async function dispatchAgyTurn(
     if (!jobId) return { dispatched: false }
     onQueued?.(jobId)
     const deadline = Date.now() + 60_000
+    let pollError: string | undefined
     while (Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 800))
-      const pollRes = await fetcher(`/api/v1/harnesses/agy/jobs/${encodeURIComponent(jobId)}`, {
-        cache: 'no-store',
-      })
-      if (!pollRes.ok) break
-      const polled = (await pollRes.json()) as {
-        status?: string
-        result_text?: string
-        error_text?: string
-        job?: { status?: string; result_text?: string; error_text?: string }
+      if (pollIntervalMs > 0) {
+        await new Promise((r) => setTimeout(r, pollIntervalMs))
       }
-      const st = polled.status || polled.job?.status
-      const reply = polled.result_text ?? polled.job?.result_text
-      const err = polled.error_text ?? polled.job?.error_text
-      if (st === 'completed') {
-        const trimmed = typeof reply === 'string' ? reply.trim() : ''
-        if (!trimmed) {
-          return { dispatched: true, status: 'failed', jobId, error: 'empty_reply' }
+      try {
+        const pollRes = await fetcher(`/api/v1/harnesses/agy/jobs/${encodeURIComponent(jobId)}`, {
+          cache: 'no-store',
+        })
+        if (!pollRes.ok) {
+          pollError = `poll_http_${pollRes.status}`
+          break
         }
-        return { dispatched: true, status: 'completed', jobId, reply: trimmed }
+        const polled = (await pollRes.json()) as {
+          status?: string
+          result_text?: string
+          error_text?: string
+          job?: { status?: string; result_text?: string; error_text?: string }
+        }
+        const st = polled.status || polled.job?.status
+        const reply = polled.result_text ?? polled.job?.result_text
+        const err = polled.error_text ?? polled.job?.error_text
+        if (st === 'completed') {
+          const trimmed = typeof reply === 'string' ? reply.trim() : ''
+          if (!trimmed) {
+            return { dispatched: true, status: 'failed', jobId, error: 'empty_reply' }
+          }
+          return { dispatched: true, status: 'completed', jobId, reply: trimmed }
+        }
+        if (st === 'failed' || st === 'cancelled') {
+          return { dispatched: true, status: st, jobId, error: err || 'worker error' }
+        }
+        if (st === 'expired') {
+          return { dispatched: true, status: 'failed', jobId, error: err || 'job_expired' }
+        }
+      } catch {
+        pollError = 'poll_unreachable'
+        break
       }
-      if (st === 'failed' || st === 'cancelled') {
-        return { dispatched: true, status: st, jobId, error: err || 'worker error' }
-      }
-      if (st === 'expired') {
-        return { dispatched: true, status: 'failed', jobId, error: err || 'job_expired' }
-      }
+    }
+    if (pollError) {
+      return { dispatched: true, status: 'failed', jobId, error: pollError }
     }
     return { dispatched: true, status: 'running', jobId }
   } catch {

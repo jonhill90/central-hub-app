@@ -13,7 +13,7 @@ export const BOX_RUNTIME_CHOICES = ['k8s-job', 'container', 'none'] as const
 export const BOX_TARGET_CHOICES = ['c1', 'talos', 'azure'] as const
 export const PROVIDER_KIND_CHOICES = ['anthropic', 'openai', 'openai_compatible', 'ollama', 'acpx_harness'] as const
 /** Spec 0044: the harnesses an acpx worker may run; an acpx_harness provider's base_url is acpx://<harness>. */
-export const ACPX_HARNESS_CHOICES = ['claude-acpx', 'codex-acpx', 'gemini-acpx'] as const
+export const ACPX_HARNESS_CHOICES = ['claude-acpx', 'codex-acpx', 'gemini-acpx', 'antigravity', 'hermes', 'openclaw', 'claude-code', 'codex'] as const
 export type AcpxHarness = (typeof ACPX_HARNESS_CHOICES)[number]
 export type AgentStatus = (typeof AGENT_STATUS_CHOICES)[number]
 export type BoxRuntime = (typeof BOX_RUNTIME_CHOICES)[number]

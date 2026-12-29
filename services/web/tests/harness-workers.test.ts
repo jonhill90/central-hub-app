@@ -12,12 +12,13 @@ const worker = {
 const queue = { queued: 8, claimed: 0, running: 0, by_harness: Object.fromEntries(harnesses.map(h => [h, 1])) }
 const response = { workers: [worker], online: 1, count: 1, stale_after_seconds: 90, queue }
 
-it('preserves mixed worker registrations and every queue bucket without widening provider URLs', () => {
+it('preserves mixed worker registrations and every queue bucket and allows all 8 provider URLs', () => {
   expect(WORKER_HARNESSES).toEqual(harnesses)
   expect(workerOut(worker)).toEqual(worker)
   expect(queueOut(queue)).toEqual(queue)
   expect(workersOut(response)).toEqual(response)
-  for (const h of harnesses.slice(3)) expect(() => checkBaseUrl('acpx_harness', 'acpx://' + h)).toThrow()
+  for (const h of harnesses) expect(checkBaseUrl('acpx_harness', 'acpx://' + h)).toBe('acpx://' + h)
+  expect(() => checkBaseUrl('acpx_harness', 'acpx://bogus')).toThrow()
 })
 
 it('rejects unknown dispatch names anywhere in the response', () => {

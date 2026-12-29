@@ -26,3 +26,30 @@ export type HarnessExport = (typeof HARNESS_EXPORTS)[number]
 export function exportCommand(harness: HarnessExport, actor: string): string {
   return `loop-engine export-profile --api-url "$ENGINE_URL" --token-file "$ENGINE_TOKEN_FILE" --actor ${actor} --harness ${harness.id}`
 }
+
+export interface CompareRequest {
+  prompt: string
+  directives?: string[]
+  agent_id?: string
+  model_id?: string
+}
+
+export interface CompareReply {
+  text: string
+  latency_ms: number
+  words: number
+  stop_gate: StopVerdict
+}
+
+export interface CompareResponse {
+  ok: true
+  model: string
+  provider: string
+  agent_id: string
+  prompt: string
+  injected_slice: string
+  injected_bytes: number
+  injected_rules: number
+  baseline: CompareReply
+  calibrated: CompareReply
+}

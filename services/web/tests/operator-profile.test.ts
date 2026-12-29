@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer, type Server } from 'node:http'
@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { POST as compare } from '@/app/api/v1/profile/compare/route'
 import { DELETE, GET, POST } from '@/app/api/v1/profile/rules/route'
 import { OperatorProfileView, Verdict } from '@/components/OperatorProfilePanel'
 import { deriveKey, seal } from '@/lib/auth/crypto'
@@ -43,9 +44,24 @@ beforeAll(async () => {
       res.writeHead(reply.status, { 'content-type': 'application/json' }).end(JSON.stringify(reply.body))
     })
   })
-  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
+  try {
+    await new Promise<void>((ok, fail) => server.once('error', fail).listen(0, '127.0.0.1', ok))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EPERM') throw error
+    // Sandboxes without loopback still exercise the full route and upstream request construction.
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      const headers = new Headers(init.headers)
+      const target = new URL(url)
+      seen.push({ method: init.method, url: target.pathname + target.search, auth: headers.get('authorization') ?? undefined,
+        actor: headers.get('x-central-hub-actor') ?? undefined, body: init.body ? JSON.parse(String(init.body)) : null })
+      return Response.json(reply.body, { status: reply.status })
+    })
+  }
 })
-afterAll(() => { server.closeAllConnections(); server.close() })
+afterAll(() => {
+  if (server.listening) { server.closeAllConnections(); server.close() }
+  else vi.unstubAllGlobals()
+})
 
 const saved = { ...process.env }
 beforeEach(() => {
@@ -53,17 +69,18 @@ beforeEach(() => {
   reply = { status: 200, body: PROFILE }
   Object.assign(process.env, {
     HUB_AUTH: 'oidc', HUB_OIDC_ISSUER: 'https://sso.example.com/realms/lab', HUB_OIDC_CLIENT_SECRET_FILE: path.join(dir, 'secret'), HUB_PUBLIC_URLS: SITE,
-    LOOP_ENGINE_API_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, LOOP_ENGINE_API_TOKEN_FILE: path.join(dir, 'token'),
+    LOOP_ENGINE_API_URL: `http://127.0.0.1:${(server.address() as AddressInfo | null)?.port ?? 9000}`, LOOP_ENGINE_API_TOKEN_FILE: path.join(dir, 'token'),
   })
 })
 afterEach(() => { process.env = { ...saved } })
 
 const HANDLERS = { GET, POST, DELETE }
-function ask(method: keyof typeof HANDLERS, opts: { body?: unknown; query?: string; cookie?: string | null; headers?: Record<string, string> } = {}) {
+function ask(method: keyof typeof HANDLERS, opts: { compare?: boolean; body?: unknown; query?: string; cookie?: string | null; headers?: Record<string, string> } = {}) {
   const headers: Record<string, string> = { origin: SITE, 'sec-fetch-site': 'same-origin', 'x-central-hub-action': '1', 'content-type': 'application/json', ...opts.headers }
   const cookie = opts.cookie === undefined ? ADMIN : opts.cookie
   if (cookie) headers.cookie = `hub_session=${cookie}`
-  return HANDLERS[method](new Request(SITE + PATH + (opts.query ?? ''), { method, headers, ...(method === 'POST' ? { body: JSON.stringify(opts.body ?? { action: 'test', reply: 'x' }) } : {}) }))
+  const handler = opts.compare ? compare : HANDLERS[method]
+  return handler(new Request(SITE + (opts.compare ? '/api/v1/profile/compare' : PATH) + (opts.query ?? ''), { method, headers, ...(method === 'POST' ? { body: JSON.stringify(opts.body ?? { action: 'test', reply: 'x' }) } : {}) }))
 }
 
 describe('/api/v1/profile/rules', () => {
@@ -156,5 +173,34 @@ describe('the /profile panel', () => {
     const rejected = verdict({ verdict: 'REJECT', checked: 1, unchecked: [], violations: [{ id: ID, gate: 'x', directive: 'Rule', match: '<img>' }] })
     expect(rejected).toContain('Rejected')
     expect(rejected).toContain('<mark>&lt;img&gt;</mark>')
+  })
+})
+
+describe('/api/v1/profile/compare', () => {
+  it('uses the session actor and returns the engine result and refusal code', async () => {
+    const body = { prompt: 'Hello', directives: ['Be brief'], agent_id: 'writer', model_id: 'm-1' }
+    reply = { status: 200, body: { ok: true, model: 'm-1', prompt: 'Hello' } }
+    const res = await ask('POST', { compare: true, body })
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(await res.json()).toEqual(reply.body)
+    expect(seen).toEqual([{ method: 'POST', url: '/workbench/operator-rules/compare', actor: 'web:person', auth: `Bearer ${TOKEN}`, body }])
+    reply = { status: 422, body: { ok: false, code: 'no_model_configured', error: 'No live direct LLM provider configured for compare' } }
+    const refused = await ask('POST', { compare: true, body })
+    expect(refused.status).toBe(422)
+    expect(await refused.json()).toMatchObject(reply.body as object)
+  })
+
+  it('rejects untrusted requests and invalid inputs before forwarding', async () => {
+    const send = (opts: Parameters<typeof ask>[1]) => ask('POST', { compare: true, body: { prompt: 'Hello' }, ...opts })
+    expect((await send({ cookie: null })).status).toBe(401)
+    expect((await send({ cookie: session('lab-viewers') })).status).toBe(403)
+    expect((await send({ headers: { origin: 'https://other.example' } })).status).toBe(403)
+    expect((await send({ headers: { 'x-central-hub-action': '' } })).status).toBe(403)
+    const key = 'ghp_' + 'a'.repeat(36)
+    for (const fields of [{ prompt: key }, { prompt: ' ' }, { prompt: 'x'.repeat(4001) }, { directives: [key] },
+      { directives: ['x'.repeat(301)] }, { directives: Array(21).fill('x') }, { actor: 'other' }, { model_id: key }]) {
+      expect((await send({ body: { prompt: 'Hello', ...fields } })).status).toBe(400)
+    }
+    expect(seen).toEqual([])
   })
 })

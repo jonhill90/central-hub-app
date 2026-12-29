@@ -177,6 +177,14 @@ describe('/profile (spec 0029)', () => {
     expect(out).toContain('<a class="btn primary" href="/auth/login">')
     expect(out).not.toContain('/auth/logout')
   })
+  it('offers the live compare and the eight-question wizard, with no fake button or unlabelled canned reply', async () => {
+    const p = await page()
+    expect(p).toContain('0 of 8 answered')
+    expect(p).toContain('Run Live Compare (Real Model)')
+    expect(p).toContain('Offline static example (no model called)')
+    expect(p).not.toContain('cq-fake')
+    expect(p).not.toContain('data-testid="compare-result"')
+  })
   it('the client renders the same for a viewer passed in, and is in the menu and the palette', () => {
     expect(html(ProfileClient, { viewer: SIGNED_OFF })).toContain('Local mode')
     const nav = buildNav(loadCatalog('catalog'))

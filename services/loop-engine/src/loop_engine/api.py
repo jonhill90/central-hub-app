@@ -2407,6 +2407,21 @@ def make_handler(
                 self.close_connection = True  # a body a GET or DELETE never reads must not reach the next request
             if len(rest) > 3 or not rest or not all(rest):
                 raise _Refused(404, "not found")
+            if rest == ["operator-rules", "compare"]:
+                if method != "POST":
+                    raise _Refused(405, "method not allowed")
+                if query:
+                    raise _Refused(400, "unexpected query parameter")
+                if workbench_factory is None or chat is None:
+                    raise _Refused(503, CHAT_OFF)
+                actor = canonical_operator_id(self._workbench_actor())
+                body = self._body(WORKBENCH_MAX_BODY)
+                with contextlib.closing(workbench_factory()) as store:
+                    try:
+                        result = chat.compare(store, body, actor)
+                    except ChatRefused as exc:
+                        return self._send(exc.status, {"ok": False, "error": exc.detail, "code": exc.code})
+                return self._send(200, result)
             if rest in (["operator-rules"], ["ideas"], ["ideas", "batch"]):
                 return self._operator_data(method, rest, query)
             route = (rest[0], len(rest) >= 2, rest[2] if len(rest) == 3 else None)

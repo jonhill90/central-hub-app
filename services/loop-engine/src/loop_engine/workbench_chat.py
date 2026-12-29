@@ -68,7 +68,7 @@ import ssl
 import threading
 import time
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from typing import Any, Callable, Mapping
 from urllib.parse import urlsplit
@@ -103,6 +103,7 @@ from .chat_threads import (
 )
 from .context_builder import bound_connectors, build_context, context_summary
 from .harness_dispatch import enqueue_job, job_finalized, online_workers, wait_for_job
+from .operator_profile import check_reply, compile_profile
 from .providers import redact
 from .safe_fetch import USER_AGENT, FetchError, RedirectRefusedError, SsrfBlockedError, UrlRefusedError, safe_request
 from .secret_resolver import SecretResolutionError, describe_provider_secret_status, resolve_provider_secret
@@ -115,6 +116,7 @@ from .workbench import (
     WorkbenchError,
     WorkbenchInvalid,
     WorkbenchStore,
+    canonical_operator_id,
     check_base_url,
     check_model_id,
     is_local_host,
@@ -584,6 +586,20 @@ _IDEM_LOCK = threading.Lock()
 _IN_FLIGHT_IDEMPOTENCY: dict[tuple[str, str], threading.Event] = {}
 
 
+def _injected_count(profile: dict) -> int:
+    return (sum(bool(p["id"]) for p in profile["priorities"]) + len(profile["soft"])
+            + sum(r["injected"] for r in profile["hard"]) - len(profile["omitted"]))
+
+
+def _profile_context(answer: dict, profile: dict | None) -> None:
+    if profile:
+        context = answer["context"]
+        context["operator_profile"] = {"bytes": profile["bytes"], "hard": len(profile["hard"]),
+                                       "soft": len(profile["soft"])}
+        if "reply" in answer:
+            context["stop_gate"] = check_reply(profile, answer["reply"])
+
+
 def _run_workbench_chat_once(
     store: WorkbenchStore,
     thread: dict | None,
@@ -605,15 +621,21 @@ def _run_workbench_chat_once(
     policy: PolicySpec | None,
 ) -> dict:
     prompt = messages[-1]["content"]
+    profile = store.active_rules(canonical_operator_id(actor), profile=True) if actor else None
+    if profile and not (profile["hard"] or profile["soft"] or any(p["id"] for p in profile["priorities"])):
+        profile = None
     try:
         answer, usage, reservation = _admitted(agent, agent_id, asked, messages, store, gate, transport, environ,
-                                               secrets_dir, timer, facts_factory, policy_override=policy)
+                                               secrets_dir, timer, facts_factory, policy_override=policy, profile=profile)
     except _ViaHarness as via:
-        return _harness_turn(store, via, thread, agent, messages, harness_wait, sleep, actor, room_opts)
+        answer = _harness_turn(store, via, thread, agent, messages, harness_wait, sleep, actor, room_opts)
+        _profile_context(answer, profile)
+        return answer
     except ChatRefused as exc:
         exc.extra.update(_keep_refusal(store, thread, agent, prompt, exc, actor, room_opts))
         raise
     try:
+        _profile_context(answer, profile)
         kept = _keep_turn(store, gate, thread, agent, prompt, answer, usage, usage_in_store, actor, room_opts)
     finally:
         gate.release(reservation)
@@ -878,7 +900,7 @@ def _try_model_turn(
 def _admitted(agent: Mapping[str, Any], agent_id: str, asked: str | None, messages: list[dict], store: WorkbenchStore,
               gate: PolicyGate, transport: Transport, environ: Mapping[str, str] | None, secrets_dir: str | None,
               timer: Callable[[], float], facts_factory: Callable[[], Any] | None = None,
-              *, policy_override: PolicySpec | None = None) -> tuple[dict, tuple, Any]:
+              *, policy_override: PolicySpec | None = None, profile: dict | None = None) -> tuple[dict, tuple, Any]:
     """Steps 2 to 6 but the ledger: the answer, its usage row's values and the gate's reservation, which the caller lets
     go once the row is written. The reservation is let go here when the turn is refused, and when falling back from a
     retryable primary failure to the agent's configured `fallback_model`."""
@@ -895,6 +917,9 @@ def _admitted(agent: Mapping[str, Any], agent_id: str, asked: str | None, messag
     # Spec 0044; spec 0046: and the connectors bound to the agent.
     bundle = build_context(agent, messages[-1]["content"], facts_factory, connectors=bound_connectors(store, agent))
     system = f"{system}\n\n{bundle.text}"
+    if profile:
+        cut = truncate_disclosed(profile["slice"] + "\n" + system, SYSTEM_PROMPT_MAX)
+        system, truncated = cut.text, truncated or cut.truncated
     prompt_tokens = estimate_tokens(system, *(m["content"] for m in messages))
     try:
         return _try_model_turn(agent, agent_id, model_id, policy, system, truncated, messages,
@@ -1176,6 +1201,44 @@ class OpeningLedger:
             return ledger.summarize(principal, now)
 
 
+def _compare_profile(store: WorkbenchStore, actor: str, body: dict) -> dict:
+    if set(body) - {"prompt", "directives", "agent_id", "model_id"}:
+        raise _bad("unexpected compare field")
+    directives = body.get("directives", [])
+    if not isinstance(directives, list) or len(directives) > 20:
+        raise _bad("directives must be a list of at most 20 strings")
+    fields = [(body.get("prompt"), 4000)]
+    fields.extend((d, 300) for d in directives)
+    fields.extend((body[k], 300) for k in ("agent_id", "model_id") if k in body)
+    for value, limit in fields:
+        if not isinstance(value, str) or not value.strip() or len(value) > limit or looks_like_a_key(value):
+            raise _bad(f"expected nonblank text up to {limit} characters without keys or tokens")
+    saved = store.active_rules(actor, profile=True)
+    if not directives:
+        return saved
+    rows = [{**r, "rule_key": r["id"], "enforcement_mode": "both" if r["injected"] else "check"}
+            for r in saved["hard"]]
+    rows.extend({"id": f"candidate-{i}", "rule_key": f"candidate-{i}", "directive": directive,
+                 "enforcement_mode": "inject", "priority": 0} for i, directive in enumerate(directives))
+    return compile_profile(rows)
+
+
+def _compare_target(store: WorkbenchStore, body: dict) -> tuple[dict, str]:
+    for agent in store.list_agents():
+        if agent["status"] not in ("idle", "running") or body.get("agent_id", agent["agent_id"]) != agent["agent_id"]:
+            continue
+        models = (agent["primary_model"], agent["fallback_model"])
+        for model_id in ([body["model_id"]] if "model_id" in body else models):
+            if not model_id or model_id not in models:
+                continue
+            model = store.get_model(model_id)
+            if model and model["enabled"]:
+                provider = store.get_provider(model["provider_id"])
+                if provider and provider["enabled"] and provider["kind"] != "acpx_harness":
+                    return agent, model_id
+    raise ChatRefused(422, "no_model_configured", "No live direct LLM provider configured for compare")
+
+
 class WorkbenchChat:
     """serve's chat: one gate over the ledger `ledger_factory` opens, the transport, and where keys are found."""
 
@@ -1216,6 +1279,43 @@ class WorkbenchChat:
         return run_workbench_chat(body, store, self.gate, self._transport, environ=self._environ,
                                   secrets_dir=self._secrets_dir, usage_in_store=self._usage_in_store,
                                   facts_factory=self.facts_factory, harness_wait=self.harness_wait, actor=actor)
+
+    def compare(self, store: WorkbenchStore, body: dict, actor: str) -> dict:
+        profile = _compare_profile(store, actor, body)
+        agent, model_id = _compare_target(store, body)
+        policy = agent_policy(agent)
+        prompt = body["prompt"]
+        messages = [{"role": "user", "content": prompt}]
+        neutral = "You are a helpful assistant. You cannot use tools or take actions."
+        result = {"ok": True, "model": model_id, "agent_id": agent["agent_id"], "prompt": prompt,
+                  "injected_slice": profile["slice"], "injected_bytes": profile["bytes"],
+                  "injected_rules": _injected_count(profile)}
+        # Leave room inside the web route's 125 second upstream timeout for admission and accounting.
+        def transport(call: ProviderCall) -> ProviderAnswer:
+            return self._transport(replace(call, timeout=min(call.timeout, 60.0)))
+
+        for side, system in (("baseline", neutral), ("calibrated", neutral + "\n\n" + profile["slice"])):
+            try:
+                answer, usage, reservation = _try_model_turn(
+                    agent, agent["agent_id"], model_id, policy, system, False, messages,
+                    estimate_tokens(system, prompt), store, self.gate, transport, self._environ,
+                    self._secrets_dir, time.monotonic, {},
+                )
+            except _ViaHarness:
+                raise ChatRefused(422, "no_model_configured", "No live direct LLM provider configured for compare") from None
+            try:
+                recorded, _ = self.gate.record_usage_row(*usage)
+                if not recorded:
+                    raise ChatRefused(503, "usage_unavailable", "could not record comparison usage")
+            finally:
+                self.gate.release(reservation)
+            text = answer["reply"]
+            if side == "calibrated" and result["provider"] != answer["provider_id"]:
+                raise ChatRefused(409, "provider_changed", "the model provider changed during comparison")
+            result["provider"] = answer["provider_id"]
+            result[side] = {"text": text, "latency_ms": answer["latency_ms"], "words": len(text.split()),
+                            "stop_gate": check_reply(profile, text)}
+        return result
 
     def secret_status(self, provider: Mapping[str, Any]) -> str:
         return describe_provider_secret_status(provider["kind"], provider["base_url"], provider["secret_ref"],

@@ -112,6 +112,11 @@ export function StudioVariantCard({
             {variant.jobId && (
               <p className="m-0 mt-1 font-mono text-[10px] text-[var(--muted)]">{variant.jobId}</p>
             )}
+            {variant.error && (
+              <p className="m-0 mt-2 text-[11px] text-[var(--danger)]" role="alert">
+                {variant.error}
+              </p>
+            )}
           </div>
         )}
 

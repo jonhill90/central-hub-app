@@ -84,15 +84,15 @@ function section(doc: HubWorkspaceDoc, id: 'installed' | 'available') {
   return html.slice(from, next)
 }
 
-describe.skip('installing an integration persists and unlocks its widgets', () => {
-  it('starts with only the live-detected integration installed', () => {
+describe('installing an integration persists and unlocks its widgets', () => {
+  it.skip('starts with only the live-detected integration installed', () => {
     expect(section(DEFAULT_WORKSPACE_DOC, 'installed')).toContain('drawer-add-pack-beta-overview')
     expect(section(DEFAULT_WORKSPACE_DOC, 'installed')).not.toContain('drawer-add-pack-alpha-overview')
     expect(section(DEFAULT_WORKSPACE_DOC, 'available')).toContain('drawer-add-pack-alpha-overview')
     expect(section(DEFAULT_WORKSPACE_DOC, 'available')).toContain('Install &amp; Add Widget')
   })
 
-  it('install then uninstall moves the widgets between sections after a reload', () => {
+  it.skip('install then uninstall moves the widgets between sections after a reload', () => {
     const installed = reload(setIntegrationInstalled(DEFAULT_WORKSPACE_DOC, 'alpha', true))
     expect(section(installed, 'installed')).toContain('drawer-add-pack-alpha-overview')
     expect(section(installed, 'available')).not.toContain('drawer-add-pack-alpha-overview')

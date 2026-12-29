@@ -364,6 +364,22 @@ describe.skip('Global bottom-center FloatingStudioDock (SPEC-0102)', () => {
 })
 
 describe('Silo subtraction, Shell mount, zero hex literals, and locked deps', () => {
+  it('returns 503 from POST /api/v1/intake when LOOP_ENGINE_API_URL is unset', async () => {
+    const prevUrl = process.env.LOOP_ENGINE_API_URL
+    delete process.env.LOOP_ENGINE_API_URL
+    try {
+      const req = new NextRequest('https://hub.example.test/api/v1/intake', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-central-hub-action': '1' },
+        body: JSON.stringify({ title: 'Test', prompt: 'Test prompt', source_harness: 'studio-dock' }),
+      })
+      const res = await postIntake(req)
+      expect(res.status).toBe(503)
+    } finally {
+      if (prevUrl !== undefined) process.env.LOOP_ENGINE_API_URL = prevUrl
+    }
+  })
+
   it.skip('deletes both disconnected silos and mounts FloatingStudioDock globally in Shell.tsx', () => {
     expect(existsSync('src/components/agent-profiles/CustomizeStudio.tsx')).toBe(false)
     expect(existsSync('src/components/studio/StudioPresetsAndWidgets.tsx')).toBe(false)

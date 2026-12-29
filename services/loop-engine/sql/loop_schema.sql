@@ -353,7 +353,11 @@ ALTER TABLE loop.workbench_providers DROP CONSTRAINT IF EXISTS workbench_provide
 ALTER TABLE loop.workbench_providers ADD CONSTRAINT workbench_providers_harness_keyless CHECK (
   (kind = 'acpx_harness') = (base_url ~ '^acpx://')
   AND (kind <> 'acpx_harness'
-       OR (base_url IN ('acpx://claude-acpx', 'acpx://codex-acpx', 'acpx://gemini-acpx')
+       OR (base_url IN (
+         'acpx://claude-acpx', 'acpx://codex-acpx', 'acpx://gemini-acpx',
+         'acpx://antigravity', 'acpx://hermes', 'acpx://openclaw',
+         'acpx://claude-code', 'acpx://codex'
+       )
            AND secret_ref IS NULL AND key_hint IS NULL))
 );
 -- Spec 0045: the column's own shape takes vault: too. Replaced with the same text each time.

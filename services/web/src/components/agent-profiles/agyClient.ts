@@ -260,10 +260,17 @@ export async function dispatchAgyTurn(
       const reply = polled.result_text ?? polled.job?.result_text
       const err = polled.error_text ?? polled.job?.error_text
       if (st === 'completed') {
-        return { dispatched: true, status: 'completed', jobId, reply: (reply || 'Completed').trim() }
+        const trimmed = typeof reply === 'string' ? reply.trim() : ''
+        if (!trimmed) {
+          return { dispatched: true, status: 'failed', jobId, error: 'empty_reply' }
+        }
+        return { dispatched: true, status: 'completed', jobId, reply: trimmed }
       }
       if (st === 'failed' || st === 'cancelled') {
         return { dispatched: true, status: st, jobId, error: err || 'worker error' }
+      }
+      if (st === 'expired') {
+        return { dispatched: true, status: 'failed', jobId, error: err || 'job_expired' }
       }
     }
     return { dispatched: true, status: 'running', jobId }
@@ -336,17 +343,27 @@ export async function dispatchHarnessTurn(
         const reply = polled.result_text ?? polled.job?.result_text
         const err = polled.error_text ?? polled.job?.error_text
         if (st === 'completed') {
-          return { dispatched: true, status: 'completed', jobId, reply: (reply || 'Completed').trim() }
+          const trimmed = typeof reply === 'string' ? reply.trim() : ''
+          if (!trimmed) {
+            return { dispatched: true, status: 'failed', jobId, error: 'empty_reply' }
+          }
+          return { dispatched: true, status: 'completed', jobId, reply: trimmed }
         }
         if (st === 'failed' || st === 'cancelled') {
           return { dispatched: true, status: st, jobId, error: err || 'worker error' }
+        }
+        if (st === 'expired') {
+          return { dispatched: true, status: 'failed', jobId, error: err || 'job_expired' }
         }
       } catch {
         pollError = 'poll_unreachable'
         break
       }
     }
-    return { dispatched: true, status: 'running', jobId, ...(pollError ? { error: pollError } : {}) }
+    if (pollError) {
+      return { dispatched: true, status: 'failed', jobId, error: pollError }
+    }
+    return { dispatched: true, status: 'running', jobId }
   } catch {
     return { dispatched: false, error: 'unreachable' }
   }

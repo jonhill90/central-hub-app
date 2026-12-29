@@ -331,9 +331,10 @@ def check_base_url(kind: str, value: Any) -> str:
     password, query or fragment. Returned without a trailing '/'."""
     _text(value, "base_url", 1, MAX_URL)
     if kind == "acpx_harness" or value.startswith(HARNESS_SCHEME):
-        if kind != "acpx_harness" or value not in acpx_harness_urls():
-            raise WorkbenchInvalid("an acpx_harness provider's base_url is acpx://claude-acpx, acpx://codex-acpx or"
-                                   " acpx://gemini-acpx, and only it names one")
+        if kind != "acpx_harness" or value not in harness_urls():
+            raise WorkbenchInvalid(
+                f"an acpx_harness provider's base_url is one of {', '.join(harness_urls())}, and only it names one"
+            )
         return value
     if any(ord(ch) <= 0x20 or ord(ch) >= 0x7F for ch in value) or "\\" in value:
         raise WorkbenchInvalid("base_url holds only printable ASCII, with no space or backslash")

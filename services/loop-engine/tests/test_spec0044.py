@@ -481,10 +481,21 @@ def test_an_acpx_harness_provider_needs_no_key_and_its_test_asks_the_queue(store
         assert (made["harness"], made["secret_ref"], made["key_hint"]) == ("claude-acpx", None, None)
         assert describe_provider_secret_status("acpx_harness", "acpx://claude-acpx", None) == "subscription_harness"
         for bad in ({**CODEX_PROVIDER, "secret_ref": "env:OPENAI_API_KEY"}, {**CODEX_PROVIDER, "key_hint": "••••ab"},
-                    {**CODEX_PROVIDER, "base_url": "acpx://codex"}, {**CODEX_PROVIDER, "base_url": "https://api.openai.com"},
+                    {**CODEX_PROVIDER, "base_url": "acpx://bogus"}, {**CODEX_PROVIDER, "base_url": "https://api.openai.com"},
                     {**CODEX_PROVIDER, "kind": "openai_compatible"}):
             with pytest.raises(WorkbenchInvalid):
                 store.upsert_provider(bad, mode="create")
+        for native_harness in ("antigravity", "hermes", "openclaw", "claude-code", "codex"):
+            native = store.upsert_provider(
+                {
+                    "provider_id": f"{native_harness}-native",
+                    "display_name": native_harness,
+                    "kind": "acpx_harness",
+                    "base_url": f"acpx://{native_harness}",
+                },
+                mode="create",
+            )
+            assert (native["harness"], native["secret_ref"], native["key_hint"]) == (native_harness, None, None)
         with pytest.raises(WorkbenchInvalid):
             store.upsert_provider({"provider_id": "claude-max-acpx", "secret_ref": "env:ANTHROPIC_API_KEY"}, mode="update")
         probe = harness_dispatch.probe_harness_provider(store, made)

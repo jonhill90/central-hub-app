@@ -486,10 +486,10 @@ class HarnessWorker:
             return "failed", None, "Studio publish failed"
         finally:
             self._studio_reset(orig_head)
-            subprocess.run(["git", "checkout", orig_branch], cwd=self.workdir, check=False,
+            subprocess.run(["git", "checkout", orig_branch], cwd=self.workdir, check=True,
                            timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if branch_created:
-                subprocess.run(["git", "branch", "-D", branch], cwd=self.workdir, check=False,
+                subprocess.run(["git", "branch", "-D", branch], cwd=self.workdir, check=True,
                                timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def _execute(self, job: dict, lost: threading.Event) -> tuple[str, str | None, str | None]:

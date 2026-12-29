@@ -4,7 +4,7 @@ kind: spec
 title: Live operator profile wiring and compare
 status: proposed
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-29
 supersedes: []
 superseded-by:
 ---
@@ -13,10 +13,18 @@ superseded-by:
 
 ## Context
 
-[SPEC-0131](0131-profile-calibration-studio.md) lets an operator save preferences and read written examples.
-An operator also needs to see how a model responds to the same request with and without those preferences.
+[SPEC-0131](0131-profile-calibration-studio.md) originally exposed an eight-question A/B wizard and static offline
+examples. Operators prefer writing plain-English rules directly and testing them against a real model without
+pre-baked quiz questions or canned replies.
 
 ## Approach
+
+- **Plain-English `/profile`.** `/profile` opens directly on **Rules & Sync** (3 tabs total: Rules & Sync, Live
+  Compare, Account; legacy `?tab=quiz` resolves to `rules`). The eight-question A/B wizard and static offline examples
+  are removed. Operators can add single rules or paste multi-line plain-English rules directly.
+- **`hub-mcp` preference fallback.** When `GET /api/v1/preferences` returns zero stored entries, `preferences_list`
+  and `hub_orient` also read `GET /workbench/operator-rules` (the scoped MCP read route) so connected MCP harnesses
+  receive saved `/profile` rules instead of an empty list.
 
 - **Chat.** Each new `/workbench/chat` turn reads the actor's confirmed profile. The bounded system prompt includes
   the compiled slice before agent context. An active profile adds its byte count and hard and soft rule counts to

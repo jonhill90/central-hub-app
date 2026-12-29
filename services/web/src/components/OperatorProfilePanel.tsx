@@ -1,13 +1,13 @@
 'use client'
-// SPEC-0128: the live operator profile on /profile. Everything shown is what loop-engine answered; after each
+// SPEC-0128/0135: the live operator profile on /profile. Everything shown is what loop-engine answered; after each
 // change the whole profile is read again, so the byte counter and the slice are never this page's own estimate.
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Check, Copy, Lock, Pencil, Plus, ShieldCheck, Trash2, X } from 'lucide-react'
 import {
   HARNESS_EXPORTS, exportCommand,
   type HardRule, type OperatorProfile, type SoftRule, type StopVerdict,
 } from '@/lib/operator-profile'
-import { questionFor, type Sent } from '@/lib/calibration'
+import { parsePlainRules, type Sent } from '@/lib/calibration'
 
 const API = '/api/v1/profile/rules'
 const DIRECTIVE_MAX = 280
@@ -126,11 +126,14 @@ function SyncCommands({ actor }: { actor: string }) {
 }
 
 /** Where a saved rule takes effect, and how strongly. */
-function AppliesWhere({ profile }: { profile: OperatorProfile }) {
+function AppliesWhere({ profile, onCompare }: { profile: OperatorProfile; onCompare?: () => void }) {
   const gates = profile.hard.filter((r) => r.gate !== 'custom').length
   return (
     <section className="card ap-card" aria-labelledby="ap-h" data-testid="rules-apply">
-      <h2 id="ap-h">Where your saved rules apply</h2>
+      <div className="ap-head">
+        <h2 id="ap-h">Where your saved rules apply</h2>
+        {onCompare && <button type="button" className="btn sm primary" onClick={onCompare}>Test in Live Compare →</button>}
+      </div>
       <ul className="ap-list">
         <li>
           <strong>/chat</strong>
@@ -139,12 +142,12 @@ function AppliesWhere({ profile }: { profile: OperatorProfile }) {
         </li>
         <li>
           <strong>Stop-Gate</strong>
-          <span>{gates} built-in {gates === 1 ? 'gate checks' : 'gates check'} replies by pattern, in /chat and Test Drive. A reject is flagged, not blocked.</span>
+          <span>{gates} built-in {gates === 1 ? 'gate checks' : 'gates check'} replies by pattern, in /chat and Live Compare. A reject is flagged, not blocked.</span>
           <span className="cq-badge enforced">Code-checked</span>
         </li>
         <li>
           <strong>CLI harnesses</strong>
-          <span>{HARNESS_EXPORTS.map((h) => h.label).join(', ')}: updated only when you run that harness&apos;s sync command below.</span>
+          <span>{HARNESS_EXPORTS.map((h) => h.label).join(', ')}: updated when you run that harness&apos;s sync command below.</span>
           <CopyButton text={profile.slice} label="Copy rules text" />
         </li>
       </ul>
@@ -152,25 +155,101 @@ function AppliesWhere({ profile }: { profile: OperatorProfile }) {
   )
 }
 
+function BulkPlainRules({ existing, busy, onSaveMany }: {
+  existing: readonly SoftRule[]
+  busy: boolean
+  onSaveMany: (lines: string[]) => Promise<{ added: number; skipped: number; failed: number }>
+}) {
+  const [raw, setRaw] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const rawRef = useRef(raw)
+  rawRef.current = raw
+  const [note, setNote] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+  const parsed = parsePlainRules(raw, DIRECTIVE_MAX)
+  const locked = busy || submitting
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (locked) return
+    if (parsed.tooLong.length > 0) {
+      setNote({ kind: 'error', text: `${parsed.tooLong.length} line(s) exceed ${DIRECTIVE_MAX} characters. Shorten before saving.` })
+      return
+    }
+    if (parsed.valid.length === 0) return
+    const existingSet = new Set(existing.map((r) => r.directive.trim().toLowerCase()))
+    const toAdd = parsed.valid.filter((line) => !existingSet.has(line.toLowerCase()))
+    const already = parsed.valid.length - toAdd.length
+    if (toAdd.length === 0) {
+      setNote({ kind: 'ok', text: `All ${already} rule(s) are already saved.` })
+      return
+    }
+    const submittedRaw = raw
+    setSubmitting(true)
+    try {
+      const res = await onSaveMany(toAdd)
+      if (res.failed === 0) {
+        if (rawRef.current === submittedRaw) setRaw('')
+        setNote({ kind: 'ok', text: `Saved ${res.added} rule(s)${already ? `, ${already} already saved` : ''}.` })
+      } else {
+        setNote({ kind: 'error', text: `Saved ${res.added}, failed ${res.failed}. Check the 2 KiB budget or error above.` })
+      }
+    } finally {
+      setSubmitting(false)
+    }
+  }
+  return (
+    <form className="op-bulk" onSubmit={submit} data-testid="plain-rules-editor">
+      <label htmlFor="op-bulk-input" className="op-bulk-label">Write rules in plain English (one per line)</label>
+      <textarea
+        id="op-bulk-input"
+        aria-label="Plain-English rules, one per line"
+        rows={3}
+        value={raw}
+        disabled={locked}
+        onChange={(e) => { setRaw(e.target.value); setNote(null) }}
+        placeholder={'- Lead with a crisp table or diagram before prose\n- Never mark a user-facing ask DONE until I verify it live'}
+      />
+      <div className="op-bulk-actions">
+        <button type="submit" className="btn sm primary" disabled={locked || parsed.valid.length === 0 || parsed.tooLong.length > 0}>
+          <Plus size={14} aria-hidden="true" />Add {parsed.valid.length > 0 ? `${parsed.valid.length} ` : ''}{parsed.valid.length === 1 ? 'rule' : 'rules'}
+        </button>
+        {parsed.tooLong.length > 0 && <span className="op-error small">{parsed.tooLong.length} line(s) over {DIRECTIVE_MAX} chars</span>}
+        {note && <span className={`run-control-note ${note.kind}`} role={note.kind === 'error' ? 'alert' : 'status'}>{note.text}</span>}
+      </div>
+    </form>
+  )
+}
+
 /** The profile as loop-engine last answered it. `save` and `remove` resolve true once stored. */
-export function OperatorProfileView({ profile, actor, busy, error, save, remove }: {
-  profile: OperatorProfile; actor: string; busy: boolean; error: string | null; save: Save; remove: (id: string) => Promise<boolean>
+export function OperatorProfileView({ profile, actor, busy, error, save, remove, onCompare }: {
+  profile: OperatorProfile; actor: string; busy: boolean; error: string | null
+  save: Save; remove: (id: string) => Promise<boolean>; onCompare?: () => void
 }) {
   const [editing, setEditing] = useState<string | null>(null)
   const close = () => setEditing(null)
   const off = profile.gates.filter((g) => !profile.hard.some((r) => r.gate === g.id))
   const form = (draft: Draft) => <RuleForm draft={draft} onSave={save} onCancel={close} busy={busy} />
 
+  const saveMany = async (lines: string[]) => {
+    let added = 0
+    let failed = 0
+    for (const directive of lines) {
+      const ok = await save({ gate: 'preference', directive, priority: 0 })
+      if (ok) added++
+      else failed++
+    }
+    return { added, skipped: 0, failed }
+  }
+
   const rule = (r: SoftRule | HardRule, gate: string) => {
     const hard = gate !== 'preference'
-    const applies = gate === 'custom' ? 'Custom check, not run here' : hard ? 'Every reply, checked by the stop gate' : questionFor(r.directive)?.appliesTo ?? 'Every reply'
+    const applies = gate === 'custom' ? 'Custom check, not run here' : hard ? 'Every reply, checked by the stop gate' : 'Every reply'
     return (
       <li key={r.id} className="rc">
         {editing === r.id ? form({ id: r.id, gate, directive: r.directive, priority: r.priority }) : (
           <>
             <p className="op-text">{r.directive}</p>
             <p className="rc-meta">
-              <span className={hard ? 'rc-badge hard' : 'rc-badge'}>{hard ? 'Hard boundary' : 'Confirmed by you'}</span>
+              <span className={hard ? 'rc-badge hard' : 'rc-badge'}>{hard ? 'Hard boundary' : 'Saved rule'}</span>
               <span className="muted">Applies to: {applies}</span>
               {profile.omitted.includes(r.id) && <span className="op-error">Not in the slice: no room</span>}
             </p>
@@ -187,14 +266,15 @@ export function OperatorProfileView({ profile, actor, busy, error, save, remove 
   return (
     <div className="op-panel" data-testid="operator-profile">
       {error && <p className="run-control-note error" role="alert">{error}</p>}
-      <AppliesWhere profile={profile} />
+      <AppliesWhere profile={profile} onCompare={onCompare} />
       <div className="op-cols two">
         <section className="card" aria-labelledby="op-soft-h">
           <h2 id="op-soft-h">Preferences <span className="op-n">{profile.soft.length}</span></h2>
+          <BulkPlainRules existing={profile.soft} busy={busy} onSaveMany={saveMany} />
           <ul className="op-rules">
             {profile.soft.map((r) => rule(r, 'preference'))}
             <li>{editing === 'new' ? form({ gate: 'preference', directive: '', priority: 0 })
-              : <button type="button" className="btn sm" onClick={() => setEditing('new')}><Plus size={14} aria-hidden="true" />Add preference</button>}</li>
+              : <button type="button" className="btn sm" onClick={() => setEditing('new')}><Plus size={14} aria-hidden="true" />Add single preference</button>}</li>
           </ul>
         </section>
 
@@ -278,7 +358,7 @@ export function useOperatorProfile() {
   }
 }
 
-export function OperatorProfilePanel({ state }: { state: ReturnType<typeof useOperatorProfile> }) {
+export function OperatorProfilePanel({ state, onCompare }: { state: ReturnType<typeof useOperatorProfile>; onCompare?: () => void }) {
   const { data, error, busy, save, remove } = state
   if (!data) {
     return (
@@ -287,5 +367,5 @@ export function OperatorProfilePanel({ state }: { state: ReturnType<typeof useOp
       </section>
     )
   }
-  return <OperatorProfileView profile={data.profile} actor={data.actor} busy={busy} error={error} save={save} remove={remove} />
+  return <OperatorProfileView profile={data.profile} actor={data.actor} busy={busy} error={error} save={save} remove={remove} onCompare={onCompare} />
 }

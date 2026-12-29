@@ -554,6 +554,39 @@ def test_orient_enriches_with_control_plane_sections_and_local_prefs(nb, db, inc
     assert p["preferences_active"] == [{"id": "p-1", "key": "foss_only"}]
 
 
+def test_orient_preferences_falls_back_to_operator_profile_when_empty(nb, db, incluster, env):
+    from hub_mcp import loop_control
+
+    env.setenv("HUB_MCP_CONTROL_PLANE_ENABLED", "1")
+    env.setattr(loop_control, "configured", lambda: True)
+    seen: list[str] = []
+
+    def fake_control(_check, path_and_body, admin=False):
+        path, _ = path_and_body()
+        seen.append(path)
+        if path == "/api/v1/preferences":
+            return {
+                "ok": True,
+                "result": {
+                    "likes": [],
+                    "dislikes": [],
+                    "active_constraints": [],
+                    "total": 0,
+                },
+            }
+        if path == "/workbench/operator-rules":
+            return {
+                "ok": True,
+                "result": {"data_only": True, "digest": "Lead with a table", "checks": []},
+            }
+        return {"ok": False}
+
+    env.setattr(loop_control, "_control", fake_control)
+    p = orient.orient()
+    assert "/workbench/operator-rules" in seen
+    assert "Lead with a table" in p["preferences_active"]
+
+
 def test_orient_local_preferences_fallback_and_trim_order(nb, db, incluster, env, tmp_path):
     prefs = tmp_path / "preferences.yaml"
     prefs.write_text("style: visual-first\n" * 10)

@@ -1,7 +1,6 @@
 'use client'
-// /profile (SPEC-0131/0135): four tabs. The calibration, a live model compare with the stop-gate verifier, the
-// saved rules (SPEC-0128, OperatorProfilePanel.tsx), and display and account: session & identity (with deep link to
-// /connect/identity and a compact Profile Photo row) and display & cockpit defaults (synced with HubWorkspaceDoc's 6 theme presets (Linear Mono the default) + density without touching hub-workspace-doc.ts).
+// /profile (SPEC-0128/0135): three tabs. Default tab is your saved plain-English operator rules & harness sync
+// (OperatorProfilePanel.tsx), followed by Live Compare with the stop-gate verifier (TestDrive.tsx), and Display & Account.
 // An uploaded image is cut to a centred square and redrawn at 128 by 128 pixels on a canvas here, then kept only as a
 // PNG, WebP or JPEG data URL of at most 64 KB; SVG is never taken.
 import Link from 'next/link'
@@ -14,13 +13,12 @@ import {
   type FactsView, type Motion, type Prefs, type RunsView,
 } from '@/lib/profile-prefs'
 import { AvatarFace } from './AvatarFace'
-import { OperatorProfilePanel, StopGate, send, useOperatorProfile } from './OperatorProfilePanel'
-import { CalibrationQuizView } from './CalibrationQuiz'
+import { OperatorProfilePanel, StopGate, useOperatorProfile } from './OperatorProfilePanel'
 import { TestDriveView, type CompareState, type DirectiveSource } from './TestDrive'
 import { PageViewSwitcher, usePageView } from './PageViewSwitcher'
 import {
-  PROFILE_TABS, deriveRules, loadAnswers, parseProfileTab, runCompare, saveCalibration, savedRuleCount, saveMessage, settledStatus, storeAnswers, TEST_PROMPTS,
-  type Answers, type ProfileTab, type ScenarioId,
+  PROFILE_TABS, TEST_PROMPTS, parsePlainRules, parseProfileTab, runCompare, savedRuleCount,
+  type ProfileTab,
 } from '@/lib/calibration'
 import { useHubWorkspace } from './studio/HubWorkspaceProvider'
 import { usePrefs } from './TopBarTools'
@@ -86,51 +84,31 @@ function Choice<T extends string>({ name, legend, value, options, onChange, note
   )
 }
 
-const NOT_KEPT = 'This browser would not keep your picks (a private window, or storage is full). They last until you leave the page.'
-
-export function ProfileClient({ viewer, initialTab = 'quiz' }: { viewer: Viewer; initialTab?: ProfileTab }) {
-  const [tab, setTab] = usePageView<ProfileTab>(initialTab, parseProfileTab, 'quiz', 'tab')
+export function ProfileClient({ viewer, initialTab = 'rules' }: { viewer: Viewer; initialTab?: ProfileTab }) {
+  const [tab, setTab] = usePageView<ProfileTab>(initialTab, parseProfileTab, 'rules', 'tab')
   const profile = useOperatorProfile()
-  const [answers, setAnswers] = useState<Answers>({})
-  const [index, setIndex] = useState(0)
-  const [before, setBefore] = useState<Answers | null>(null)
-  const [scenario, setScenario] = useState<ScenarioId>('status')
   const [prompt, setPrompt] = useState(TEST_PROMPTS[0].prompt)
-  const [source, setSource] = useState<DirectiveSource>('picks')
+  const [source, setSource] = useState<DirectiveSource>('saved')
+  const [draftText, setDraftText] = useState('')
   const [compare, setCompare] = useState<CompareState>({ kind: 'idle' })
-  const [saving, setSaving] = useState(false)
-  const [status, setStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
-  const revision = useRef(0) // counts changes to the picks, so a save can tell whether it is out of date
-  useEffect(() => { setAnswers(loadAnswers()) }, [])
 
-  const keep = (next: Answers) => {
-    revision.current++
-    setAnswers(next)
-    setStatus(storeAnswers(next) ? null : { kind: 'error', text: NOT_KEPT })
-  }
-  const saveQuiz = async () => {
-    setSaving(true)
-    setStatus(null)
-    const sent = revision.current
-    const kept = storeAnswers(answers)
-    const said = saveMessage(await saveCalibration(answers, send))
-    setStatus(settledStatus(kept ? said : { kind: 'error', text: `${said.text} ${NOT_KEPT}` }, sent, revision.current))
-    await profile.reload()
-    setSaving(false)
-  }
-
-  const picks = deriveRules(answers).map((r) => r.directive)
   const stored = profile.data?.profile ?? null
   const savedRules = stored ? savedRuleCount(stored) : 0
   const compareReq = useRef(0)
   const compareAbort = useRef<AbortController | null>(null)
   useEffect(() => () => { compareAbort.current?.abort() }, [])
   const run = async () => {
+    const parsedDraft = source === 'draft' ? parsePlainRules(draftText) : null
+    if (parsedDraft && parsedDraft.tooLong.length > 0) {
+      setCompare({ kind: 'error', error: `${parsedDraft.tooLong.length} draft rule(s) exceed 280 characters. Shorten them before running Live Compare.` })
+      return
+    }
     compareAbort.current?.abort()
     const ctrl = new AbortController()
     compareAbort.current = ctrl
     const id = ++compareReq.current
-    const sent = { prompt: prompt.trim(), directives: source === 'picks' ? picks : [] }
+    const directives = parsedDraft ? parsedDraft.valid : []
+    const sent = { prompt: prompt.trim(), directives }
     setCompare({ kind: 'running' })
     const a = await runCompare(sent.prompt, sent.directives, ctrl.signal)
     if (compareReq.current !== id || ctrl.signal.aborted) return
@@ -173,34 +151,21 @@ export function ProfileClient({ viewer, initialTab = 'quiz' }: { viewer: Viewer;
       <div className="profile-grid hub-sf-scroll ps">
         {profile.error && !profile.data && (
           <div className="ps-banner" role="alert" data-testid="profile-rules-unavailable">
-            <p>Saved rules are not available: {profile.error}. Calibration and offline examples still work in this browser, but nothing can be saved to your profile.</p>
+            <p>Saved rules are not available: {profile.error}. Display preferences still work in this browser.</p>
             <button type="button" className="btn sm" onClick={() => void profile.reload()}>Try again</button>
           </div>
         )}
 
-        <div {...panel('quiz')}>
-          <CalibrationQuizView
-            answers={answers} index={index} busy={saving} status={status} canUndo={before !== null}
-            onIndex={setIndex}
-            onAnswer={(id, choice) => { setBefore(null); keep({ ...answers, [id]: choice }) }}
-            onPreset={(next) => { setBefore(answers); keep(next) }}
-            onUndo={() => { if (before) keep(before); setBefore(null) }}
-            onSave={() => void saveQuiz()}
-            onCompare={() => { setSource('picks'); setTab('test-drive') }}
-            saved={stored ? { bytes: stored.bytes, limit: stored.limit, hard: stored.hard.length, rules: savedRules } : null}
-          />
+        <div {...panel('rules')}>
+          <OperatorProfilePanel state={profile} onCompare={() => { setSource('saved'); setTab('test-drive') }} />
         </div>
 
         <div {...panel('test-drive')}>
           <TestDriveView
-            answers={answers} prompt={prompt} source={source} picks={picks} savedRules={savedRules} state={compare} scenario={scenario}
-            onPrompt={setPrompt} onSource={setSource} onRun={() => void run()} onScenario={setScenario}
+            prompt={prompt} source={source} draftText={draftText} savedRules={savedRules} state={compare}
+            onPrompt={setPrompt} onSource={setSource} onDraftText={setDraftText} onRun={() => void run()}
           />
           <StopGate revision={profile.data?.profile ?? null} />
-        </div>
-
-        <div {...panel('rules')}>
-          <OperatorProfilePanel state={profile} />
         </div>
 
         <div {...panel('display')}>

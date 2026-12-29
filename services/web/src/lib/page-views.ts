@@ -57,15 +57,14 @@ export function parseSignalsTab(raw?: string | null): SignalsTab {
   return 'feed'
 }
 
-export type StudioView = 'grid' | 'presets' | 'speedrun'
+export type StudioView = 'canvas' | 'dashboards' | 'grid' | 'presets' | 'speedrun'
 
-/** `/studio?view=`: the widget grid dashboards (default), 1-click presets & live pack widgets (SPEC-0097),
- *  or the Design Speedrun engine (design spec fnv1a-7e19f85e 16Y). */
+/** `/studio?view=`: the Stitch/Figma visual artboard canvas (default), or existing read-only dashboards. */
 export function parseStudioView(raw?: string | null): StudioView {
   const k = (raw ?? '').trim().toLowerCase()
+  if (k === 'dashboards' || k === 'grid') return 'dashboards'
   if (k === 'presets' || k === 'packs' || k === 'widgets') return 'presets'
-  if (k === 'speedrun' || k === 'design' || k === 'design-speedrun') return 'speedrun'
-  return 'grid'
+  return 'canvas'
 }
 
 /** `/graphs?view=`: Execution DAGs (default), the pipeline speed graph, and the knowledge graphs. */

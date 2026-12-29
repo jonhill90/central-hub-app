@@ -18,8 +18,20 @@ async function readSessionCookie(): Promise<string | undefined> {
 }
 
 export default async function Studio(props: { searchParams?: Promise<Search> }) {
-  const [data, cookie, sp] = await Promise.all([loadTinkerLiveData(), readSessionCookie(), props?.searchParams ?? Promise.resolve({} as Search)])
+  const [data, cookie, sp] = await Promise.all([
+    loadTinkerLiveData(),
+    readSessionCookie(),
+    props?.searchParams ?? Promise.resolve({} as Search),
+  ])
   const sync = studioSync(cookie)
-  const raw = Array.isArray(sp.view) ? sp.view[0] : sp.view
-  return <StudioWorkspaceClient initialView={parseStudioView(raw)} liveData={data} sync={sync} />
+  const rawView = Array.isArray(sp.view) ? sp.view[0] : sp.view
+  const rawPage = Array.isArray(sp.page) ? sp.page[0] : sp.page
+  return (
+    <StudioWorkspaceClient
+      initialView={parseStudioView(rawView)}
+      initialPage={rawPage}
+      liveData={data}
+      sync={sync}
+    />
+  )
 }

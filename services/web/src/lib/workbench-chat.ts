@@ -358,7 +358,7 @@ export const THREAD_STATUSES = ['ok', 'blocked', 'error'] as const
 const META_KEYS = ['provider_name', 'provider_kind', 'finish_reason', 'latency_ms', 'tokens_per_sec', 'tokens_estimated', 'reply_truncated', 'truncated', 'code', 'http_status', 'provider_id', 'model_id', 'redacted', 'harness', 'harness_job_id', 'worker_id', 'actor', 'surface'] as const
 // Spec 0044 & 0078: the harness and actor/surface keys' own rules, so no other text passes under their names.
 const META_RULES: Partial<Record<(typeof META_KEYS)[number], RegExp>> = {
-  harness: /^(claude|codex|gemini)-acpx$/,
+  harness: /^(claude-acpx|codex-acpx|gemini-acpx|antigravity|hermes|openclaw|claude-code|codex)$/,
   harness_job_id: /^hj-[0-9a-f]{8,64}$/,
   worker_id: /^[a-z0-9][a-z0-9._-]{0,63}$/,
   actor: /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$/,

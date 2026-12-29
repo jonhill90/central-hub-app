@@ -7,6 +7,7 @@ import {
   AGY_STATUS_OFFLINE,
   agyBadgeLabel,
   compilePromptWithApi,
+  dispatchAgyTurn,
   dispatchHarnessTurn,
   fetchAgyConversations,
   fetchAgyStatus,
@@ -339,6 +340,114 @@ describe('W31-S3 in-app agy client and graceful fallback', () => {
         '/api/v1/harnesses/jobs/hj-openclaw01',
         '/api/v1/harnesses/jobs/hj-openclaw01',
       ])
+    })
+
+    it('fails honestly on empty completed reply, expired job, HTTP poll error, and unreachable poll error', async () => {
+      const makeDispatch = (jobId: string) =>
+        new Response(JSON.stringify({ dispatched: true, job: { job_id: jobId, status: 'queued' } }), { status: 202 })
+
+      const emptyRes = await dispatchHarnessTurn(
+        'openclaw',
+        'ping',
+        undefined,
+        undefined,
+        async (input) =>
+          String(input) === '/api/v1/harnesses/dispatch'
+            ? makeDispatch('hj-empty')
+            : new Response(JSON.stringify({ job_id: 'hj-empty', status: 'completed', result_text: '   ' }), {
+                status: 200,
+              }),
+        0,
+      )
+      expect(emptyRes).toEqual({ dispatched: true, status: 'failed', jobId: 'hj-empty', error: 'empty_reply' })
+
+      const expiredRes = await dispatchHarnessTurn(
+        'hermes',
+        'ping',
+        undefined,
+        undefined,
+        async (input) =>
+          String(input) === '/api/v1/harnesses/dispatch'
+            ? makeDispatch('hj-expired')
+            : new Response(JSON.stringify({ job_id: 'hj-expired', status: 'expired' }), { status: 200 }),
+        0,
+      )
+      expect(expiredRes).toEqual({ dispatched: true, status: 'failed', jobId: 'hj-expired', error: 'job_expired' })
+
+      const httpErrRes = await dispatchHarnessTurn(
+        'hermes',
+        'ping',
+        undefined,
+        undefined,
+        async (input) =>
+          String(input) === '/api/v1/harnesses/dispatch'
+            ? makeDispatch('hj-http')
+            : new Response('boom', { status: 502 }),
+        0,
+      )
+      expect(httpErrRes).toEqual({ dispatched: true, status: 'failed', jobId: 'hj-http', error: 'poll_http_502' })
+
+      const netErrRes = await dispatchHarnessTurn(
+        'hermes',
+        'ping',
+        undefined,
+        undefined,
+        async (input) => {
+          if (String(input) === '/api/v1/harnesses/dispatch') return makeDispatch('hj-net')
+          throw new Error('ECONNRESET')
+        },
+        0,
+      )
+      expect(netErrRes).toEqual({ dispatched: true, status: 'failed', jobId: 'hj-net', error: 'poll_unreachable' })
+    })
+
+    it('dispatchAgyTurn fails honestly on empty reply, expired job, HTTP poll error, and unreachable poll error', async () => {
+      const makeDispatch = (jobId: string) =>
+        new Response(JSON.stringify({ job_id: jobId }), { status: 202 })
+
+      const emptyRes = await dispatchAgyTurn(
+        'ping',
+        undefined,
+        async (input) =>
+          String(input) === '/api/v1/harnesses/agy/conversations'
+            ? makeDispatch('agy-empty')
+            : new Response(JSON.stringify({ status: 'completed', result_text: '   ' }), { status: 200 }),
+        0,
+      )
+      expect(emptyRes).toEqual({ dispatched: true, status: 'failed', jobId: 'agy-empty', error: 'empty_reply' })
+
+      const expiredRes = await dispatchAgyTurn(
+        'ping',
+        undefined,
+        async (input) =>
+          String(input) === '/api/v1/harnesses/agy/conversations'
+            ? makeDispatch('agy-expired')
+            : new Response(JSON.stringify({ status: 'expired' }), { status: 200 }),
+        0,
+      )
+      expect(expiredRes).toEqual({ dispatched: true, status: 'failed', jobId: 'agy-expired', error: 'job_expired' })
+
+      const httpErrRes = await dispatchAgyTurn(
+        'ping',
+        undefined,
+        async (input) =>
+          String(input) === '/api/v1/harnesses/agy/conversations'
+            ? makeDispatch('agy-http')
+            : new Response('boom', { status: 503 }),
+        0,
+      )
+      expect(httpErrRes).toEqual({ dispatched: true, status: 'failed', jobId: 'agy-http', error: 'poll_http_503' })
+
+      const netErrRes = await dispatchAgyTurn(
+        'ping',
+        undefined,
+        async (input) => {
+          if (String(input) === '/api/v1/harnesses/agy/conversations') return makeDispatch('agy-net')
+          throw new Error('ECONNRESET')
+        },
+        0,
+      )
+      expect(netErrRes).toEqual({ dispatched: true, status: 'failed', jobId: 'agy-net', error: 'poll_unreachable' })
     })
 
     it('rejects unauthenticated GET /api/v1/harnesses/jobs/:jobId with 401 sign_in_required', async () => {

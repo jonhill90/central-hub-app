@@ -87,7 +87,7 @@ export function TestDriveView({ answers, prompt, source, picks, savedRules, stat
       {state.kind === 'running' && <p className="muted" role="status">Two real replies are being written. This can take a moment.</p>}
       {state.kind === 'error' && (
         <div className="td-error" role="alert" data-testid="compare-error">
-          <strong>No comparison. Nothing was generated.</strong>
+          <strong>Comparison did not complete.</strong>
           <span>{state.error}</span>
         </div>
       )}

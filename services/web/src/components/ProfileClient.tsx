@@ -122,10 +122,18 @@ export function ProfileClient({ viewer, initialTab = 'quiz' }: { viewer: Viewer;
   const picks = deriveRules(answers).map((r) => r.directive)
   const stored = profile.data?.profile ?? null
   const savedRules = stored ? savedRuleCount(stored) : 0
+  const compareReq = useRef(0)
+  const compareAbort = useRef<AbortController | null>(null)
+  useEffect(() => () => { compareAbort.current?.abort() }, [])
   const run = async () => {
+    compareAbort.current?.abort()
+    const ctrl = new AbortController()
+    compareAbort.current = ctrl
+    const id = ++compareReq.current
     const sent = { prompt: prompt.trim(), directives: source === 'picks' ? picks : [] }
     setCompare({ kind: 'running' })
-    const a = await runCompare(sent.prompt, sent.directives)
+    const a = await runCompare(sent.prompt, sent.directives, ctrl.signal)
+    if (compareReq.current !== id || ctrl.signal.aborted) return
     setCompare(a.ok ? { kind: 'done', result: a.result, sent } : { kind: 'error', error: a.error })
   }
 

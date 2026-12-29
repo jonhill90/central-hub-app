@@ -1,8 +1,8 @@
 """SPEC-0135: HTTP through the real chat gate, SQLite ledger and a recording provider transport."""
 
 import json
-
 import socket
+import threading
 from http.client import HTTPResponse
 
 import pytest
@@ -34,12 +34,16 @@ def served(tmp_path):
             fields = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json",
                       "Content-Length": len(data), **(headers or {})}
             lines = [f"{method} {url} HTTP/1.0", *(f"{k}: {v}" for k, v in fields.items()), "", ""]
+            payload = "\r\n".join(lines).encode() + data
             client, server = socket.socketpair()
             with client, server, HTTPResponse(client) as response:
-                client.sendall("\r\n".join(lines).encode() + data)
-                handler(server, ("localhost", 0), None)
+                srv = threading.Thread(target=handler, args=(server, ("localhost", 0), None), daemon=True)
+                srv.start()
+                client.sendall(payload)
                 response.begin()
-                return response.status, json.loads(response.read()), response.headers
+                body_bytes = response.read()
+                srv.join(timeout=5)
+                return response.status, json.loads(body_bytes), response.headers
 
         return call
 
@@ -87,7 +91,8 @@ def test_refusals(served):
     transport = Recorder(body=REPLIES["openai"])
     call = served(transport)
     for fields in ({"prompt": ""}, {"prompt": "x" * 4001}, {"actor": "other"}, {"directives": ["x"] * 21},
-                   {"directives": ["x" * 301]}, {"directives": ["ghp_" + "a" * 36]}, {"directives": [1]}):
+                   {"directives": ["x" * 301]}, {"directives": ["ghp_" + "a" * 36]},
+                   {"directives": ["AIzaSyTestKey1234567890"]}, {"directives": [1]}):
         assert call("POST", COMPARE, {"prompt": "Hi", **fields})[0] == 400
     status, body, _ = call("POST", COMPARE, {"prompt": "Hi", "agent_id": "missing"})
     assert status == 422
@@ -96,3 +101,17 @@ def test_refusals(served):
     assert call("PUT", "/workbench/agents/builder-core", {"rpm_limit": 1})[0] == 200
     assert call("POST", COMPARE, {"prompt": "Hi"})[0] == 429
     assert len(transport.calls) == call("GET", "/workbench/usage")[1]["calls"] == 1
+
+
+def test_large_soul_preserves_profile_guardrail_and_context(served):
+    transport = Recorder(body=REPLIES["openai"])
+    call = served(transport)
+    assert call("POST", RULES, {"action": "save", "directive": "Lead with a compact table", "gate": "preference"},
+                headers=ACTOR)[0] == 200
+    assert call("PUT", "/workbench/agents/builder-core", {"soul_md": "S" * 16000})[0] == 200
+    status, answer, _ = call("POST", "/workbench/chat", {"agent_id": "builder-core", "messages": HELLO}, headers=ACTOR)
+    assert status == 200
+    sent_system = json.loads(transport.calls[-1].body)["messages"][0]["content"]
+    assert "Lead with a compact table" in sent_system
+    assert "never claim to have done it" in sent_system
+    assert answer["truncated"] is True

@@ -352,25 +352,37 @@ def agent_policy(agent: Mapping[str, Any]) -> PolicySpec:
     )
 
 
-def system_prompt(agent: Mapping[str, Any]) -> tuple[str, bool]:
-    """The agent's system prompt, cut at SYSTEM_PROMPT_MAX characters, and whether it was cut."""
-    lines = [f"You are {agent['display_name']} ({agent['handle']}), a Central Hub workbench agent."]
+def system_prompt(agent: Mapping[str, Any], max_chars: int = SYSTEM_PROMPT_MAX) -> tuple[str, bool]:
+    """The agent's system prompt, cut at `max_chars` characters, and whether it was cut.
+    Always preserves the chat guardrail footer by trimming SOUL.md first when over budget."""
+    head = [f"You are {agent['display_name']} ({agent['handle']}), a Central Hub workbench agent."]
     if agent.get("role"):
-        lines.append(f"Role: {agent['role']}")
-    if agent.get("soul_md", "").strip():
-        lines += ["", "## SOUL.md", agent["soul_md"].strip()]
+        head.append(f"Role: {agent['role']}")
+    tail: list[str] = []
     if agent.get("rules"):
-        lines += ["", "## RULES.md (hard constraints)"] + [f"- {r}" for r in agent["rules"]]
-    lines += ["", "## Context"]
-    lines.append("Skills: " + (", ".join(agent["skills"]) if agent.get("skills") else "none"))
-    lines.append("Tools and MCP granted: " + (", ".join(agent["tools"]) if agent.get("tools") else "none"))
-    lines.append(f"Box: {agent.get('box_runtime')} on {agent.get('box_target')}"
-                 + (", GUI/VNC on" if agent.get("box_gui_vnc") else ""))
-    lines += ["", "This is a chat turn in the Central Hub's /chat workspace. You cannot call tools, reach systems or "
-              "run anything from here: say what you would do, and never claim to have done it."]
-    cut = truncate_disclosed("\n".join(lines), SYSTEM_PROMPT_MAX)
+        tail += ["", "## RULES.md (hard constraints)"] + [f"- {r}" for r in agent["rules"]]
+    tail += ["", "## Context"]
+    tail.append("Skills: " + (", ".join(agent["skills"]) if agent["skills"] else "none"))
+    tail.append("Tools and MCP granted: " + (", ".join(agent["tools"]) if agent["tools"] else "none"))
+    tail.append(f"Box: {agent.get('box_runtime')} on {agent.get('box_target')}"
+                + (", GUI/VNC on" if agent.get("box_gui_vnc") else ""))
+    tail += ["", "This is a chat turn in the Central Hub's /chat workspace. You cannot call tools, reach systems or "
+             "run anything from here: say what you would do, and never claim to have done it."]
+    soul = agent.get("soul_md", "").strip()
+    lines = (head + ["", "## SOUL.md", soul] + tail) if soul else (head + tail)
+    joined = "\n".join(lines)
+    if len(joined) <= max_chars:
+        return joined, False
+    if soul:
+        fixed = "\n".join(head + ["", "## SOUL.md", ""] + tail)
+        soul_budget = max(0, max_chars - len(fixed))
+        if soul_budget >= 64:
+            cut_soul = truncate_disclosed(soul, soul_budget)
+            rebuilt = "\n".join(head + ["", "## SOUL.md", cut_soul.text] + tail)
+            if len(rebuilt) <= max_chars:
+                return rebuilt, True
+    cut = truncate_disclosed(joined, max_chars)
     return cut.text, cut.truncated
-
 
 # --- the provider --------------------------------------------------------------------------------------------------------
 
@@ -913,13 +925,14 @@ def _admitted(agent: Mapping[str, Any], agent_id: str, asked: str | None, messag
         policy = policy_override if policy_override is not None else agent_policy(agent)
     except (PolicyError, KeyError, InvalidOperation, TypeError):
         raise ChatRefused(403, "policy_invalid", GATE_DETAIL["policy_invalid"], **named) from None
-    system, truncated = system_prompt(agent)
+    reserve = (len(profile["slice"]) + 2) if profile else 0
+    system, truncated = system_prompt(agent, max_chars=max(2048, SYSTEM_PROMPT_MAX - reserve))
     # Spec 0044; spec 0046: and the connectors bound to the agent.
     bundle = build_context(agent, messages[-1]["content"], facts_factory, connectors=bound_connectors(store, agent))
-    system = f"{system}\n\n{bundle.text}"
     if profile:
-        cut = truncate_disclosed(profile["slice"] + "\n" + system, SYSTEM_PROMPT_MAX)
-        system, truncated = cut.text, truncated or cut.truncated
+        system = f"{profile['slice']}\n\n{system}\n\n{bundle.text}"
+    else:
+        system = f"{system}\n\n{bundle.text}"
     prompt_tokens = estimate_tokens(system, *(m["content"] for m in messages))
     try:
         return _try_model_turn(agent, agent_id, model_id, policy, system, truncated, messages,
@@ -1201,6 +1214,11 @@ class OpeningLedger:
             return ledger.summarize(principal, now)
 
 
+_EXTRA_SECRET_RE = re.compile(
+    r"(?:AIza[0-9A-Za-z_-]{12,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.)"
+)
+
+
 def _compare_profile(store: WorkbenchStore, actor: str, body: dict) -> dict:
     if set(body) - {"prompt", "directives", "agent_id", "model_id"}:
         raise _bad("unexpected compare field")
@@ -1211,7 +1229,8 @@ def _compare_profile(store: WorkbenchStore, actor: str, body: dict) -> dict:
     fields.extend((d, 300) for d in directives)
     fields.extend((body[k], 300) for k in ("agent_id", "model_id") if k in body)
     for value, limit in fields:
-        if not isinstance(value, str) or not value.strip() or len(value) > limit or looks_like_a_key(value):
+        if (not isinstance(value, str) or not value.strip() or len(value) > limit
+                or looks_like_a_key(value) or _EXTRA_SECRET_RE.search(value)):
             raise _bad(f"expected nonblank text up to {limit} characters without keys or tokens")
     saved = store.active_rules(actor, profile=True)
     if not directives:

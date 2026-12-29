@@ -287,25 +287,34 @@ export type CompareSide = CompareReply
 export type CompareResult = CompareResponse
 export type Compared = { ok: true; result: CompareResult } | { ok: false; error: string }
 
+const VERDICTS = new Set(['PASS', 'REJECT', 'UNCHECKED'])
+
 const isSide = (v: unknown): v is CompareSide => {
   const s = v as CompareSide | null
   return !!s && typeof s.text === 'string' && typeof s.words === 'number' && typeof s.latency_ms === 'number'
-    && !!s.stop_gate && Array.isArray(s.stop_gate.violations) && Array.isArray(s.stop_gate.unchecked)
+    && !!s.stop_gate && typeof s.stop_gate.verdict === 'string' && VERDICTS.has(s.stop_gate.verdict)
+    && typeof s.stop_gate.checked === 'number'
+    && Array.isArray(s.stop_gate.violations) && Array.isArray(s.stop_gate.unchecked)
 }
 
 /** Ask the server for a real reply with and without the rules. Every failure is its own words; no reply is made up. */
-export async function runCompare(prompt: string, directives: string[]): Promise<Compared> {
+export async function runCompare(prompt: string, directives: string[], signal?: AbortSignal): Promise<Compared> {
   try {
     const res = await fetch(COMPARE_API, {
-      method: 'POST', credentials: 'same-origin', cache: 'no-store',
+      method: 'POST', credentials: 'same-origin', cache: 'no-store', signal,
       headers: { 'Content-Type': 'application/json', 'X-Central-Hub-Action': '1' },
       body: JSON.stringify({ prompt, directives }),
     })
     const data = await res.json().catch(() => null)
-    if (res.ok && data?.ok === true && isSide(data.baseline) && isSide(data.calibrated)) return { ok: true, result: data as CompareResult }
+    if (res.ok && data?.ok === true && typeof data.model === 'string' && typeof data.provider === 'string'
+      && typeof data.agent_id === 'string' && typeof data.prompt === 'string'
+      && typeof data.injected_slice === 'string' && typeof data.injected_bytes === 'number'
+      && typeof data.injected_rules === 'number'
+      && isSide(data.baseline) && isSide(data.calibrated)) return { ok: true, result: data as CompareResult }
     const said = typeof data?.error === 'string' ? data.error : typeof data?.detail === 'string' ? data.detail : null
-    return { ok: false, error: `${res.status}: ${said ?? 'the server did not return a comparison'}` }
-  } catch {
+    return { ok: false, error: `${res.status}: ${said ?? 'the server did not return a valid comparison'}` }
+  } catch (err) {
+    if ((err as { name?: string })?.name === 'AbortError') return { ok: false, error: 'aborted' }
     return { ok: false, error: 'the app could not be reached' }
   }
 }

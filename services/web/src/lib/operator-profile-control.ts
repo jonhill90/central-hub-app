@@ -20,6 +20,8 @@ function ruleId(v: unknown): string {
   return typeof v === 'string' && RULE_ID.test(v) ? v : bad('id is a rule id')
 }
 
+const EXTRA_SECRET = /(?:AIza[0-9A-Za-z_-]{12,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.)/
+
 async function upstreamBody(req: Request, compare = false): Promise<Record<string, unknown>> {
   if (!(req.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json')) bad('the body must be application/json')
   const raw = await req.text()
@@ -30,7 +32,7 @@ async function upstreamBody(req: Request, compare = false): Promise<Record<strin
   if (!isObj(body)) return bad('the body must be a JSON object')
   if (compare) {
     const valid = (value: unknown, limit: number) => typeof value === 'string' && value.trim().length > 0
-      && Array.from(value).length <= limit && !looksLikeAKey(value)
+      && Array.from(value).length <= limit && !looksLikeAKey(value) && !EXTRA_SECRET.test(value)
     if (Object.keys(body).some(k => !['prompt', 'directives', 'agent_id', 'model_id'].includes(k))) bad('unexpected compare field')
     if (!valid(body.prompt, 4000)) bad('provide a prompt of 1 to 4000 characters without keys or tokens')
     if (body.directives !== undefined && (!Array.isArray(body.directives) || body.directives.length > 20

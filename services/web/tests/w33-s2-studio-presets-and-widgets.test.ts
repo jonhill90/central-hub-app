@@ -418,7 +418,6 @@ describe('SPEC-0097 hygiene, zero hex literals, and locked runtime deps', () => 
     'src/app/api/v1/packs/widgets/route.ts',
     'src/app/api/v1/studio/rooms/[roomId]/layout/route.ts',
     'src/components/studio/PackWidgetBlock.tsx',
-    'src/components/studio/FloatingStudioDock.tsx',
     'src/components/studio/StudioWorkspaceClient.tsx',
     'src/styles/tinker-v2.css',
     '../../docs/specs/0097-in-app-studio-presets-and-pack-widget-renderer.md',

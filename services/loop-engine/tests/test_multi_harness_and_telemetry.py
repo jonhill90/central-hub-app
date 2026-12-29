@@ -17,7 +17,7 @@ from loop_engine.wave_spans import (
 from loop_engine.workbench import SqliteWorkbenchStore, WorkbenchInvalid
 
 
-def test_openclaw_and_hermes_in_worker_harnesses_and_safe_invocation() -> None:
+def test_openclaw_and_hermes_in_worker_harnesses_and_safe_invocation(monkeypatch) -> None:
     assert "openclaw" in harness_worker.HARNESSES
     assert "hermes" in harness_worker.HARNESSES
     argv, stdin_text = harness_worker.build_harness_invocation(
@@ -29,41 +29,79 @@ def test_openclaw_and_hermes_in_worker_harnesses_and_safe_invocation() -> None:
     assert argv == ["openclaw", "agent", "exec", "--message-file", "-", "--no-auth-env-only", "--model", "open-model-1"]
     assert stdin_text == "Check status"
 
-    # Malicious flag-like model hints must be ignored.
-    argv2, _ = harness_worker.build_harness_invocation(
-        harness_worker.DEFAULT_TEMPLATE,
-        "openclaw",
-        "Hello",
-        model_hint="--danger",
-    )
-    assert argv2 == ["openclaw", "agent", "exec", "--message-file", "-", "--no-auth-env-only"]
+    # Malicious flag-like model hints (including leading whitespace) must be ignored.
+    for bad_hint in ("--danger", " --danger"):
+        argv_bad, _ = harness_worker.build_harness_invocation(
+            harness_worker.DEFAULT_TEMPLATE,
+            "openclaw",
+            "Hello",
+            model_hint=bad_hint,
+        )
+        assert argv_bad == ["openclaw", "agent", "exec", "--message-file", "-", "--no-auth-env-only"]
 
-    # Two interleaved OpenClaw turns must invoke headless isolated agent exec with no shared main session.
-    t1_argv, t1_stdin = harness_worker.build_harness_invocation(
-        harness_worker.DEFAULT_TEMPLATE,
-        "openclaw",
-        "thread-alpha secret-1",
+    # Two interleaved OpenClaw turns via HarnessWorker._execute must spawn isolated subprocesses
+    # with no shared main session or --state-dir, shell=False, and non-bleeding stdin/stdout.
+    import threading
+
+    class _FakeClient:
+        def post(self, path: str, body: dict):
+            return harness_worker.Answer(200, {})
+
+    calls: list[dict] = []
+
+    class _FakePopen:
+        def __init__(self, argv, **kwargs):
+            self.argv = list(argv)
+            self.kwargs = kwargs
+            self.returncode = 0
+            self.pid = 1000 + len(calls)
+
+        def poll(self):
+            return 0
+
+        def communicate(self, stdin_text, timeout=None):
+            calls.append({"argv": self.argv, "shell": self.kwargs.get("shell"), "stdin": stdin_text})
+            return f"reply:{stdin_text}", ""
+
+    monkeypatch.setattr(harness_worker.subprocess, "Popen", _FakePopen)
+    worker = harness_worker.HarnessWorker(
+        _FakeClient(),
+        worker_id="oc-iso-worker",
+        harnesses=["openclaw"],
     )
-    t2_argv, t2_stdin = harness_worker.build_harness_invocation(
-        harness_worker.DEFAULT_TEMPLATE,
-        "openclaw",
-        "thread-beta secret-2",
-        model_hint="open-model-2",
+    lost = threading.Event()
+    res_a = worker._execute(
+        {"job_id": "job-a", "harness": "openclaw", "prompt_text": "thread-alpha secret-1"},
+        lost,
     )
-    t1_followup_argv, t1_followup_stdin = harness_worker.build_harness_invocation(
-        harness_worker.DEFAULT_TEMPLATE,
-        "openclaw",
-        "thread-alpha followup",
+    res_b = worker._execute(
+        {
+            "job_id": "job-b",
+            "harness": "openclaw",
+            "prompt_text": "thread-beta secret-2",
+            "context": {"model_hint": "open-model-2"},
+        },
+        lost,
     )
-    for call_argv in (t1_argv, t2_argv, t1_followup_argv):
-        assert call_argv[:5] == ["openclaw", "agent", "exec", "--message-file", "-"]
-        assert "--no-auth-env-only" in call_argv
-        assert "--agent" not in call_argv
-        assert "main" not in call_argv
-    assert t1_stdin == "thread-alpha secret-1"
-    assert t2_stdin == "thread-beta secret-2"
-    assert t1_followup_stdin == "thread-alpha followup"
-    assert t1_argv is not t2_argv
+    res_a2 = worker._execute(
+        {"job_id": "job-a2", "harness": "openclaw", "prompt_text": "thread-alpha followup"},
+        lost,
+    )
+
+    assert len(calls) == 3
+    for call in calls:
+        assert call["shell"] is False
+        assert call["argv"][:5] == ["openclaw", "agent", "exec", "--message-file", "-"]
+        assert "--no-auth-env-only" in call["argv"]
+        assert "--agent" not in call["argv"]
+        assert "main" not in call["argv"]
+        assert "--state-dir" not in call["argv"]
+    assert calls[0]["stdin"] == "thread-alpha secret-1"
+    assert calls[1]["stdin"] == "thread-beta secret-2"
+    assert calls[2]["stdin"] == "thread-alpha followup"
+    assert res_a == ("completed", "reply:thread-alpha secret-1", None)
+    assert res_b == ("completed", "reply:thread-beta secret-2", None)
+    assert res_a2 == ("completed", "reply:thread-alpha followup", None)
 
     # Hermes reads stdin safely via --query-file - --oneshot -Q (bare -q rejects empty arg).
     h_argv, h_stdin = harness_worker.build_harness_invocation(

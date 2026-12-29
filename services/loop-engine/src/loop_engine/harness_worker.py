@@ -115,9 +115,10 @@ def build_harness_invocation(
         return command_for(template, harness), prompt
 
     safe_model: str | None = None
-    if isinstance(model_hint, str) and model_hint.strip() and not model_hint.startswith("-"):
-        if AGY_MODEL_RE.fullmatch(model_hint.strip()):
-            safe_model = model_hint.strip()
+    if isinstance(model_hint, str):
+        stripped = model_hint.strip()
+        if stripped and not stripped.startswith("-") and AGY_MODEL_RE.fullmatch(stripped):
+            safe_model = stripped
 
     if harness == "antigravity":
         try:

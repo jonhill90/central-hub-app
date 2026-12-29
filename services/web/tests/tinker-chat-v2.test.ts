@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { readFileSync } from 'node:fs'
-import { checkChat } from '@/lib/workbench-chat'
+import { checkChat, messageOut } from '@/lib/workbench-chat'
 import {
   appendLocalMessages,
   buildChatRequestBody,
@@ -192,6 +192,30 @@ describe('TinkerChat live API request & response contract (specs 0038/0043/0044)
     expect(rowMsg.who).toBe('agent')
     expect(rowMsg.receiptText).toContain('claude-max-acpx/default')
     expect(rowMsg.provenance).toBe('via claude-acpx')
+  })
+
+  it('messageOut preserves metadata.harness for all 5 native harnesses and drops bogus', () => {
+    const base = {
+      message_id: 'cm-0123456789abcdef',
+      thread_id: 'ct-0123456789abcdef',
+      seq: 1,
+      role: 'assistant',
+      status: 'ok',
+      content: 'ok',
+      provider_id: 'p-1',
+      model_id: 'p-1/default',
+      usage_id: null,
+      tokens_in: 1,
+      tokens_out: 1,
+      cost_usd: '0.000000',
+      created_at: '2026-12-29T00:00:00Z',
+    }
+    for (const h of ['antigravity', 'hermes', 'openclaw', 'claude-code', 'codex']) {
+      const out = messageOut({ ...base, metadata: { harness: h } })
+      expect((out?.metadata as Record<string, unknown>)?.harness).toBe(h)
+    }
+    const bogus = messageOut({ ...base, metadata: { harness: 'bogus' } })
+    expect((bogus?.metadata as Record<string, unknown>)?.harness).toBeUndefined()
 
     const jobMsg = messageFromHarnessJob(
       {

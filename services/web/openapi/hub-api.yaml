@@ -4214,7 +4214,7 @@ components:
         worker_id: {$ref: '#/components/schemas/HarnessWorkerId'}
         display_name: {type: string, minLength: 1, maxLength: 128}
         host_label: {type: string, pattern: '^[a-z0-9._-]{1,64}$', description: a generic label for the machine, never its name or address}
-        harnesses: {type: array, maxItems: 3, items: {$ref: '#/components/schemas/AcpxHarness'}}
+        harnesses: {type: array, maxItems: 8, items: {$ref: '#/components/schemas/AcpxHarness'}}
         status: {enum: [online, busy, offline]}
         state: {enum: [online, busy, stale, offline]}
         active_job_id: {oneOf: [{$ref: '#/components/schemas/HarnessJobId'}, {type: 'null'}]}
@@ -4237,6 +4237,11 @@ components:
             claude-acpx: {type: integer, minimum: 0}
             codex-acpx: {type: integer, minimum: 0}
             gemini-acpx: {type: integer, minimum: 0}
+            antigravity: {type: integer, minimum: 0}
+            hermes: {type: integer, minimum: 0}
+            openclaw: {type: integer, minimum: 0}
+            claude-code: {type: integer, minimum: 0}
+            codex: {type: integer, minimum: 0}
     HarnessWorkersResult:
       type: object
       additionalProperties: false

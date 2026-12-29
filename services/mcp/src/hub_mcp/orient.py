@@ -431,6 +431,19 @@ def preferences_active_section() -> dict | list | str | None:
         if answer.get("ok") is True and isinstance(answer.get("result"), dict):
             res = answer["result"]
             raw = res.get("preferences")
+            digest_text = ""
+            try:
+                rules = loop_control._control(
+                    lambda: None,
+                    lambda: ("/workbench/operator-rules", None),
+                    admin=False,
+                )
+            except Exception:  # noqa: BLE001 - optional section never fails hub_orient
+                rules = {}
+            if isinstance(rules, dict) and rules.get("ok") is True and isinstance(rules.get("result"), dict):
+                digest = rules["result"].get("digest")
+                if isinstance(digest, str) and digest.strip():
+                    digest_text = digest.strip()
             if raw is None:
                 is_empty_store = (
                     res.get("total") == 0
@@ -438,21 +451,23 @@ def preferences_active_section() -> dict | list | str | None:
                     and not res.get("dislikes")
                     and not res.get("active_constraints")
                 )
-                if is_empty_store:
-                    try:
-                        rules = loop_control._control(
-                            lambda: None,
-                            lambda: ("/workbench/operator-rules", None),
-                            admin=False,
-                        )
-                    except Exception:  # noqa: BLE001
-                        rules = {}
-                    if rules.get("ok") is True and isinstance(rules.get("result"), dict):
-                        digest = rules["result"].get("digest")
-                        if isinstance(digest, str) and digest.strip():
-                            raw = digest.strip()
-                if raw is None:
+                if is_empty_store and digest_text:
+                    raw = digest_text
+                elif digest_text:
+                    # Place operator_rules FIRST so end-truncation at PREFERENCES_MAX_BYTES never drops them.
+                    merged: dict = {"operator_rules": digest_text, **res}
+                    existing_slice = res.get("compiled_slice")
+                    if isinstance(existing_slice, str) and existing_slice.strip():
+                        digest_lines = [ln.strip() for ln in digest_text.splitlines() if ln.strip()]
+                        existing_set = {ln.strip() for ln in existing_slice.splitlines() if ln.strip()}
+                        added = [ln for ln in digest_lines if ln not in existing_set]
+                        if added:
+                            merged["compiled_slice"] = "## Operator Rules\n" + "\n".join(added) + "\n\n" + existing_slice
+                    raw = merged
+                else:
                     raw = res
+            elif digest_text:
+                raw = {"operator_rules": digest_text, "preferences": raw}
             if isinstance(raw, str):
                 encoded = raw.encode("utf-8")
                 return raw if len(encoded) <= PREFERENCES_MAX_BYTES else encoded[:PREFERENCES_MAX_BYTES].decode("utf-8", errors="ignore")

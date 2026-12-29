@@ -107,37 +107,57 @@ def _has_preferences_entries(result: Any) -> bool:
 
 
 def preferences_list() -> dict:
-    """GET /api/v1/preferences (read-only), enriching with /workbench/operator-rules when empty."""
+    """GET /api/v1/preferences (read-only), always merging non-empty /workbench/operator-rules."""
     answer = loop_control._control(lambda: None, lambda: ("/api/v1/preferences", None), admin=False)
     if (
         isinstance(answer, dict)
         and answer.get("ok") is True
         and isinstance(answer.get("result"), dict)
-        and answer["result"].get("total") == 0
-        and not _has_preferences_entries(answer["result"])
     ):
-        rules = loop_control._control(
-            lambda: None,
-            lambda: ("/workbench/operator-rules", None),
-            admin=False,
-        )
+        try:
+            rules = loop_control._control(
+                lambda: None,
+                lambda: ("/workbench/operator-rules", None),
+                admin=False,
+            )
+        except Exception:  # noqa: BLE001 - fail-open so /api/v1/preferences still returns cleanly
+            rules = {}
         if isinstance(rules, dict) and rules.get("ok") is True and isinstance(rules.get("result"), dict):
             rules_data = rules["result"]
             digest = rules_data.get("digest") if isinstance(rules_data.get("digest"), str) else ""
             checks = rules_data.get("checks") if isinstance(rules_data.get("checks"), list) else []
             lines = [line.strip() for line in digest.splitlines() if line.strip()]
             if lines or checks:
-                merged = dict(answer["result"])
+                base = answer["result"]
+                merged = dict(base)
                 merged["operator_rules"] = {
                     "data_only": bool(rules_data.get("data_only", True)),
                     "digest": digest,
                     "checks": checks,
                 }
-                if lines:
-                    merged["compiled_slice"] = digest
-                    merged["compiled_slice_bytes"] = len(digest.encode("utf-8"))
-                merged["total"] = len(lines) if lines else len(checks)
-                merged["source"] = "operator_rules"
+                is_empty = base.get("total") == 0 and not _has_preferences_entries(base)
+                if is_empty:
+                    if lines:
+                        merged["compiled_slice"] = digest
+                        merged["compiled_slice_bytes"] = len(digest.encode("utf-8"))
+                    merged["total"] = len(lines) if lines else len(checks)
+                    merged["source"] = "operator_rules"
+                else:
+                    added_lines: list[str] = []
+                    existing_slice = base.get("compiled_slice") if isinstance(base.get("compiled_slice"), str) else ""
+                    if lines:
+                        existing_set = {ln.strip() for ln in existing_slice.splitlines() if ln.strip()}
+                        added_lines = [ln for ln in lines if ln not in existing_set]
+                        if added_lines:
+                            if existing_slice.strip():
+                                new_slice = existing_slice.rstrip() + "\n\n## Operator Rules\n" + "\n".join(added_lines)
+                            else:
+                                new_slice = "\n".join(added_lines)
+                            merged["compiled_slice"] = new_slice
+                            merged["compiled_slice_bytes"] = len(new_slice.encode("utf-8"))
+                    merged["operator_rules_count"] = len(lines) if lines else len(checks)
+                    if isinstance(base.get("total"), int):
+                        merged["total"] = base["total"] + (len(added_lines) if added_lines else 0)
                 return {**answer, "result": merged}
     return answer
 

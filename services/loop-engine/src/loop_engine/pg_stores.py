@@ -602,10 +602,64 @@ class _PgBase:
 class PgPreferencesStore(_PgBase):
     """PostgreSQL 16 backing for `PreferencesStore` and decision cards."""
 
-    def __init__(self, dsn: str, *, env_name: str = DSN_ENV, create_tables: bool = True) -> None:
+    def __init__(
+        self,
+        dsn: str,
+        *,
+        env_name: str = DSN_ENV,
+        create_tables: bool = True,
+        yaml_path: str | Path | None = None,
+    ) -> None:
         super().__init__(dsn, env_name=env_name, create_tables=create_tables)
+        self._seed_from_yaml(yaml_path)
         if os.environ.get("HUB_DEMO_SEED") == "1":
             self._seed_decision_cards()
+
+    def _seed_from_yaml(self, yaml_path: str | Path | None = None) -> int:
+        from .preferences import DEFAULT_TTL_DAYS, _default_preferences_path, _load_yaml_file
+
+        path = Path(yaml_path) if yaml_path is not None else _default_preferences_path()
+        if not path.is_file():
+            return 0
+        row = self._exec("SELECT COUNT(*) AS n FROM loop.loop_preferences").fetchone()
+        if row and int(row["n"]) > 0:
+            return 0
+        data = _load_yaml_file(path)
+        now = _pref_utc_now()
+        inserted = 0
+        with self._lock, self._db.transaction():
+            for bucket in VALID_BUCKETS:
+                for item in data.get(bucket) or []:
+                    if not isinstance(item, dict):
+                        continue
+                    item_id = str(item.get("id") or f"{bucket[:4]}-{uuid.uuid4().hex[:8]}")
+                    text = str(
+                        item.get("rule") if "constraints" in bucket else item.get("text") or item.get("rule") or ""
+                    )
+                    self._db.execute(
+                        """
+                        INSERT INTO loop.loop_preferences
+                          (id, bucket, text, scope, last_triggered_at, ttl_days, created_at, retired_at, reason, element, route, updated_at)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        ON CONFLICT (id) DO NOTHING
+                        """,
+                        (
+                            item_id,
+                            bucket,
+                            text,
+                            str(item.get("scope") or "global"),
+                            item.get("last_triggered_at"),
+                            int(item.get("ttl_days") or DEFAULT_TTL_DAYS),
+                            item.get("created_at") or now,
+                            item.get("retired_at"),
+                            item.get("reason"),
+                            item.get("element"),
+                            item.get("route"),
+                            now,
+                        ),
+                    )
+                    inserted += 1
+        return inserted
 
     def _seed_decision_cards(self) -> None:
         row = self._exec("SELECT COUNT(*) AS n FROM loop.loop_decision_cards").fetchone()

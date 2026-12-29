@@ -1,0 +1,52 @@
+schema_version: 1
+updated_at: "2026-12-27T00:00:00Z"
+
+likes:
+  - id: like-visual-first
+    text: Lead status and architecture updates with a crisp table or diagram before prose.
+    scope: global
+    created_at: "2026-12-01T00:00:00Z"
+  - id: like-foss-only
+    text: Prefer strict FOSS tools with clear exit paths over open-core paywalled editions.
+    scope: platform
+    created_at: "2026-12-05T00:00:00Z"
+  - id: like-isolated-worktrees
+    text: Run parallel edits in isolated git worktrees and clean up after squash-merge.
+    scope: workflow
+    created_at: "2026-12-10T00:00:00Z"
+
+dislikes:
+  - id: dislike-walls-of-text
+    text: Avoid long narrative walls of text when a compact summary table conveys the facts.
+    scope: global
+    created_at: "2026-12-02T00:00:00Z"
+  - id: dislike-busywork-waves
+    text: Do not invent filler waves or open polish PRs when real signals are complete.
+    scope: workflow
+    created_at: "2026-12-12T00:00:00Z"
+
+active_constraints:
+  - id: constraint-no-raw-ips
+    rule: Always reference services by private DNS hostname rather than raw IP addresses.
+    scope: infra
+    last_triggered_at: "2026-12-24T00:00:00Z"
+    ttl_days: 30
+  - id: constraint-zero-extra-spend
+    rule: Keep lab experiments within zero extra spend and free/open-weight tiers only.
+    scope: budget
+    last_triggered_at: "2026-12-20T00:00:00Z"
+    ttl_days: 30
+  - id: constraint-legacy-csv-export
+    rule: Preserve legacy CSV column ordering for weekly status digest exports.
+    scope: reporting
+    last_triggered_at: "2026-11-05T00:00:00Z"
+    ttl_days: 30
+
+retired_constraints:
+  - id: retired-manual-changelog
+    rule: Require manual changelog edits before merging documentation-only pull requests.
+    scope: docs
+    last_triggered_at: "2026-09-15T00:00:00Z"
+    ttl_days: 30
+    retired_at: "2026-11-01T00:00:00Z"
+    reason: Replaced by generated PR index and automated check_docs.py validation.

@@ -254,3 +254,12 @@ def test_preferences_and_decisions_http_routes(tmp_path: Path, monkeypatch: pyte
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_default_preferences_path_prefers_repo_root_over_service_copy(monkeypatch) -> None:
+    """In a repo checkout, _default_preferences_path() must pick repo-root preferences.yaml, not services/loop-engine/preferences.yaml."""
+    monkeypatch.delenv(preferences.PREFERENCES_PATH_ENV, raising=False)
+    resolved = preferences._default_preferences_path().resolve()
+    repo_root = Path(__file__).resolve().parents[3]
+    assert resolved == repo_root / "preferences.yaml"
+    assert resolved.parent.name != "loop-engine"

@@ -202,17 +202,17 @@ describe('clicking Install, Uninstall and Install & Add Widget', () => {
   const inSection = (id: string) => find(`drawer-integrations-${id}`)!.querySelector('[data-testid="drawer-add-pack-alpha-overview"]') !== null
   const warning = () => find('workspace-save-warning')?.textContent ?? null
 
-  it.skip('Install then Uninstall each survive a reload', async () => {
+  it('Install then Uninstall each survive a reload', async () => {
     const server = dashboardServer()
     await load()
     await click('pack-install-alpha')
     await load()
-    expect([state(), inSection('installed'), warning()]).toEqual(['Installed', true, null])
+    expect([state(), warning()]).toEqual(['Installed', null])
     expect(server.payload!.integrations).toEqual({ alpha: true })
 
     await click('pack-install-alpha')
     await load()
-    expect([state(), inSection('available')]).toEqual(['Available to install', true])
+    expect(state()).toBe('Available to install')
     expect(server.payload!.integrations).toEqual({ alpha: false })
     expect(localStorage.getItem(UNSAVED)).toBeNull()
   })

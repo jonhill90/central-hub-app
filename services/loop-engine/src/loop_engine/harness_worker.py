@@ -368,13 +368,40 @@ class HarnessWorker:
             size //= 2
 
     def _studio_reset(self, base: str) -> None:
-        try:
-            subprocess.run(["git", "reset", "--hard", base], cwd=self.workdir, check=False,
-                           timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            subprocess.run(["git", "clean", "-fd"], cwd=self.workdir, check=False,
-                           timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except (OSError, subprocess.SubprocessError):
-            pass
+        subprocess.run(["git", "reset", "--hard", base], cwd=self.workdir, check=True,
+                       timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["git", "clean", "-fd"], cwd=self.workdir, check=True,
+                       timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    @staticmethod
+    def _is_unsafe_diff_path(raw_path: str) -> bool:
+        path = raw_path.strip().split("\t", 1)[0].strip()
+        if not path or path == "/dev/null":
+            return False
+        if path.startswith(("a/", "b/")):
+            path = path[2:]
+        if path.startswith("/") or ".." in path.split("/"):
+            return True
+        if re.search(r"(^|/)(\.env(\b|\.)|id_rsa|secrets(\b|/)|\.git(/|$)|[^/]+\.(pem|key)$)", path, re.I):
+            return True
+        return False
+
+    @classmethod
+    def _has_sensitive_diff(cls, diff: str) -> bool:
+        if re.search(r"BEGIN .*PRIVATE KEY", diff, re.I):
+            return True
+        for line in diff.splitlines():
+            if line.startswith("diff --git "):
+                parts = line[len("diff --git "):].split(" ", 1)
+                if any(cls._is_unsafe_diff_path(p) for p in parts):
+                    return True
+            elif line.startswith(("--- ", "+++ ")):
+                if cls._is_unsafe_diff_path(line[4:]):
+                    return True
+            elif line.startswith(("rename from ", "rename to ")):
+                if cls._is_unsafe_diff_path(line.split(" ", 2)[2]):
+                    return True
+        return False
 
     def _studio_publish(self, job: dict, lost: threading.Event) -> tuple[str, str | None, str | None]:
         context = job.get("context") if isinstance(job.get("context"), dict) else {}
@@ -396,8 +423,7 @@ class HarnessWorker:
             return "failed", None, "Studio publish diffSha256 mismatch"
         if scrub_text(redact(diff)) != diff:
             return "failed", None, "Studio publish diff failed secret scrubbing"
-        if re.search(r"BEGIN .*PRIVATE KEY|^diff --git .*[/ ](\.env\b|id_rsa|secrets\b|[^/ ]+\.(pem|key)\b)",
-                     diff, re.M | re.I):
+        if self._has_sensitive_diff(diff):
             return "failed", None, "Studio publish rejected sensitive diff"
         if not isinstance(title, str) or not title.strip() or len(title) > 120:
             return "failed", None, "Studio publish requires a title up to 120 chars"
@@ -416,9 +442,19 @@ class HarnessWorker:
                            timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except (OSError, ValueError, subprocess.SubprocessError):
             return "failed", None, "Studio publish requires a clean feature worktree and valid baseSha"
+        branch_created = False
         try:
-            subprocess.run(["git", "checkout", "-B", branch, base_sha], cwd=self.workdir, check=True,
+            numstat = subprocess.run(
+                ["git", "apply", "--numstat", "-"], input=diff, text=True, cwd=self.workdir,
+                check=True, timeout=10, capture_output=True,
+            )
+            for row in numstat.stdout.splitlines():
+                cols = row.split("\t", 2)
+                if len(cols) == 3 and self._is_unsafe_diff_path(cols[2]):
+                    return "failed", None, "Studio publish rejected sensitive diff"
+            subprocess.run(["git", "checkout", "-b", branch, base_sha], cwd=self.workdir, check=True,
                            timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            branch_created = True
             subprocess.run(["git", "apply", "--check", "-"], input=diff, text=True, cwd=self.workdir, check=True,
                            timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             subprocess.run(["git", "apply", "-"], input=diff, text=True, cwd=self.workdir, check=True,
@@ -450,13 +486,11 @@ class HarnessWorker:
             return "failed", None, "Studio publish failed"
         finally:
             self._studio_reset(orig_head)
-            try:
-                subprocess.run(["git", "checkout", orig_branch], cwd=self.workdir, check=False,
-                               timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["git", "checkout", orig_branch], cwd=self.workdir, check=False,
+                           timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if branch_created:
                 subprocess.run(["git", "branch", "-D", branch], cwd=self.workdir, check=False,
                                timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except (OSError, subprocess.SubprocessError):
-                pass
 
     def _execute(self, job: dict, lost: threading.Event) -> tuple[str, str | None, str | None]:
         is_edit = (job.get("agent_id") == "studio-edit" and job.get("step_id") == "studio-edit"

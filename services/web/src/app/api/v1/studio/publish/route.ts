@@ -8,7 +8,30 @@ export const dynamic = 'force-dynamic'
 const jobPattern = /^hj-[0-9a-f]{8,64}$/
 const shaPattern = /^[0-9a-f]{7,40}$/
 const sha256Pattern = /^[0-9a-f]{64}$/
-const sensitiveDiff = /BEGIN .*PRIVATE KEY|^diff --git .*[/ ](\.env\b|id_rsa|secrets\b|[^/ ]+\.(pem|key)\b)/im
+const sensitivePath = /(^|\/)(\.env(\b|\.)|id_rsa|secrets(\b|\/)|\.git(\/|$)|[^/]+\.(pem|key)$)/i
+
+function isUnsafeDiffPath(rawPath: string): boolean {
+  let path = rawPath.trim().split('\t', 1)[0].trim()
+  if (!path || path === '/dev/null') return false
+  if (path.startsWith('a/') || path.startsWith('b/')) path = path.slice(2)
+  if (path.startsWith('/') || path.split('/').includes('..')) return true
+  return sensitivePath.test(path)
+}
+
+function hasSensitiveDiff(diff: string): boolean {
+  if (/BEGIN .*PRIVATE KEY/i.test(diff)) return true
+  for (const line of diff.split(/\r?\n/)) {
+    if (line.startsWith('diff --git ')) {
+      const parts = line.slice('diff --git '.length).split(' ', 2)
+      if (parts.some(isUnsafeDiffPath)) return true
+    } else if (line.startsWith('--- ') || line.startsWith('+++ ')) {
+      if (isUnsafeDiffPath(line.slice(4))) return true
+    } else if (line.startsWith('rename from ') || line.startsWith('rename to ')) {
+      if (isUnsafeDiffPath(line.replace(/^rename (?:from|to) /, ''))) return true
+    }
+  }
+  return false
+}
 
 export async function POST(req: Request) {
   if (!remoteAdmin(req) || !sameOrigin(req.headers, req.url, process.env)) {
@@ -40,7 +63,7 @@ export async function POST(req: Request) {
   if (createHash('sha256').update(diff, 'utf8').digest('hex') !== diffSha256) {
     return reply(400, { ok: false, reason: 'diff_sha256_mismatch' })
   }
-  if (scrubSecrets(diff) !== diff || sensitiveDiff.test(diff)) {
+  if (scrubSecrets(diff) !== diff || hasSensitiveDiff(diff)) {
     return reply(403, { ok: false, reason: 'unsafe_diff' })
   }
   if (typeof title !== 'string' || !title.trim() || title.length > 120) {

@@ -201,7 +201,7 @@ def test_studio_publish_happy_path_and_cleanup() -> None:
 
     def fake_run(cmd: list[str], **kwargs):
         commands.append(cmd)
-        return subprocess.CompletedProcess(cmd, 0)
+        return subprocess.CompletedProcess(cmd, 0, stdout="")
 
     def fake_git(*args: str) -> str:
         if args[:2] == ("branch", "--show-current"):
@@ -280,6 +280,83 @@ def test_studio_publish_rejects_mismatch_sensitive_and_truncated() -> None:
                 "diffSha256": hashlib.sha256(env_diff.encode("utf-8")).hexdigest(),
                 "diff": env_diff,
                 "title": "Sensitive",
+                "summary": "",
+            },
+        },
+        threading.Event(),
+    )
+    assert status == "failed" and err and "sensitive" in err
+
+
+def test_studio_publish_end_to_end_claim_preserves_payload_and_rejects_unified_secret_path(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    register_worker(store, {"worker_id": "studio-1", "harnesses": ["antigravity"]})
+    enqueued = enqueue_studio_publish(
+        store,
+        {
+            "baseSha": BASE_SHA,
+            "diffSha256": DIFF_SHA,
+            "diff": SAMPLE_DIFF,
+            "title": "Apply variant E2E",
+            "summary": "Verify payload survives claim",
+            "slug": "e2e-variant",
+        },
+    )
+    # Public/list view omits diff
+    assert "diff" not in enqueued["context"]
+
+    # Claimed job for studio worker preserves full publish context
+    claimed = poll(store, {"worker_id": "studio-1", "harnesses": ["antigravity"], "studio": True})
+    assert claimed is not None
+    assert claimed["context"]["baseSha"] == BASE_SHA
+    assert claimed["context"]["diffSha256"] == DIFF_SHA
+    assert claimed["context"]["diff"] == SAMPLE_DIFF
+    assert claimed["context"]["title"] == "Apply variant E2E"
+
+    worker = _make_worker()
+    pr_url = "https://github.com/jonhill90/central-hub-app/pull/242"
+    commands: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs):
+        commands.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="1\t1\tservices/web/src/a.txt\n")
+
+    def fake_git(*args: str) -> str:
+        if args[:2] == ("branch", "--show-current"):
+            return "feat/studio-base\n"
+        if args[:2] == ("rev-parse", "HEAD"):
+            return BASE_SHA + "\n"
+        return ""
+
+    with patch.object(worker, "_studio_base", return_value=BASE_SHA), patch.object(
+        worker, "_studio_git", side_effect=fake_git
+    ), patch("loop_engine.harness_worker.subprocess.run", side_effect=fake_run), patch(
+        "loop_engine.harness_worker.subprocess.check_output", return_value=pr_url + "\n"
+    ), patch.object(worker, "_studio_reset") as mock_reset:
+        status, result, error = worker._execute(claimed, threading.Event())
+
+    assert status == "completed"
+    assert error is None
+    assert json.loads(result or "{}")["prUrl"] == pr_url
+    # Must use -b (never -B)
+    assert ["git", "checkout", "-b", f"studio/e2e-variant-{DIFF_SHA[:8]}", BASE_SHA] in commands
+    mock_reset.assert_called_once_with(BASE_SHA)
+
+    # Traditional unified diff without "diff --git" targeting secrets/example.txt must be rejected
+    unified_secret = "--- a/secrets/example.txt\n+++ b/secrets/example.txt\n@@ -1 +1 @@\n-a\n+b\n"
+    status, _, err = worker._execute(
+        {
+            "job_id": "hj-abcdef0123456789",
+            "job_kind": "loop_step",
+            "harness": "antigravity",
+            "agent_id": "studio-publish",
+            "step_id": "studio-publish",
+            "run_id": None,
+            "context": {
+                "baseSha": BASE_SHA,
+                "diffSha256": hashlib.sha256(unified_secret.encode("utf-8")).hexdigest(),
+                "diff": unified_secret,
+                "title": "Unified secret bypass",
                 "summary": "",
             },
         },

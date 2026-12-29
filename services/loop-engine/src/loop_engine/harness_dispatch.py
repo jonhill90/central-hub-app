@@ -73,6 +73,7 @@ _JOB_COLUMNS = ("job_id", "job_kind", "harness", "agent_id", "thread_id", "run_i
                 "context_json", "result_text", "error_text", "tokens_in", "tokens_out", "duration_ms", "claimed_by",
                 "lease_expires_at", "heartbeat_at", "created_at", "updated_at", "completed_at")
 _CONTEXT_KEYS = ("skills", "skills_injected", "facts_injected", "ontology_version", "model_hint")
+_PUBLISH_CONTEXT_KEYS = ("baseSha", "diffSha256", "diff", "title", "summary", "slug", "truncated")
 
 
 class HarnessRefused(Exception):
@@ -194,6 +195,10 @@ def job_view(row: dict, *, with_prompt: bool = False) -> dict:
     if with_prompt:
         out["prompt_text"] = row["prompt_text"]
         out["lease_seconds"] = JOB_LEASE
+        if row["agent_id"] == "studio-publish":
+            for key in _PUBLISH_CONTEXT_KEYS:
+                if key in context:
+                    out["context"][key] = context[key]
     return out
 
 

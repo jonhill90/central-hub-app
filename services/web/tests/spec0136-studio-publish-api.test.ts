@@ -137,4 +137,14 @@ describe('SPEC-0136 studio publish API routes', () => {
       diffSha256: DIFF_SHA,
     })
   })
+
+  it('rejects traditional unified diffs targeting secrets/ without diff --git header', async () => {
+    const unifiedSecret = '--- a/secrets/example.txt\n+++ b/secrets/example.txt\n@@ -1 +1 @@\n-a\n+b\n'
+    const sha = createHash('sha256').update(unifiedSecret, 'utf8').digest('hex')
+    const res = await POST(
+      makePost({ baseSha: BASE_SHA, diffSha256: sha, diff: unifiedSecret, title: 'Bypass', summary: '' })
+    )
+    expect(res.status).toBe(403)
+    expect((await res.json()).reason).toBe('unsafe_diff')
+  })
 })

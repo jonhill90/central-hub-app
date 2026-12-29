@@ -182,6 +182,48 @@ def test_preferences_list_merges_operator_rules_when_non_empty_and_clears(monkey
     assert "operator_rules" not in cleared["result"]
 
 
+def test_orient_preferences_active_section_preserves_operator_rules_under_truncation(monkeypatch):
+    from hub_mcp import orient
+
+    monkeypatch.setattr(orient, "_control_plane_orient_enabled", lambda: True)
+    large_text = "x" * 2600
+    rule_line = "Keep operator rules visible before truncation"
+
+    def fake_control(check, path_and_body, admin=True):
+        path, _ = path_and_body()
+        if path == "/api/v1/preferences":
+            return {
+                "available": True,
+                "ok": True,
+                "status": 200,
+                "result": {
+                    "likes": [{"id": "l1", "text": large_text}],
+                    "dislikes": [],
+                    "active_constraints": [],
+                    "retired_constraints": [],
+                    "compiled_slice": f"# Operator Preferences\n{large_text}",
+                    "total": 1,
+                    "source": "postgres",
+                },
+            }
+        return {
+            "available": True,
+            "ok": True,
+            "status": 200,
+            "result": {
+                "data_only": True,
+                "digest": rule_line,
+                "checks": [],
+            },
+        }
+
+    monkeypatch.setattr(loop_control, "_control", fake_control)
+    section = orient.preferences_active_section()
+    assert isinstance(section, str)
+    assert len(section.encode("utf-8")) <= orient.PREFERENCES_MAX_BYTES
+    assert rule_line in section
+
+
 def test_register_control_plane_tools():
     registered: list[str] = []
 

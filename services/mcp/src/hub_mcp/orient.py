@@ -454,11 +454,20 @@ def preferences_active_section() -> dict | list | str | None:
                 if is_empty_store and digest_text:
                     raw = digest_text
                 elif digest_text:
-                    raw = {**res, "operator_rules": digest_text}
+                    # Place operator_rules FIRST so end-truncation at PREFERENCES_MAX_BYTES never drops them.
+                    merged: dict = {"operator_rules": digest_text, **res}
+                    existing_slice = res.get("compiled_slice")
+                    if isinstance(existing_slice, str) and existing_slice.strip():
+                        digest_lines = [ln.strip() for ln in digest_text.splitlines() if ln.strip()]
+                        existing_set = {ln.strip() for ln in existing_slice.splitlines() if ln.strip()}
+                        added = [ln for ln in digest_lines if ln not in existing_set]
+                        if added:
+                            merged["compiled_slice"] = "## Operator Rules\n" + "\n".join(added) + "\n\n" + existing_slice
+                    raw = merged
                 else:
                     raw = res
             elif digest_text:
-                raw = {"preferences": raw, "operator_rules": digest_text}
+                raw = {"operator_rules": digest_text, "preferences": raw}
             if isinstance(raw, str):
                 encoded = raw.encode("utf-8")
                 return raw if len(encoded) <= PREFERENCES_MAX_BYTES else encoded[:PREFERENCES_MAX_BYTES].decode("utf-8", errors="ignore")

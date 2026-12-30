@@ -54,19 +54,38 @@ def main() -> int:
         missing = [sf.name for sf in spec_files if f"({sf.name})" not in idx_text]
         if missing:
             errors.append(f"docs/specs/README.md missing {len(missing)} specs: {missing[:5]}")
+        # Verify each spec's status in the index matches its front matter
+        for sf in spec_files:
+            fm_m = re.match(r"^---\n(.*?)\n---", sf.read_text(), re.S)
+            if not fm_m:
+                continue
+            sm = re.search(r"^status:\s*(.+)$", fm_m.group(1), re.M)
+            if not sm:
+                continue
+            st = sm.group(1).strip().strip('"\'')
+            row_re = re.compile(rf"\({re.escape(sf.name)}\)\s*\|\s*`([^`]+)`")
+            rm = row_re.search(idx_text)
+            if rm and rm.group(1) != st:
+                errors.append(f"docs/specs/README.md status mismatch for {sf.name}: {rm.group(1)!r} != {st!r}")
 
     # 6. Doc assertions
     checks = [
         ("README.md", f"`{default_mcp}` default tools"),
+        ("README.md", f"`{opt_in_total}` opt-in"),
         ("README.md", f"`{total_mcp}` total"),
-        ("README.md", f"`{openapi_ops}` OpenAPI operations"),
+        ("README.md", f"`{openapi_ops}` OpenAPI operations across `{openapi_paths}` paths"),
         ("README.md", f"`{routes}` `page.tsx` routes"),
         ("README.md", f"`{graphs}` bundled"),
-        ("docs/PRD.md", f"`{openapi_ops}` OpenAPI operations"),
+        ("docs/PRD.md", f"`{openapi_ops}` OpenAPI operations across `{openapi_paths}` paths"),
         ("docs/PRD.md", f"`{openapi_ops}` operations"),
         ("docs/PRD.md", f"`{routes}` `page.tsx` UI routes"),
         ("docs/PRD.md", f"`{graphs}` bundled loop graphs"),
         ("docs/architecture.md", f"{openapi_ops}-op /api/v1"),
+        ("docs/README.md", f"`{openapi_ops}` OpenAPI operations"),
+        ("docs/runbooks/README.md", f"`{openapi_ops}`-op OpenAPI"),
+        ("docs/runbooks/build-and-test-web.md", f"`{openapi_ops}` operations"),
+        ("docs/reference/web-app.md", f"`{openapi_ops}` OpenAPI operations"),
+        ("docs/reference/web-app.md", f"record `{openapi_ops}` operations"),
     ]
     for rel, needle in checks:
         txt = (root / rel).read_text()

@@ -1,6 +1,6 @@
 # Specifications
 
-Index of all `136` specs (`0001`–`0136`): `38` `accepted`, `81` `done`, `17` `proposed`.
+Index of all `136` specs (`0001`–`0136`): `37` `accepted`, `81` `done`, `18` `proposed`.
 
 Generated from each spec's YAML front matter; verify with `python3 scripts/check_doc_facts.py`.
 
@@ -141,4 +141,4 @@ Generated from each spec's YAML front matter; verify with `python3 scripts/check
 | SPEC-0133 | [Brain training visual learning studio](0133-brain-training-visual-learning-studio.md) | `accepted` |
 | SPEC-0134 | [Knowledge Navigator taxonomy and actions](0134-knowledge-navigator-taxonomy-and-actions.md) | `accepted` |
 | SPEC-0135 | [Live operator profile wiring and compare](0135-live-operator-profile-wiring-and-compare.md) | `accepted` |
-| SPEC-0136 | [Stitch/Figma visual canvas studio and deterministic publish](0136-stitch-figma-visual-canvas-studio.md) | `accepted` |
+| SPEC-0136 | [Stitch/Figma visual canvas studio and deterministic publish](0136-stitch-figma-visual-canvas-studio.md) | `proposed` |

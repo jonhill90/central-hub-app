@@ -65,6 +65,28 @@ export interface PickedElementInfo {
   role: string | null
   label: string
   rect: { x: number; y: number; width: number; height: number }
+  id?: string | null
+  text?: string
+  componentName?: string | null
+  outerHtml?: string
+}
+
+export interface ScreenWidgetSummary {
+  id: string
+  type: string
+  title: string
+  packId?: string
+  widgetId?: string
+}
+
+export interface ScreenContextSnapshot {
+  routePath: string
+  pageId: string
+  pageTitle: string
+  widgetCount: number
+  widgets: ScreenWidgetSummary[]
+  viewport: { width: number; height: number }
+  annotationCount: number
 }
 
 export interface ScreenAnnotationStroke {
@@ -161,6 +183,34 @@ export function formatCssSelector(meta: {
   return cls.length > 0 ? `${tag}.${cls.join('.')}` : tag
 }
 
+export function extractReactComponentHint(el: HTMLElement): string | null {
+  try {
+    const rec = el as unknown as Record<string, unknown>
+    const fiberKey = Object.keys(rec).find(
+      (k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'),
+    )
+    if (!fiberKey) return null
+    let fiber = rec[fiberKey] as { type?: unknown; return?: unknown } | null | undefined
+    let depth = 0
+    while (fiber && depth < 16) {
+      const t = fiber.type
+      if (typeof t === 'function') {
+        const name = (t as { displayName?: string; name?: string }).displayName || t.name
+        if (name && /^[A-Z]/.test(name)) return name
+      } else if (t && typeof t === 'object') {
+        const obj = t as { displayName?: string; render?: { displayName?: string; name?: string } }
+        const name = obj.displayName || obj.render?.displayName || obj.render?.name
+        if (name && /^[A-Z]/.test(name)) return name
+      }
+      fiber = fiber.return as { type?: unknown; return?: unknown } | null | undefined
+      depth += 1
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
 export function buildPickedElementChip(el: HTMLElement): PickedElementInfo {
   const blockEl = el.closest('[data-block-id], [data-studio-block-id]') as HTMLElement | null
   const packEl = el.closest('[data-pack-id]') as HTMLElement | null
@@ -175,8 +225,11 @@ export function buildPickedElementChip(el: HTMLElement): PickedElementInfo {
   const testId = el.getAttribute('data-testid')
   const role = el.getAttribute('role')
   const ariaLabel = el.getAttribute('aria-label') || ''
-  const textSnippet = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60)
+  const rawText = (el.textContent || '').replace(/\s+/g, ' ').trim()
+  const textSnippet = rawText.slice(0, 120)
   const rect = el.getBoundingClientRect()
+  const outerHtml = (el.outerHTML || '').replace(/\s+/g, ' ').trim().slice(0, 400)
+  const componentName = extractReactComponentHint(el)
   return {
     selector: formatCssSelector({
       tag: el.tagName,
@@ -191,14 +244,96 @@ export function buildPickedElementChip(el: HTMLElement): PickedElementInfo {
     widgetId,
     tag: el.tagName.toLowerCase(),
     role,
-    label: (ariaLabel || textSnippet || el.tagName.toLowerCase()).slice(0, 60),
+    label: (ariaLabel || rawText.slice(0, 60) || el.tagName.toLowerCase()).slice(0, 60),
     rect: {
       x: Math.round(rect.left),
       y: Math.round(rect.top),
       width: Math.round(rect.width),
       height: Math.round(rect.height),
     },
+    id: el.id || null,
+    text: textSnippet || undefined,
+    componentName,
+    outerHtml: outerHtml || undefined,
   }
+}
+
+export function buildScreenContextSnapshot(input: {
+  routePath: string
+  pageId: string
+  pageTitle?: string
+  blocks: readonly HubBlock[]
+  viewport: { width: number; height: number }
+  annotationCount: number
+}): ScreenContextSnapshot {
+  const widgets: ScreenWidgetSummary[] = input.blocks.slice(0, 24).map((b) => {
+    const props = (b.props ?? {}) as Record<string, unknown>
+    return {
+      id: b.id,
+      type: b.type,
+      title: String(props.title || props.label || b.type).slice(0, 60),
+      ...(typeof props.pack_id === 'string' ? { packId: props.pack_id } : {}),
+      ...(typeof props.widget_id === 'string' ? { widgetId: props.widget_id } : {}),
+    }
+  })
+  return {
+    routePath: input.routePath || '/',
+    pageId: input.pageId || 'home',
+    pageTitle: (input.pageTitle || input.pageId || 'home').slice(0, 80),
+    widgetCount: input.blocks.length,
+    widgets,
+    viewport: {
+      width: Math.max(1, Math.round(input.viewport.width || 1280)),
+      height: Math.max(1, Math.round(input.viewport.height || 720)),
+    },
+    annotationCount: input.annotationCount,
+  }
+}
+
+export function buildStudioAgentContextPrompt(
+  payload: DockPromptPayload,
+  screen: ScreenContextSnapshot,
+): string {
+  const lines: string[] = [
+    '[Studio Screen Context]',
+    `Route: ${screen.routePath}`,
+    `Page: ${screen.pageTitle} (id: ${screen.pageId})`,
+    `Viewport: ${screen.viewport.width}x${screen.viewport.height}`,
+  ]
+  if (screen.widgetCount > 0) {
+    const summary = screen.widgets
+      .map((w) => `${w.title} (${w.type}${w.packId ? `/${w.packId}` : ''})`)
+      .join(', ')
+    const extra = screen.widgetCount > screen.widgets.length ? `, +${screen.widgetCount - screen.widgets.length} more` : ''
+    lines.push(`Visible widgets (${screen.widgetCount}): ${summary}${extra}`)
+  } else {
+    lines.push('Visible widgets: 0')
+  }
+  if (payload.pickedElement) {
+    const el = payload.pickedElement
+    const bits: string[] = [el.selector, `tag=${el.tag}`]
+    if (el.componentName) bits.push(`component=${el.componentName}`)
+    if (el.id) bits.push(`id=${el.id}`)
+    if (el.blockId) bits.push(`blockId=${el.blockId}`)
+    if (el.packId) bits.push(`packId=${el.packId}`)
+    if (el.widgetId) bits.push(`widgetId=${el.widgetId}`)
+    if (el.role) bits.push(`role=${el.role}`)
+    bits.push(`rect=${el.rect.x},${el.rect.y} ${el.rect.width}x${el.rect.height}`)
+    lines.push(`Selected element: ${bits.join(' | ')}`)
+    const text = el.text || el.label
+    if (text) lines.push(`Selected text: "${text.slice(0, 120)}"`)
+    if (el.outerHtml) lines.push(`Selected HTML: ${el.outerHtml.slice(0, 300)}`)
+  } else {
+    lines.push('Selected element: none')
+  }
+  if (payload.annotation && payload.annotation.strokeCount > 0) {
+    lines.push(
+      `Annotations: ${payload.annotation.strokeCount} stroke(s) on ${payload.annotation.viewport.width}x${payload.annotation.viewport.height}`,
+    )
+    lines.push(payload.annotation.svg.slice(0, 1500))
+  }
+  lines.push('', `User request: ${payload.prompt}`)
+  return lines.join('\n').slice(0, 7800)
 }
 
 export function presetToHubBlocks(preset: StudioPreset): HubBlock[] {
@@ -1097,6 +1232,20 @@ export function FloatingStudioDock({
       return
     }
 
+    const activePage = doc.pages.find((p) => p.id === activePageId || p.slug === activePageId)
+    const screenSnapshot = buildScreenContextSnapshot({
+      routePath: payload.routePath,
+      pageId: payload.pageId,
+      pageTitle: activePage?.title || activePageId,
+      blocks: activePage?.blocks ?? [],
+      viewport: {
+        width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+        height: typeof window !== 'undefined' ? window.innerHeight : 720,
+      },
+      annotationCount: strokes.length,
+    })
+    const agentPrompt = buildStudioAgentContextPrompt(payload, screenSnapshot)
+
     // Live multi-harness dispatch when Hermes or OpenClaw is explicitly selected:
     // enqueue via POST /api/v1/harnesses/dispatch and poll /api/v1/harnesses/jobs/:jobId for the live reply.
     if (selectedHarness !== 'antigravity') {
@@ -1105,10 +1254,22 @@ export function FloatingStudioDock({
         const submittedPrompt = payload.prompt
         const turn = await dispatchHarnessTurn(
           selectedHarness,
-          submittedPrompt,
+          agentPrompt,
           {
             route_path: payload.routePath,
             page_id: payload.pageId,
+            page_title: screenSnapshot.pageTitle,
+            viewport: screenSnapshot.viewport,
+            widget_count: screenSnapshot.widgetCount,
+            widgets: screenSnapshot.widgets,
+            picked_element: payload.pickedElement,
+            annotation_summary: payload.annotation
+              ? {
+                  stroke_count: payload.annotation.strokeCount,
+                  viewport: payload.annotation.viewport,
+                  svg: payload.annotation.svg.slice(0, 2000),
+                }
+              : null,
           },
           (jobId) => {
             setNotice(`Waiting for live ${target.label} reply (${jobId})…`)
@@ -1135,9 +1296,9 @@ export function FloatingStudioDock({
     }
 
     // Live agy workstation bridge dispatch (SPEC-0104): when an antigravity worker is online,
-    // dispatch via agyClient.dispatchAgyTurn and render the live reply inline.
+    // dispatch via agyClient.dispatchAgyTurn with full screen, element, widget, and annotation context.
     if (selectedHarness === 'antigravity' && agyStatus.available) {
-      const turn = await dispatchAgyTurn(payload.prompt, (jobId) => {
+      const turn = await dispatchAgyTurn(agentPrompt, (jobId) => {
         setNotice(`Waiting for live agy reply (${jobId})…`)
       })
       if (turn.dispatched) {
@@ -1677,6 +1838,36 @@ export function FloatingStudioDock({
                 onDismiss={() => setEditJob(null)}
               />
             )}
+
+            <div
+              className="hub-dock-seeing-badge"
+              data-testid="dock-seeing-badge"
+              role="status"
+              aria-live="polite"
+            >
+              <span>
+                {(() => {
+                  const activePageId = isNativeStudioPath(pathname)
+                    ? resolveStudioPageIdForPath(pathname, doc, studioPageId)
+                    : ensureRoutePageDoc(doc, pathname).page.id
+                  const activePage = doc.pages.find((p) => p.id === activePageId || p.slug === activePageId)
+                  const pageLabel = activePage?.title || activePageId
+                  const widgetCount = activePage?.blocks.length ?? 0
+                  const targetLabel = pickedElement
+                    ? pickedElement.componentName || pickedElement.selector
+                    : pathname
+                  const parts = [
+                    `Seeing: ${targetLabel}`,
+                    pageLabel,
+                    `${widgetCount} widget${widgetCount === 1 ? '' : 's'}`,
+                  ]
+                  if (strokes.length > 0) {
+                    parts.push(`${strokes.length} annotation${strokes.length === 1 ? '' : 's'}`)
+                  }
+                  return parts.join(' · ')
+                })()}
+              </span>
+            </div>
 
             <form className="hub-dock-chat" data-testid="dock-chat-form" onSubmit={handleSubmit}>
               <input

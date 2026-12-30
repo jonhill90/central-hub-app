@@ -307,7 +307,7 @@ describe('Spec 0081 public-repo hygiene and locked runtime dependencies', () => 
     }
     const pkg = JSON.parse(src('package.json'))
     expect(Object.keys(pkg.dependencies).sort()).toEqual([
-      '@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'react-grid-layout', 'yaml',
+      '@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'openid-client', 'pg', 'react', 'react-dom', 'react-grid-layout', 'yaml',
     ])
     expect(pkg.devDependencies.tailwindcss).toBe('4.3.5')
     expect(pkg.devDependencies['@tailwindcss/postcss']).toBe('4.3.5')

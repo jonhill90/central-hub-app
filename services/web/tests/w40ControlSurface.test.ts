@@ -58,6 +58,7 @@ describe('Wave 40 Control Surface invariants', () => {
       'lucide-react',
       'marked',
       'next',
+      'openid-client',
       'pg',
       'react',
       'react-dom',

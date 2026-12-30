@@ -413,6 +413,7 @@ describe('CSS swatch scoping, zero hex literals, zero private leaks, and locked 
       'lucide-react',
       'marked',
       'next',
+      'openid-client',
       'pg',
       'react',
       'react-dom',

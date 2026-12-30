@@ -324,7 +324,7 @@ describe('16Y: the Design Speedrun engine in /studio', () => {
     const files = ['src/lib/design-spec.ts', 'src/components/StudioSpeedrunEngine.tsx', 'src/components/studio/StudioWorkspaceClient.tsx', 'src/app/studio/page.tsx', 'src/lib/page-views.ts', 'src/lib/hub-workspace-doc.ts', 'src/components/TopBarTools.tsx', 'src/styles/workspace-v2.css']
     for (const f of files) expect(src(f), f).not.toMatch(HEX)
     const pkg = JSON.parse(src('package.json'))
-    expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'react-grid-layout', 'yaml'])
+    expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'openid-client', 'pg', 'react', 'react-dom', 'react-grid-layout', 'yaml'])
     const LEAK = new RegExp(['/' + 'Users/', 'agent-' + 'notebook', 'ts' + '\\.net', '\\b10\\.\\d+\\.\\d+\\.\\d+', '\\b100\\.\\d+\\.\\d+\\.\\d+', '\\b192\\.168\\.\\d+\\.\\d+', '\\bJ' + 'on\\b'].join('|'))
     for (const f of [...files, 'src/lib/speedrun-pack-v1.json', 'src/lib/design-spec.json']) expect(LEAK.test(src(f)), f).toBe(false)
   })

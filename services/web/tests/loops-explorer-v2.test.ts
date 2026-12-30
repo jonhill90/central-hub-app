@@ -305,6 +305,7 @@ describe('/loops v2 UI: HUD, quick-switcher, nested-loop bulk controls & static 
       'lucide-react',
       'marked',
       'next',
+      'openid-client',
       'pg',
       'react',
       'react-dom',

@@ -359,6 +359,7 @@ describe('HubWorkManager v2 SSR rendering, contracts, and hygiene', () => {
       'lucide-react',
       'marked',
       'next',
+      'openid-client',
       'pg',
       'react',
       'react-dom',

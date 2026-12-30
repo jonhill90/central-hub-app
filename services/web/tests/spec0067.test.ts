@@ -391,7 +391,7 @@ describe('the Pin\'s geometry and Send to /work (spec 0067)', () => {
 describe('spec 0067\'s rules', () => {
   it('adds no package and names no hex colour, private host, path or person in its files', () => {
     const pkg = JSON.parse(src('package.json'))
-    expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'react-grid-layout', 'yaml'])
+    expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'openid-client', 'pg', 'react', 'react-dom', 'react-grid-layout', 'yaml'])
     const files = ['src/lib/backlog.ts', 'src/lib/systems-overview.ts', 'src/lib/nav.ts', 'src/lib/feedback-pins.ts',
       'src/app/systems/page.tsx', 'src/app/work/page.tsx', 'tests/spec0067.test.ts']
     for (const f of files) {

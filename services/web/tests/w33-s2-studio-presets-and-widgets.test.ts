@@ -439,6 +439,7 @@ describe('SPEC-0097 hygiene, zero hex literals, and locked runtime deps', () => 
       'lucide-react',
       'marked',
       'next',
+      'openid-client',
       'pg',
       'react',
       'react-dom',

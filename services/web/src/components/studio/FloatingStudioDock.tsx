@@ -1236,7 +1236,7 @@ export function FloatingStudioDock({
     const screenSnapshot = buildScreenContextSnapshot({
       routePath: payload.routePath,
       pageId: payload.pageId,
-      pageTitle: activePage?.title || activePageId,
+      pageTitle: activePage?.name || activePageId,
       blocks: activePage?.blocks ?? [],
       viewport: {
         width: typeof window !== 'undefined' ? window.innerWidth : 1280,
@@ -1851,7 +1851,7 @@ export function FloatingStudioDock({
                     ? resolveStudioPageIdForPath(pathname, doc, studioPageId)
                     : ensureRoutePageDoc(doc, pathname).page.id
                   const activePage = doc.pages.find((p) => p.id === activePageId || p.slug === activePageId)
-                  const pageLabel = activePage?.title || activePageId
+                  const pageLabel = activePage?.name || activePageId
                   const widgetCount = activePage?.blocks.length ?? 0
                   const targetLabel = pickedElement
                     ? pickedElement.componentName || pickedElement.selector

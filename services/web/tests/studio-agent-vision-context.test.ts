@@ -91,7 +91,7 @@ describe('studio agent screen & element context', () => {
       blocks: [
         {
           id: 'blk-1',
-          type: 'PackWidget',
+          type: 'pack-widget',
           props: { title: 'Docker Containers', pack_id: 'docker', widget_id: 'containers' },
         },
         {
@@ -109,7 +109,7 @@ describe('studio agent screen & element context', () => {
     expect(out).toContain('Route: /studio')
     expect(out).toContain('Page: Ops Overview (id: ops-overview)')
     expect(out).toContain('Viewport: 1440x900')
-    expect(out).toContain('Visible widgets (2): Docker Containers (PackWidget/docker), Runbook Notes (MarkdownNote)')
+    expect(out).toContain('Visible widgets (2): Docker Containers (pack-widget/docker), Runbook Notes (MarkdownNote)')
     expect(out).toContain('component=MetricsHeader')
     expect(out).toContain('id=refresh-btn')
     expect(out).toContain('rect=500,32 120x36')

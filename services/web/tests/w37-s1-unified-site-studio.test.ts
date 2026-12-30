@@ -395,6 +395,7 @@ describe('Silo subtraction, Shell mount, zero hex literals, and locked deps', ()
       'lucide-react',
       'marked',
       'next',
+      'openid-client',
       'pg',
       'react',
       'react-dom',

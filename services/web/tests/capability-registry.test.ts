@@ -204,6 +204,7 @@ describe('CapabilityRegistryPanel UI & /systems?view=capabilities placement', ()
       'lucide-react',
       'marked',
       'next',
+      'openid-client',
       'pg',
       'react',
       'react-dom',

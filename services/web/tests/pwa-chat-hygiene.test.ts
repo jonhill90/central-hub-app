@@ -465,6 +465,7 @@ describe('Audit #9 UI hygiene: Connect nav completeness, neutral badges, Studio 
       'lucide-react',
       'marked',
       'next',
+      'openid-client',
       'pg',
       'react',
       'react-dom',

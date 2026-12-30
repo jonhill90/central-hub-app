@@ -761,6 +761,7 @@ describe('ExecutionGraphView & /signals?view=graph SSR rendering and hygiene inv
       'lucide-react',
       'marked',
       'next',
+      'openid-client',
       'pg',
       'react',
       'react-dom',

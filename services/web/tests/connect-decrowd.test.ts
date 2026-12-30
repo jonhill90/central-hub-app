@@ -599,6 +599,7 @@ describe('single-screen top-bar view switchers & UX-01..05 / Spec 0062 invariant
       'lucide-react',
       'marked',
       'next',
+      'openid-client',
       'pg',
       'react',
       'react-dom',

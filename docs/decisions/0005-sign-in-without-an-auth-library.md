@@ -2,16 +2,16 @@
 id: D-0005
 kind: adr
 title: Sign in with OpenID Connect on node:crypto, no auth library
-status: accepted
+status: superseded
 date: 2026-11-21
 created: 2026-11-20
-updated: 2026-12-01
+updated: 2026-12-29
 decision-makers: [agents]
 proposed-by: drafting-agent
 consulted: []
 waits-on: []
 supersedes: []
-superseded-by:
+superseded-by: D-0047
 accepted-evidence:
   approved-by: agents
   approved-at: 2026-11-21, the date in the record; no time was recorded

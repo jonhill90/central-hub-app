@@ -183,6 +183,10 @@ export function formatCssSelector(meta: {
   return cls.length > 0 ? `${tag}.${cls.join('.')}` : tag
 }
 
+export function isValidReactComponentName(name: string | null | undefined): name is string {
+  return Boolean(name && /^[A-Z][A-Za-z0-9_]{2,}$/.test(name))
+}
+
 export function extractReactComponentHint(el: HTMLElement): string | null {
   try {
     const rec = el as unknown as Record<string, unknown>
@@ -196,11 +200,11 @@ export function extractReactComponentHint(el: HTMLElement): string | null {
       const t = fiber.type
       if (typeof t === 'function') {
         const name = (t as { displayName?: string; name?: string }).displayName || t.name
-        if (name && /^[A-Z]/.test(name)) return name
+        if (isValidReactComponentName(name)) return name
       } else if (t && typeof t === 'object') {
         const obj = t as { displayName?: string; render?: { displayName?: string; name?: string } }
         const name = obj.displayName || obj.render?.displayName || obj.render?.name
-        if (name && /^[A-Z]/.test(name)) return name
+        if (isValidReactComponentName(name)) return name
       }
       fiber = fiber.return as { type?: unknown; return?: unknown } | null | undefined
       depth += 1
@@ -209,6 +213,50 @@ export function extractReactComponentHint(el: HTMLElement): string | null {
     return null
   }
   return null
+}
+
+function truncateLabel(value: string, maxLen = 32): string {
+  const clean = value.replace(/\s+/g, ' ').trim()
+  if (clean.length <= maxLen) return clean
+  return `${clean.slice(0, maxLen - 1).trimEnd()}…`
+}
+
+function findNearestWidgetTitle(el: HTMLElement): string | null {
+  try {
+    const directAttr = el.closest('[data-widget-title]')?.getAttribute('data-widget-title')
+    if (directAttr && directAttr.trim()) return truncateLabel(directAttr, 40)
+    const container = el.closest('[data-block-id], [data-studio-block-id], [data-pack-id], section, article, .sfh-card')
+    const heading = container?.querySelector('[data-widget-title], .sfh-head, h1, h2, h3')
+    if (heading) {
+      const attrTitle = heading.getAttribute('data-widget-title')
+      const textTitle = attrTitle || heading.textContent || ''
+      if (textTitle.trim()) return truncateLabel(textTitle, 40)
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+export function formatPickedElementHumanLabel(el: {
+  tag: string
+  role?: string | null
+  label?: string
+  text?: string
+  componentName?: string | null
+  selector: string
+}): string {
+  const validComponent = isValidReactComponentName(el.componentName) ? el.componentName : null
+  const snippet = (el.text || el.label || '').replace(/\s+/g, ' ').trim()
+  if (validComponent && snippet && snippet !== validComponent) {
+    return `${validComponent} "${truncateLabel(snippet, 32)}"`
+  }
+  if (validComponent) return validComponent
+  if (el.label && el.label.trim() && el.label.trim() !== el.tag && el.label.trim() !== el.selector) {
+    return truncateLabel(el.label, 40)
+  }
+  if (snippet && snippet !== el.tag) return `"${truncateLabel(snippet, 32)}"`
+  return el.role || el.tag || el.selector
 }
 
 function redactSensitiveOuterHtml(rawHtml: string): string {
@@ -252,6 +300,22 @@ export function buildPickedElementChip(el: HTMLElement): PickedElementInfo {
     ? `<${el.tagName.toLowerCase()} data-redacted="true">[REDACTED]</${el.tagName.toLowerCase()}>`
     : redactSensitiveOuterHtml(el.outerHTML || '')
   const componentName = extractReactComponentHint(el)
+  const widgetTitle = isSensitive ? null : findNearestWidgetTitle(el)
+  const shortText = rawText ? truncateLabel(rawText, 32) : ''
+  const tagLower = el.tagName.toLowerCase()
+  const humanLabel = isSensitive
+    ? '[REDACTED]'
+    : componentName
+      ? shortText
+        ? `${componentName} "${shortText}"`
+        : componentName
+      : widgetTitle
+        ? widgetTitle
+        : shortText
+          ? `"${shortText}"`
+          : ariaLabel
+            ? `${tagLower} "${truncateLabel(ariaLabel, 32)}"`
+            : `${role || tagLower}`
   return {
     selector: formatCssSelector({
       tag: el.tagName,
@@ -264,9 +328,9 @@ export function buildPickedElementChip(el: HTMLElement): PickedElementInfo {
     blockId,
     packId,
     widgetId,
-    tag: el.tagName.toLowerCase(),
+    tag: tagLower,
     role,
-    label: (isSensitive ? '[REDACTED]' : ariaLabel || rawText.slice(0, 60) || el.tagName.toLowerCase()).slice(0, 60),
+    label: humanLabel.slice(0, 60),
     rect: {
       x: Math.round(rect.left),
       y: Math.round(rect.top),
@@ -758,6 +822,7 @@ export function FloatingStudioDock({
   const [busy, setBusy] = useState(false)
   const [voteBusy, setVoteBusy] = useState<'keep' | 'never_again' | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [agentReply, setAgentReply] = useState<{ harness: string; text: string } | null>(null)
   const [agyStatus, setAgyStatus] = useState<AgyStatusSnapshot>(
     initialAgyStatus ?? { available: false, label: 'agy: checking' },
   )
@@ -1299,7 +1364,9 @@ export function FloatingStudioDock({
         )
         if (turn.dispatched) {
           if (turn.status === 'completed') {
-            setNotice(`${target.label} reply: ${(turn.reply || 'Completed').slice(0, 240)}`)
+            const replyText = (turn.reply || 'Completed').trim()
+            setAgentReply({ harness: target.label, text: replyText })
+            setNotice(`${target.label} replied.`)
             setPrompt((cur) => (cur.trim() === submittedPrompt ? '' : cur))
           } else if (turn.status === 'failed' || turn.status === 'cancelled') {
             setNotice(`${target.label} ${turn.status}: ${(turn.error || 'worker error').slice(0, 180)}`)
@@ -1325,7 +1392,9 @@ export function FloatingStudioDock({
       })
       if (turn.dispatched) {
         if (turn.status === 'completed') {
-          setNotice(`agy reply: ${(turn.reply || 'Completed').slice(0, 240)}`)
+          const replyText = (turn.reply || 'Completed').trim()
+          setAgentReply({ harness: 'agy', text: replyText })
+          setNotice('agy replied.')
           setPrompt('')
         } else if (turn.status === 'failed' || turn.status === 'cancelled') {
           setNotice(`agy ${turn.status}: ${(turn.error || 'worker error').slice(0, 180)}`)
@@ -1876,7 +1945,7 @@ export function FloatingStudioDock({
                   const pageLabel = activePage?.name || activePageId
                   const widgetCount = activePage?.blocks.length ?? 0
                   const targetLabel = pickedElement
-                    ? pickedElement.componentName || pickedElement.selector
+                    ? formatPickedElementHumanLabel(pickedElement)
                     : pathname
                   const parts = [
                     `Seeing: ${targetLabel}`,
@@ -1937,6 +2006,41 @@ export function FloatingStudioDock({
                 <span>{busy ? 'Sending…' : 'Send'}</span>
               </button>
             </form>
+
+            {agentReply && (
+              <div
+                className="hub-dock-reply-box"
+                data-testid="dock-agent-reply"
+                role="region"
+                aria-label={`${agentReply.harness} reply`}
+                style={{
+                  marginTop: '0.5rem',
+                  maxHeight: '14rem',
+                  overflowY: 'auto',
+                  whiteSpace: 'pre-wrap',
+                  wordBreak: 'break-word',
+                  borderRadius: '0.5rem',
+                  border: '1px solid var(--border, rgba(255,255,255,0.12))',
+                  background: 'var(--surface-elevated, rgba(15,23,42,0.85))',
+                  padding: '0.625rem 0.75rem',
+                  fontSize: '0.8125rem',
+                  lineHeight: 1.45,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.25rem' }}>
+                  <strong style={{ fontSize: '0.75rem', opacity: 0.8 }}>{agentReply.harness}</strong>
+                  <button
+                    type="button"
+                    className="hub-icon-btn"
+                    aria-label="Dismiss agent reply"
+                    onClick={() => setAgentReply(null)}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+                <div>{agentReply.text}</div>
+              </div>
+            )}
 
             {notice && (
               <div className="hub-dock-notice" role="status" aria-live="polite">

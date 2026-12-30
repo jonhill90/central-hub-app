@@ -217,6 +217,153 @@ export interface AgyTurnResult {
   error?: string
 }
 
+const KNOWN_STREAM_EVENTS = new Set([
+  'init',
+  'tool_use',
+  'tool_result',
+  'thinking',
+  'system',
+  'ping',
+  'heartbeat',
+  'status',
+  'meta',
+  'metadata',
+  'step_start',
+  'step_finish',
+  'message',
+  'assistant',
+  'content',
+  'result',
+  'text',
+  'delta',
+  'response',
+  'error',
+])
+
+const IGNORED_STREAM_EVENTS = new Set([
+  'init',
+  'tool_use',
+  'tool_result',
+  'thinking',
+  'system',
+  'ping',
+  'heartbeat',
+  'status',
+  'meta',
+  'metadata',
+  'step_start',
+  'step_finish',
+])
+
+function extractTextFromContent(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (Array.isArray(value)) {
+    const parts: string[] = []
+    for (const item of value) {
+      if (typeof item === 'string') {
+        parts.push(item)
+      } else if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>
+        if (rec.type === 'thinking' || rec.type === 'tool_use' || rec.type === 'tool_result') continue
+        if (typeof rec.text === 'string') parts.push(rec.text)
+      }
+    }
+    return parts.join('')
+  }
+  if (value && typeof value === 'object') {
+    const rec = value as Record<string, unknown>
+    if (typeof rec.text === 'string') return rec.text
+    if (rec.content !== undefined) return extractTextFromContent(rec.content)
+  }
+  return ''
+}
+
+export function extractAgentReplyText(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+
+  const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+  if (lines.length === 0) return ''
+
+  // Only enter NDJSON stream parsing if the first non-empty line is a known stream event object.
+  // Plain text replies that happen to include JSON (e.g. code blocks) are returned unchanged.
+  const firstLine = lines[0]
+  if (!firstLine.startsWith('{') || !firstLine.endsWith('}')) return trimmed
+  try {
+    const firstParsed = JSON.parse(firstLine) as unknown
+    if (!firstParsed || typeof firstParsed !== 'object' || Array.isArray(firstParsed)) return trimmed
+    const firstObj = firstParsed as Record<string, unknown>
+    const firstEvent =
+      typeof firstObj.event === 'string'
+        ? firstObj.event.toLowerCase()
+        : typeof firstObj.type === 'string'
+          ? firstObj.type.toLowerCase()
+          : ''
+    if (!firstEvent || !KNOWN_STREAM_EVENTS.has(firstEvent)) return trimmed
+  } catch {
+    return trimmed
+  }
+
+  const textChunks: string[] = []
+  let resultFallback = ''
+
+  for (const line of lines) {
+    if (!line.startsWith('{') || !line.endsWith('}')) continue
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(line)
+    } catch {
+      continue
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue
+    const obj = parsed as Record<string, unknown>
+    const eventName =
+      typeof obj.event === 'string'
+        ? obj.event.toLowerCase()
+        : typeof obj.type === 'string'
+          ? obj.type.toLowerCase()
+          : ''
+
+    if (!eventName || !KNOWN_STREAM_EVENTS.has(eventName)) continue
+    if (IGNORED_STREAM_EVENTS.has(eventName) || eventName === 'error') continue
+
+    if (eventName === 'result') {
+      const candidate =
+        extractTextFromContent(obj.result) ||
+        extractTextFromContent(obj.text) ||
+        extractTextFromContent(obj.reply) ||
+        extractTextFromContent(obj.response) ||
+        extractTextFromContent(obj.output) ||
+        extractTextFromContent(obj.content)
+      if (candidate.trim()) resultFallback = candidate.trim()
+      continue
+    }
+
+    if (obj.message && typeof obj.message === 'object' && !Array.isArray(obj.message)) {
+      const msg = obj.message as Record<string, unknown>
+      if (typeof msg.role === 'string' && msg.role !== 'assistant' && msg.role !== 'model') continue
+      const msgText = extractTextFromContent(msg.content ?? msg.text)
+      if (msgText) textChunks.push(msgText)
+      continue
+    }
+
+    if (typeof obj.role === 'string' && obj.role !== 'assistant' && obj.role !== 'model') continue
+
+    const extracted =
+      extractTextFromContent(obj.text) ||
+      extractTextFromContent(obj.reply) ||
+      extractTextFromContent(obj.delta) ||
+      extractTextFromContent(obj.content) ||
+      extractTextFromContent(obj.message) ||
+      extractTextFromContent(obj.response) ||
+      extractTextFromContent(obj.output)
+    if (extracted) textChunks.push(extracted)
+  }
+
+  if (resultFallback) return resultFallback
+  return textChunks.join('').trim()
+}
+
 export async function dispatchAgyTurn(
   prompt: string,
   onQueued?: (jobId: string) => void,
@@ -239,7 +386,9 @@ export async function dispatchAgyTurn(
       result_text?: string
     }
     if (typeof dispatched.result_text === 'string' && dispatched.result_text.trim()) {
-      return { dispatched: true, status: 'completed', reply: dispatched.result_text.trim() }
+      const cleaned = extractAgentReplyText(dispatched.result_text)
+      if (!cleaned) return { dispatched: true, status: 'failed', error: 'empty_reply' }
+      return { dispatched: true, status: 'completed', reply: cleaned }
     }
     const jobId = dispatched.job_id || dispatched.job?.job_id
     if (!jobId) return { dispatched: false }
@@ -268,11 +417,15 @@ export async function dispatchAgyTurn(
         const reply = polled.result_text ?? polled.job?.result_text
         const err = polled.error_text ?? polled.job?.error_text
         if (st === 'completed') {
-          const trimmed = typeof reply === 'string' ? reply.trim() : ''
-          if (!trimmed) {
+          const rawReply = typeof reply === 'string' ? reply.trim() : ''
+          if (!rawReply) {
             return { dispatched: true, status: 'failed', jobId, error: 'empty_reply' }
           }
-          return { dispatched: true, status: 'completed', jobId, reply: trimmed }
+          const cleaned = extractAgentReplyText(rawReply)
+          if (!cleaned) {
+            return { dispatched: true, status: 'failed', jobId, error: 'empty_reply' }
+          }
+          return { dispatched: true, status: 'completed', jobId, reply: cleaned }
         }
         if (st === 'failed' || st === 'cancelled') {
           return { dispatched: true, status: st, jobId, error: err || 'worker error' }
@@ -329,7 +482,9 @@ export async function dispatchHarnessTurn(
       }
     }
     if (typeof dispatched.result_text === 'string' && dispatched.result_text.trim()) {
-      return { dispatched: true, status: 'completed', reply: dispatched.result_text.trim() }
+      const cleaned = extractAgentReplyText(dispatched.result_text)
+      if (!cleaned) return { dispatched: true, status: 'failed', error: 'empty_reply' }
+      return { dispatched: true, status: 'completed', reply: cleaned }
     }
     const jobId = dispatched.job_id || dispatched.job?.job_id
     if (!jobId) return { dispatched: false, error: 'missing_job_id' }
@@ -358,11 +513,15 @@ export async function dispatchHarnessTurn(
         const reply = polled.result_text ?? polled.job?.result_text
         const err = polled.error_text ?? polled.job?.error_text
         if (st === 'completed') {
-          const trimmed = typeof reply === 'string' ? reply.trim() : ''
-          if (!trimmed) {
+          const rawReply = typeof reply === 'string' ? reply.trim() : ''
+          if (!rawReply) {
             return { dispatched: true, status: 'failed', jobId, error: 'empty_reply' }
           }
-          return { dispatched: true, status: 'completed', jobId, reply: trimmed }
+          const cleaned = extractAgentReplyText(rawReply)
+          if (!cleaned) {
+            return { dispatched: true, status: 'failed', jobId, error: 'empty_reply' }
+          }
+          return { dispatched: true, status: 'completed', jobId, reply: cleaned }
         }
         if (st === 'failed' || st === 'cancelled') {
           return { dispatched: true, status: st, jobId, error: err || 'worker error' }

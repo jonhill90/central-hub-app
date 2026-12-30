@@ -141,4 +141,75 @@ describe('studio agent screen & element context', () => {
     expect(out).toContain('User request: What is on this page?')
     expect(out.length).toBeLessThanOrEqual(7800)
   })
+
+  it('redacts password inputs, vault secrets, and sensitive HTML attributes', () => {
+    const pwEl = makeFakeElement({
+      tagName: 'input',
+      id: 'api-secret',
+      attrs: { type: 'password', 'aria-label': 'API Secret' },
+      text: 'super-secret-value',
+      outerHTML: '<input id="api-secret" type="password" value="hunter2" data-token="tok-123" />',
+    })
+    const pwChip = buildPickedElementChip(pwEl)
+    expect(pwChip.text).toBe('[REDACTED]')
+    expect(pwChip.label).toBe('[REDACTED]')
+    expect(pwChip.outerHtml).not.toContain('hunter2')
+    expect(pwChip.outerHtml).not.toContain('tok-123')
+
+    const vaultEl = makeFakeElement({
+      tagName: 'span',
+      attrs: { 'data-vault-secret': '1' },
+      text: 'sk-live-secret-999',
+      outerHTML: '<span data-vault-secret="1">sk-live-secret-999</span>',
+    })
+    const vaultChip = buildPickedElementChip(vaultEl)
+    expect(vaultChip.text).toBe('[REDACTED]')
+    expect(vaultChip.outerHtml).not.toContain('sk-live-secret-999')
+
+    const attrEl = makeFakeElement({
+      tagName: 'div',
+      text: 'Safe label',
+      outerHTML: '<div value="secret-val" data-token="abc123" data-api-key="key-xyz">Safe label</div>',
+    })
+    const attrChip = buildPickedElementChip(attrEl)
+    expect(attrChip.outerHtml).toContain('value="[REDACTED]"')
+    expect(attrChip.outerHtml).toContain('data-token="[REDACTED]"')
+    expect(attrChip.outerHtml).toContain('data-api-key="[REDACTED]"')
+    expect(attrChip.outerHtml).not.toContain('secret-val')
+    expect(attrChip.outerHtml).not.toContain('abc123')
+    expect(attrChip.outerHtml).not.toContain('key-xyz')
+  })
+
+  it('caps context block without ever truncating User request', () => {
+    const hugeUserPrompt = 'Preserve this exact ending marker: END_OF_USER_REQUEST_12345'
+    const payload = buildDockPromptPayload({
+      prompt: hugeUserPrompt,
+      routePath: '/studio',
+      pageId: 'huge-page',
+      pickedElement: null,
+      annotation: {
+        svg: `<svg>${'x'.repeat(8000)}</svg>`,
+        strokeCount: 5,
+        strokes: [],
+        viewport: { width: 1440, height: 900 },
+      },
+    })
+    const screen = buildScreenContextSnapshot({
+      routePath: '/studio',
+      pageId: 'huge-page',
+      pageTitle: 'H'.repeat(100),
+      blocks: Array.from({ length: 30 }, (_, i) => ({
+        id: `blk-${i}`,
+        type: 'MarkdownNote' as const,
+        props: { title: `Widget ${i} ` + 'W'.repeat(60) },
+      })),
+      viewport: { width: 1440, height: 900 },
+      annotationCount: 5,
+    })
+
+    const out = buildStudioAgentContextPrompt(payload, screen)
+    const [contextPart, userPart] = out.split('\n\nUser request: ')
+    expect(contextPart.length).toBeLessThanOrEqual(6500)
+    expect(userPart).toBe(hugeUserPrompt)
+  })
 })

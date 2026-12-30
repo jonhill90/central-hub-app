@@ -211,6 +211,14 @@ export function extractReactComponentHint(el: HTMLElement): string | null {
   return null
 }
 
+function redactSensitiveOuterHtml(rawHtml: string): string {
+  return rawHtml
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\b(value|data-token|data-secret|data-api-key|data-password)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '$1="[REDACTED]"')
+    .slice(0, 400)
+}
+
 export function buildPickedElementChip(el: HTMLElement): PickedElementInfo {
   const blockEl = el.closest('[data-block-id], [data-studio-block-id]') as HTMLElement | null
   const packEl = el.closest('[data-pack-id]') as HTMLElement | null
@@ -225,10 +233,18 @@ export function buildPickedElementChip(el: HTMLElement): PickedElementInfo {
   const testId = el.getAttribute('data-testid')
   const role = el.getAttribute('role')
   const ariaLabel = el.getAttribute('aria-label') || ''
-  const rawText = (el.textContent || '').replace(/\s+/g, ' ').trim()
+  const isPasswordInput =
+    el.tagName.toLowerCase() === 'input' &&
+    (el.getAttribute('type') || '').toLowerCase() === 'password'
+  const isVaultSecret =
+    el.getAttribute('data-vault-secret') !== null || Boolean(el.closest('[data-vault-secret]'))
+  const isSensitive = isPasswordInput || isVaultSecret
+  const rawText = isSensitive ? '[REDACTED]' : (el.textContent || '').replace(/\s+/g, ' ').trim()
   const textSnippet = rawText.slice(0, 120)
   const rect = el.getBoundingClientRect()
-  const outerHtml = (el.outerHTML || '').replace(/\s+/g, ' ').trim().slice(0, 400)
+  const outerHtml = isSensitive
+    ? `<${el.tagName.toLowerCase()} data-redacted="true">[REDACTED]</${el.tagName.toLowerCase()}>`
+    : redactSensitiveOuterHtml(el.outerHTML || '')
   const componentName = extractReactComponentHint(el)
   return {
     selector: formatCssSelector({
@@ -244,7 +260,7 @@ export function buildPickedElementChip(el: HTMLElement): PickedElementInfo {
     widgetId,
     tag: el.tagName.toLowerCase(),
     role,
-    label: (ariaLabel || rawText.slice(0, 60) || el.tagName.toLowerCase()).slice(0, 60),
+    label: (isSensitive ? '[REDACTED]' : ariaLabel || rawText.slice(0, 60) || el.tagName.toLowerCase()).slice(0, 60),
     rect: {
       x: Math.round(rect.left),
       y: Math.round(rect.top),
@@ -332,8 +348,8 @@ export function buildStudioAgentContextPrompt(
     )
     lines.push(payload.annotation.svg.slice(0, 1500))
   }
-  lines.push('', `User request: ${payload.prompt}`)
-  return lines.join('\n').slice(0, 7800)
+  const contextBlock = lines.join('\n').slice(0, 6500)
+  return `${contextBlock}\n\nUser request: ${payload.prompt}`
 }
 
 export function presetToHubBlocks(preset: StudioPreset): HubBlock[] {

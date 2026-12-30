@@ -1,7 +1,7 @@
 ---
 id: D-0047
 kind: adr
-title: Adopt openid-client for OpenID Connect sign-in
+title: Adopt openid-client for OIDC sign-in
 status: proposed
 date: 2026-12-29
 created: 2026-12-29
@@ -57,7 +57,16 @@ Proposed: **option 1**, superseding [D-0005](0005-sign-in-without-an-auth-librar
 
 Swap `services/web/src/lib/auth/flow.ts` back or to another library behind the same `decide()` guard and cookie format.
 
+## Pros and Cons of the Options
+
+| Option | Pros | Cons |
+|---|---|---|
+| `openid-client` v6 (chosen) | Maintained standard OIDC client; zero breaking changes to config/cookies/routes | Adds one pinned dependency (`openid-client@6.9.1`) |
+| Hand-rolled `node:crypto` (D-0005) | Zero dependencies | Custom token-exchange code to maintain |
+| Auth.js | Rich ecosystem | Heavy tree, own session/DB model |
+| `oauth2-proxy` | Offloads sign-in to a sidecar | Adds a second process per app |
+
 ## More Information
 
 - Supersedes: [D-0005](0005-sign-in-without-an-auth-library.md).
-- Related: [spec 0007](../specs/0007-sign-in-with-openid-connect.md), [spec 0079](../specs/0079-swap-identity-providers-by-config-only.md).
+- Related: [spec 0007](../specs/0007-sign-in-with-openid-connect.md), [spec 0079](../specs/0079-live-agent-sprites-zero-crossing-loops-and-oidc-swap-proof.md).

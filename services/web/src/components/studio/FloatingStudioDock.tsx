@@ -233,11 +233,17 @@ export function buildPickedElementChip(el: HTMLElement): PickedElementInfo {
   const testId = el.getAttribute('data-testid')
   const role = el.getAttribute('role')
   const ariaLabel = el.getAttribute('aria-label') || ''
+  const SECRET_ELEMENT_SELECTOR =
+    '[data-testid="vault-revealed-value"], [data-vault-secret], input[type="password"], [autocomplete="new-password"]'
   const isPasswordInput =
     el.tagName.toLowerCase() === 'input' &&
-    (el.getAttribute('type') || '').toLowerCase() === 'password'
+    ((el.getAttribute('type') || '').toLowerCase() === 'password' ||
+      (el.getAttribute('autocomplete') || '').toLowerCase() === 'new-password')
   const isVaultSecret =
-    el.getAttribute('data-vault-secret') !== null || Boolean(el.closest('[data-vault-secret]'))
+    testId === 'vault-revealed-value' ||
+    el.getAttribute('data-vault-secret') !== null ||
+    Boolean(el.closest(SECRET_ELEMENT_SELECTOR)) ||
+    Boolean(typeof el.querySelector === 'function' && el.querySelector(SECRET_ELEMENT_SELECTOR))
   const isSensitive = isPasswordInput || isVaultSecret
   const rawText = isSensitive ? '[REDACTED]' : (el.textContent || '').replace(/\s+/g, ' ').trim()
   const textSnippet = rawText.slice(0, 120)

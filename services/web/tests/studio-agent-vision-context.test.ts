@@ -180,6 +180,31 @@ describe('studio agent screen & element context', () => {
     expect(attrChip.outerHtml).not.toContain('key-xyz')
   })
 
+  it('redacts vault-revealed-value directly and parent containers holding secrets or password inputs', () => {
+    const revealedEl = makeFakeElement({
+      tagName: 'code',
+      attrs: { 'data-testid': 'vault-revealed-value' },
+      text: 'vault-secret-token-42',
+      outerHTML: '<code data-testid="vault-revealed-value">vault-secret-token-42</code>',
+    })
+    const revealedChip = buildPickedElementChip(revealedEl)
+    expect(revealedChip.text).toBe('[REDACTED]')
+    expect(revealedChip.label).toBe('[REDACTED]')
+    expect(revealedChip.outerHtml).not.toContain('vault-secret-token-42')
+
+    const parentRow = makeFakeElement({
+      tagName: 'tr',
+      text: 'OPENAI_API_KEY sk-real-parent-secret',
+      outerHTML: '<tr><td>OPENAI_API_KEY</td><td><code data-testid="vault-revealed-value">sk-real-parent-secret</code></td></tr>',
+    })
+    ;(parentRow as unknown as { querySelector: (sel: string) => unknown }).querySelector = (sel: string) =>
+      sel.includes('vault-revealed-value') ? {} : null
+    const parentChip = buildPickedElementChip(parentRow)
+    expect(parentChip.text).toBe('[REDACTED]')
+    expect(parentChip.label).toBe('[REDACTED]')
+    expect(parentChip.outerHtml).not.toContain('sk-real-parent-secret')
+  })
+
   it('caps context block without ever truncating User request', () => {
     const hugeUserPrompt = 'Preserve this exact ending marker: END_OF_USER_REQUEST_12345'
     const payload = buildDockPromptPayload({

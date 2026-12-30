@@ -15,7 +15,7 @@ const jwt = (claims: object, header: object = { alg: 'RS256', kid: 'k1' }, sign 
   const sig = sign ? createSign('RSA-SHA256').update(`${h}.${p}`).sign(privateKey) : Buffer.from('x')
   return `${h}.${p}.${b64u(sig)}`
 }
-const good = { iss: ISS, aud: 'central-hub-app', sub: 'u1', exp: NOW / 1000 + 60, nonce: 'n1', preferred_username: 'owner', groups: ['lab-admins'] }
+const good = { iss: ISS, aud: 'central-hub-app', sub: 'u1', iat: NOW / 1000, exp: NOW / 1000 + 60, nonce: 'n1', preferred_username: 'owner', groups: ['lab-admins'] }
 const want = { issuer: ISS, audience: 'central-hub-app', nonce: 'n1', now: NOW }
 
 describe('ID token check (req 1)', () => {

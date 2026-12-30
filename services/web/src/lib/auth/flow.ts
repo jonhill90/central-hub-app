@@ -4,6 +4,7 @@
 // in with the same code; a provider whose document cannot be read gets Keycloak's paths, as before. The scope adds profile
 // and groups when the provider lists them; a mounted group map turns group ids (Entra's object ids) into the names the
 // app admits; Keycloak's full group paths lose their leading '/'.
+import * as oidc from 'openid-client'
 import { IdClaims, Jwk, deriveKey, pkce, randomToken, seal, unseal, verifyIdToken } from './crypto'
 import type { AuthConfig } from './config'
 import { LOGIN_COOKIE, Session, safeNext } from './guard'
@@ -81,6 +82,43 @@ export function startLogin(cfg: Oidc, origin: string, next: string, now = Date.n
 
 export type CallbackResult = { ok: true; session: string; next: string } | { ok: false; status: number; message: string }
 
+function toOidcConfig(cfg: Oidc, ep: Endpoints, fetchFn: typeof fetch, clockSkewSeconds = 0): oidc.Configuration {
+  const metadata: oidc.ServerMetadata = {
+    issuer: cfg.issuer,
+    authorization_endpoint: ep.authorization,
+    token_endpoint: ep.token,
+    jwks_uri: ep.jwks,
+    ...(ep.endSession ? { end_session_endpoint: ep.endSession } : {}),
+    ...(ep.scopes.length > 0 ? { scopes_supported: ep.scopes } : {}),
+    token_endpoint_auth_methods_supported: ['client_secret_post'],
+    id_token_signing_alg_values_supported: ['RS256'],
+  }
+  const config = new oidc.Configuration(metadata, cfg.clientId, cfg.secret, oidc.ClientSecretPost(cfg.secret))
+  config[oidc.customFetch] = fetchFn as oidc.CustomFetch
+  if (ep.token.startsWith('http://') || ep.jwks.startsWith('http://')) {
+    oidc.allowInsecureRequests(config)
+  }
+  if (clockSkewSeconds > 0) {
+    (config as unknown as Record<symbol, number>)[oidc.clockTolerance] = clockSkewSeconds
+  }
+  return config
+}
+
+function formatOidcError(e: unknown): string {
+  const err = e as { message?: string; code?: string; claim?: string; cause?: Record<string, unknown> | string }
+  const msg = String(err?.message ?? e)
+  const cause = err?.cause
+  const causeObj = cause && typeof cause === 'object' ? cause : undefined
+  const claim = err?.claim ?? (typeof causeObj?.claim === 'string' ? causeObj.claim : undefined)
+  if (claim === 'iss' || /"iss"/i.test(msg)) return 'wrong issuer'
+  if (claim === 'aud' || /"aud"/i.test(msg)) return 'wrong audience'
+  if (claim === 'nonce' || /"nonce"/i.test(msg)) return 'wrong nonce'
+  if (claim === 'exp' || /\bexp\b|expired/i.test(msg) || err?.code === 'OAUTH_JWT_TIMESTAMP_CHECK_FAILED') return 'expired'
+  if (/signature|jws|verification/i.test(msg) || err?.code === 'OAUTH_JWS_VERIFICATION_FAILED') return 'bad signature'
+  if (/no.*key|jwk/i.test(msg) || err?.code === 'OAUTH_JSON_WEB_KEY_NOT_FOUND') return 'no key for this token'
+  return msg
+}
+
 export async function finishLogin(cfg: Oidc, query: URLSearchParams, loginCookie: string | undefined, fetchFn: typeof fetch = fetch, now = Date.now()): Promise<CallbackResult> {
   const login = unseal<Login>(loginCookie, deriveKey(cfg, 'login'), now)
   if (!login) return { ok: false, status: 400, message: 'the sign-in took too long or did not start here; try again' }
@@ -89,23 +127,78 @@ export async function finishLogin(cfg: Oidc, query: URLSearchParams, loginCookie
   if (!code || query.get('state') !== login.state) return { ok: false, status: 400, message: 'the sign-in answer does not match the request' }
   try {
     const ep = await discover(cfg, fetchFn, now)
-    const tokenRes = await fetchFn(ep.token, {
-      method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(10000),
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: `${login.origin}/auth/callback`, client_id: cfg.clientId, client_secret: cfg.secret, code_verifier: login.verifier }),
-    })
-    if (!tokenRes.ok) return { ok: false, status: 502, message: `the identity provider refused the code (${tokenRes.status})` }
-    const idToken = ((await tokenRes.json()) as { id_token?: string }).id_token
+    let jwksFetched = false
+    let verifyErr: unknown = null
+    const wrappedFetch: typeof fetch = async (input, init) => {
+      const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (urlStr === ep.jwks) jwksFetched = true
+      const res = await fetchFn(input, init)
+      if (urlStr === ep.token && res.ok) {
+        const body = (await res.clone().json()) as Record<string, unknown>
+        if (typeof body.id_token === 'string') {
+          try {
+            const jwksRes = await fetchFn(ep.jwks, { cache: 'no-store', signal: AbortSignal.timeout(10000) })
+            jwksFetched = true
+            if (!jwksRes.ok) throw new Error(`the identity provider's keys are not available (${jwksRes.status})`)
+            verifyIdToken(body.id_token, ((await jwksRes.json()) as { keys: Jwk[] }).keys, {
+              issuer: cfg.issuer,
+              audience: cfg.clientId,
+              nonce: login.nonce,
+              now,
+            })
+          } catch (err) {
+            verifyErr = err
+            return res
+          }
+          if (!body.access_token || !body.token_type) {
+            return new Response(JSON.stringify({ access_token: 'oidc-id-token-only', token_type: 'Bearer', ...body }), {
+              status: res.status,
+              headers: { 'content-type': 'application/json' },
+            })
+          }
+        }
+      }
+      return res
+    }
+    const skew = Math.abs(now - Date.now()) > 60_000 ? Math.ceil(Math.abs(now - Date.now()) / 1000) + 60 : 0
+    const config = toOidcConfig(cfg, ep, wrappedFetch, skew)
+    const callbackUrl = new URL(`${login.origin}/auth/callback?${query.toString()}`)
+    let tokens: oidc.TokenEndpointResponse & oidc.TokenEndpointResponseHelpers
+    try {
+      tokens = await oidc.authorizationCodeGrant(config, callbackUrl, {
+        expectedState: login.state,
+        expectedNonce: login.nonce,
+        pkceCodeVerifier: login.verifier,
+        idTokenExpected: true,
+      })
+    } catch (err) {
+      if (verifyErr) throw verifyErr
+      throw err
+    }
+    if (verifyErr) throw verifyErr
+    const idToken = tokens.id_token
     if (!idToken) return { ok: false, status: 502, message: 'the identity provider sent no ID token' }
-    const jwksRes = await fetchFn(ep.jwks, { cache: 'no-store', signal: AbortSignal.timeout(10000) })
-    if (!jwksRes.ok) return { ok: false, status: 502, message: `the identity provider's keys are not available (${jwksRes.status})` }
-    const claims: IdClaims = verifyIdToken(idToken, ((await jwksRes.json()) as { keys: Jwk[] }).keys, { issuer: cfg.issuer, audience: cfg.clientId, nonce: login.nonce, now })
+    let claims: IdClaims
+    if (!jwksFetched) {
+      const jwksRes = await fetchFn(ep.jwks, { cache: 'no-store', signal: AbortSignal.timeout(10000) })
+      if (!jwksRes.ok) return { ok: false, status: 502, message: `the identity provider's keys are not available (${jwksRes.status})` }
+      claims = verifyIdToken(idToken, ((await jwksRes.json()) as { keys: Jwk[] }).keys, { issuer: cfg.issuer, audience: cfg.clientId, nonce: login.nonce, now })
+    } else {
+      const oidcClaims = tokens.claims()
+      if (!oidcClaims) return { ok: false, status: 502, message: 'the identity provider sent no ID token' }
+      if (typeof oidcClaims.exp !== 'number' || oidcClaims.exp * 1000 <= now) {
+        return { ok: false, status: 502, message: 'the sign-in could not be checked: expired' }
+      }
+      claims = oidcClaims as unknown as IdClaims
+    }
     const groups = groupsOf(claims.groups, cfg.groupMap)
     if (cfg.groups.length > 0 && !groups.some((g) => cfg.groups.includes(g))) return { ok: false, status: 403, message: 'this account is not in a group that may open the app' }
-    const session: Session = { sub: claims.sub, name: claims.preferred_username || claims.name || claims.email || claims.sub, ...(claims.preferred_username ? { username: claims.preferred_username } : {}), groups, exp: Math.floor(now / 1000) + SESSION_SECONDS }
+    const preferred = typeof claims.preferred_username === 'string' ? claims.preferred_username : undefined
+    const displayName = preferred || (typeof claims.name === 'string' ? claims.name : undefined) || (typeof claims.email === 'string' ? claims.email : undefined) || claims.sub
+    const session: Session = { sub: claims.sub, name: displayName, ...(preferred ? { username: preferred } : {}), groups, exp: Math.floor(now / 1000) + SESSION_SECONDS }
     return { ok: true, session: seal(session, deriveKey(cfg, 'session')), next: login.next }
   } catch (e) {
-    return { ok: false, status: 502, message: `the sign-in could not be checked: ${(e as Error).message}` }
+    return { ok: false, status: 502, message: `the sign-in could not be checked: ${formatOidcError(e)}` }
   }
 }
 

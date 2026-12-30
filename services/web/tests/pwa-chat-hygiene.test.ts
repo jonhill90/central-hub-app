@@ -448,6 +448,7 @@ describe('Audit #9 UI hygiene: Connect nav completeness, neutral badges, Studio 
       'src/components/studio/HubPageView.tsx',
       'src/components/studio/hub-icons.ts',
       'src/components/studio/HubInlineWidgetGrid.tsx',
+      'src/components/studio/RightWidgetDrawer.tsx',
       'src/styles/tinker-v2.css',
     ]
 

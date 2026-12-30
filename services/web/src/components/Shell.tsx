@@ -28,7 +28,9 @@ import { CleanSidebarNav } from './CleanSidebarNav'
 import { DevMockProvider, DevMockToggle } from './control/DevMockContext'
 import type { TinkerLiveData } from '@/lib/tinker-data'
 import { HubInlineWidgetGrid } from './studio/HubInlineWidgetGrid'
+import { RightWidgetDrawer } from './studio/RightWidgetDrawer'
 import { HubBlockRenderer } from './studio/HubBlockRenderer'
+import { FloatingStudioDock } from './studio/FloatingStudioDock'
 import { useHubWorkspace } from './studio/HubWorkspaceProvider'
 import { brainHitHref, normalizeBrainHits, type BrainSearchHit } from './studio/HubBrainWidget'
 
@@ -79,6 +81,7 @@ const EXTRA_PALETTE_INDEX: readonly IndexedPaletteItem[] = [
   { label: 'Approvals Inbox', href: '/operations/approvals', category: 'Decision Cards', group: 'Operate', keywords: 'approvals quarantine pending' },
   { label: 'Now Strip Widget', href: '/studio', category: 'Widgets', group: 'Studio', keywords: 'widget pipeline live status' },
   { label: 'Ops Brief Widget', href: '/studio', category: 'Widgets', group: 'Studio', keywords: 'widget brief health quarantine' },
+  { label: 'Speedrun Splits Widget', href: '/studio?view=speedrun', category: 'Widgets', group: 'Studio', keywords: 'widget splits speedrun' },
   { label: 'Screens Wall Widget', href: '/screens', category: 'Widgets', group: 'Studio', keywords: 'widget screens monitor displays' },
   { label: 'System Packs Catalog', href: '/connect', category: 'Packs', group: 'Connect', keywords: 'pack manifest catalog integrations' },
   { label: 'Pack Connections & Runtime', href: '/connect/runtime', category: 'Packs', group: 'Connect', keywords: 'pack runtime mcp tools' },
@@ -314,10 +317,9 @@ export function Shell({
 }) {
   const path = usePathname()
   const router = useRouter()
-  const { doc, setDoc, studioOpen, studioPageId, setStudioPageId, studioSuspended, closeStudio } = useHubWorkspace()
+  const { doc, setDoc, studioOpen, studioPageId, setStudioPageId, studioSuspended, widgetDrawerOpen, openWidgetDrawer, setDrawerTab, closeWidgetDrawer, openStudioDock, closeStudio } = useHubWorkspace()
 
   const [js, setJs] = useState(false)
-  const [studioPreview, setStudioPreview] = useState(false)
   const [drawer, setDrawer] = useState(false)
   const [palette, setPalette] = useState(false)
   const [mac, setMac] = useState(false)
@@ -333,11 +335,6 @@ export function Shell({
   useEffect(() => {
     setJs(true)
     setMac(/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent))
-    try {
-      setStudioPreview(new URLSearchParams(window.location.search).get('studioPreview') === '1')
-    } catch {
-      /* ignore */
-    }
     try {
       const saved = localStorage.getItem(COLLAPSED_KEY)
       if (saved === 'true') setCollapsed(true)
@@ -410,6 +407,23 @@ export function Shell({
 
   const fixedMetaPage = isFixedMetaPlatformPath(path)
 
+  const launchStudioForCurrentRoute = () => {
+    if (fixedMetaPage) return
+    if (studioOpen) {
+      closeStudio()
+      return
+    }
+    if (isNativeStudioPath(path)) {
+      // `/`, `/studio` and `/p/[slug]` already render a native HubPageDoc.
+      openStudioDock(resolveStudioPageIdForPath(path, doc, studioPageId))
+      return
+    }
+    // Every other built-in route stays visible with the inline widget grid bound to its route page.
+    const { doc: withRoute, page } = ensureRoutePageDoc(doc, path)
+    if (withRoute !== doc) setDoc((prev) => ensureRoutePageDoc(prev, path).doc, { history: false })
+    openStudioDock(page.id)
+  }
+
   // Closing Studio drops route pages that were opened but never customized, so the doc only keeps real edits.
   const wasStudioOpen = useRef(false)
   useEffect(() => {
@@ -451,16 +465,6 @@ export function Shell({
   ) : null
 
   const isChatFlush = path === '/chat' || path.startsWith('/chat/')
-
-  if (studioPreview) {
-    return (
-      <DevMockProvider>
-        <div className="studio-preview-chromeless" data-testid="studio-preview-chromeless">
-          <main className={isChatFlush ? 'wide tkr-flush' : 'wide'}>{children}</main>
-        </div>
-      </DevMockProvider>
-    )
-  }
 
   return (
     <DevMockProvider>
@@ -561,18 +565,23 @@ export function Shell({
 
         <div className="tools">
           <DevMockToggle compact />
-          {!fixedMetaPage && path !== '/studio' && (
-            <Link
-              href={`/studio?page=${encodeURIComponent(path)}`}
-              className="tkr-theme-pill no-underline"
-              style={{ textDecoration: 'none' }}
-              aria-label="Open Studio for this page"
-              title="Open Studio visual canvas for this page"
-            >
-              <Sparkles size={13} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
-              <span>Design</span>
-            </Link>
-          )}
+          <button
+            type="button"
+            className={`tkr-theme-pill tkr-studio-pill${studioOpen ? ' active' : ''}`}
+            aria-pressed={studioOpen}
+            disabled={fixedMetaPage}
+            onClick={launchStudioForCurrentRoute}
+            title={
+              fixedMetaPage
+                ? 'Fixed platform page — not editable in Studio'
+                : studioOpen
+                  ? 'Close Studio Mode'
+                  : 'Open inline Studio Widget Editor on this route'
+            }
+          >
+            <Sparkles size={13} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+            <span>Studio</span>
+          </button>
           <button
             type="button"
             className="tkr-theme-pill tkr-theme-desktop hidden sm:inline-flex"
@@ -605,6 +614,22 @@ export function Shell({
           </button>
         </div>
 
+        {studioOpen && !collapsed && (
+          <button
+            type="button"
+            className="collapse"
+            data-testid="sidebar-edit-nav-btn"
+            aria-label="Edit sidebar navigation"
+            onClick={() => {
+              openWidgetDrawer()
+              setDrawerTab('nav')
+            }}
+          >
+            <Sparkles size={15} className="text-[var(--accent)]" aria-hidden="true" />
+            <span className="lbl">Edit Nav Bar</span>
+          </button>
+        )}
+
         <button
           type="button"
           className="collapse"
@@ -634,6 +659,10 @@ export function Shell({
           children
         )}
       </main>
+      {studioOpen && widgetDrawerOpen && !studioSuspended && !fixedMetaPage && (
+        <RightWidgetDrawer pageId={studioPageId} onClose={closeWidgetDrawer} />
+      )}
+      {studioOpen && !fixedMetaPage && <FloatingStudioDock />}
       {palette && <CommandPalette items={paletteItems} onClose={() => setPalette(false)} />}
     </div>
     </DevMockProvider>

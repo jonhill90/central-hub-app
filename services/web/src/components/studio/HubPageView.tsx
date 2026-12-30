@@ -1,7 +1,7 @@
 'use client'
 import { useEffect, useState, type ReactNode } from 'react'
-import { LayoutDashboard, Plus, Trash2 } from 'lucide-react'
-import { LOCAL_ONLY, type StudioSync } from '@/lib/studio-dashboards'
+import { LayoutDashboard, Pencil, Plus, Trash2 } from 'lucide-react'
+import { LOCAL_ONLY, SYNC_LABELS, initialSync, type StudioSync } from '@/lib/studio-dashboards'
 import type { TinkerLiveData } from '@/lib/tinker-data'
 import { HubBlockRenderer } from './HubBlockRenderer'
 import { HubInlineWidgetGrid } from './HubInlineWidgetGrid'
@@ -28,6 +28,7 @@ export function HubPageView({
 }) {
   const { doc, setDoc, studioOpen, studioSuspended, openStudio, setStudioPageId } = useHubWorkspace()
   const { devMock } = useDevMock()
+  const syncState = initialSync(sync)
   const [activeDashId, setActiveDashId] = useState(pageId)
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
@@ -164,6 +165,16 @@ export function HubPageView({
 
             <div className="flex items-center gap-2">
               {headerExtra}
+              <span
+                className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] text-[var(--muted)]"
+                data-testid="studio-sync"
+                data-sync={syncState}
+              >
+                {SYNC_LABELS[syncState]}
+              </span>
+              <button type="button" onClick={() => openStudio(page.id)} className="hub-btn-primary">
+                <Pencil size={13} /> Edit in Studio
+              </button>
             </div>
           </header>
         )}

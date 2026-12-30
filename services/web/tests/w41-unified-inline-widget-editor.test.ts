@@ -11,9 +11,11 @@ const ROOT = resolve(__dirname, '..')
 const W41_FILES = [
   'src/components/studio/hub-icons.ts',
   'src/components/studio/HubInlineWidgetGrid.tsx',
+  'src/components/studio/RightWidgetDrawer.tsx',
   'src/components/studio/LiveFeatureWidgets.tsx',
   'src/components/studio/HubWorkspaceProvider.tsx',
   'src/components/studio/HubPageView.tsx',
+  'src/components/studio/FloatingStudioDock.tsx',
   'src/components/studio/StudioWorkspaceClient.tsx',
   'src/components/studio/HubBlockRenderer.tsx',
   'src/components/Shell.tsx',
@@ -61,7 +63,7 @@ describe('Wave 41 Unified Inline Widget-Grid Editor (SPEC-0105, D-0028)', () => 
     }
   })
 
-  it.skip('styles RightWidgetDrawer as right-docked, closed by default, with Escape handling', () => {
+  it('styles RightWidgetDrawer as right-docked, closed by default, with Escape handling', () => {
     const css = readFileSync(resolve(ROOT, 'src/styles/studio.css'), 'utf8')
     expect(css).toContain('.hub-right-widget-drawer')
     expect(css).toContain('right: 0')

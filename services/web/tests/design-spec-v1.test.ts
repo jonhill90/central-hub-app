@@ -42,6 +42,7 @@ import { parseStudioView } from '@/lib/page-views'
 import { buildNav } from '@/lib/nav'
 import { HUB_THEME_PRESETS } from '@/components/TopBarTools'
 import { PROFILE_THEME_PRESETS } from '@/components/ProfileClient'
+import { StudioSpeedrunEngine } from '@/components/StudioSpeedrunEngine'
 import { Shell } from '@/components/Shell'
 import Studio from '@/app/studio/page'
 
@@ -257,7 +258,7 @@ describe('9C: a full widget grid for any page', () => {
   })
 })
 
-describe.skip('16Y: the Design Speedrun engine in /studio', () => {
+describe('16Y: the Design Speedrun engine in /studio', () => {
   it('parses ?view= on the server side, outside any client module', () => {
     expect(parseStudioView(undefined)).toBe('grid')
     expect(parseStudioView('grid')).toBe('grid')
@@ -283,7 +284,7 @@ describe.skip('16Y: the Design Speedrun engine in /studio', () => {
   })
 
   it('shows each wireframe only inside a fully sandboxed iframe, never through dangerouslySetInnerHTML', () => {
-    const h = ''
+    const h = html(createElement(StudioSpeedrunEngine))
     const frames = h.match(/<iframe [^>]*>/g) ?? []
     expect(frames).toHaveLength(4)
     for (const f of frames) {
@@ -320,7 +321,7 @@ describe.skip('16Y: the Design Speedrun engine in /studio', () => {
   })
 
   it('names no hex colour, adds no runtime dependency, and leaks nothing private', () => {
-    const files = ['src/lib/design-spec.ts', 'src/components/studio/StudioWorkspaceClient.tsx', 'src/app/studio/page.tsx', 'src/lib/page-views.ts', 'src/lib/hub-workspace-doc.ts', 'src/components/TopBarTools.tsx', 'src/styles/workspace-v2.css']
+    const files = ['src/lib/design-spec.ts', 'src/components/StudioSpeedrunEngine.tsx', 'src/components/studio/StudioWorkspaceClient.tsx', 'src/app/studio/page.tsx', 'src/lib/page-views.ts', 'src/lib/hub-workspace-doc.ts', 'src/components/TopBarTools.tsx', 'src/styles/workspace-v2.css']
     for (const f of files) expect(src(f), f).not.toMatch(HEX)
     const pkg = JSON.parse(src('package.json'))
     expect(Object.keys(pkg.dependencies).sort()).toEqual(['@xterm/addon-fit', '@xterm/xterm', 'lucide-react', 'marked', 'next', 'pg', 'react', 'react-dom', 'react-grid-layout', 'yaml'])

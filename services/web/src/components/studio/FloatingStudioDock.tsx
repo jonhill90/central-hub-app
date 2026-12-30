@@ -246,6 +246,7 @@ export function formatPickedElementHumanLabel(el: {
   componentName?: string | null
   selector: string
 }): string {
+  if (el.label === '[REDACTED]' || el.text === '[REDACTED]') return '[REDACTED]'
   const validComponent = isValidReactComponentName(el.componentName) ? el.componentName : null
   const snippet = (el.text || el.label || '').replace(/\s+/g, ' ').trim()
   if (validComponent && snippet && snippet !== validComponent) {
@@ -1338,6 +1339,7 @@ export function FloatingStudioDock({
     if (selectedHarness !== 'antigravity') {
       const target = harnesses.find((h) => h.id === selectedHarness)
       if (target?.available) {
+        setAgentReply(null)
         const submittedPrompt = payload.prompt
         const turn = await dispatchHarnessTurn(
           selectedHarness,
@@ -1369,6 +1371,7 @@ export function FloatingStudioDock({
             setNotice(`${target.label} replied.`)
             setPrompt((cur) => (cur.trim() === submittedPrompt ? '' : cur))
           } else if (turn.status === 'failed' || turn.status === 'cancelled') {
+            setAgentReply(null)
             setNotice(`${target.label} ${turn.status}: ${(turn.error || 'worker error').slice(0, 180)}`)
           } else if (turn.error) {
             setNotice(`${target.label} job ${turn.jobId} queued, but status polling failed (${turn.error}).`)
@@ -1387,6 +1390,7 @@ export function FloatingStudioDock({
     // Live agy workstation bridge dispatch (SPEC-0104): when an antigravity worker is online,
     // dispatch via agyClient.dispatchAgyTurn with full screen, element, widget, and annotation context.
     if (selectedHarness === 'antigravity' && agyStatus.available) {
+      setAgentReply(null)
       const turn = await dispatchAgyTurn(agentPrompt, (jobId) => {
         setNotice(`Waiting for live agy reply (${jobId})…`)
       })
@@ -1397,6 +1401,7 @@ export function FloatingStudioDock({
           setNotice('agy replied.')
           setPrompt('')
         } else if (turn.status === 'failed' || turn.status === 'cancelled') {
+          setAgentReply(null)
           setNotice(`agy ${turn.status}: ${(turn.error || 'worker error').slice(0, 180)}`)
         } else {
           setNotice(`agy job ${turn.jobId} still running — check Harness status.`)

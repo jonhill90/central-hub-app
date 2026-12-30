@@ -278,20 +278,20 @@ function extractTextFromContent(value: unknown): string {
   return ''
 }
 
-export function extractAgentReplyText(raw: string): string {
+export function parseAgentStreamReply(raw: string): { text: string; error?: string } {
   const trimmed = raw.trim()
-  if (!trimmed) return ''
+  if (!trimmed) return { text: '' }
 
   const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
-  if (lines.length === 0) return ''
+  if (lines.length === 0) return { text: '' }
 
   // Only enter NDJSON stream parsing if the first non-empty line is a known stream event object.
   // Plain text replies that happen to include JSON (e.g. code blocks) are returned unchanged.
   const firstLine = lines[0]
-  if (!firstLine.startsWith('{') || !firstLine.endsWith('}')) return trimmed
+  if (!firstLine.startsWith('{') || !firstLine.endsWith('}')) return { text: trimmed }
   try {
     const firstParsed = JSON.parse(firstLine) as unknown
-    if (!firstParsed || typeof firstParsed !== 'object' || Array.isArray(firstParsed)) return trimmed
+    if (!firstParsed || typeof firstParsed !== 'object' || Array.isArray(firstParsed)) return { text: trimmed }
     const firstObj = firstParsed as Record<string, unknown>
     const firstEvent =
       typeof firstObj.event === 'string'
@@ -299,13 +299,14 @@ export function extractAgentReplyText(raw: string): string {
         : typeof firstObj.type === 'string'
           ? firstObj.type.toLowerCase()
           : ''
-    if (!firstEvent || !KNOWN_STREAM_EVENTS.has(firstEvent)) return trimmed
+    if (!firstEvent || !KNOWN_STREAM_EVENTS.has(firstEvent)) return { text: trimmed }
   } catch {
-    return trimmed
+    return { text: trimmed }
   }
 
   const textChunks: string[] = []
   let resultFallback = ''
+  let streamError: string | undefined
 
   for (const line of lines) {
     if (!line.startsWith('{') || !line.endsWith('}')) continue
@@ -325,9 +326,30 @@ export function extractAgentReplyText(raw: string): string {
           : ''
 
     if (!eventName || !KNOWN_STREAM_EVENTS.has(eventName)) continue
-    if (IGNORED_STREAM_EVENTS.has(eventName) || eventName === 'error') continue
+    if (IGNORED_STREAM_EVENTS.has(eventName)) continue
+
+    if (eventName === 'error') {
+      const errObj = obj.error && typeof obj.error === 'object' ? (obj.error as Record<string, unknown>) : null
+      const errMsg =
+        (typeof errObj?.message === 'string' ? errObj.message : '') ||
+        (typeof obj.error === 'string' ? obj.error : '') ||
+        extractTextFromContent(obj.message) ||
+        extractTextFromContent(obj.text) ||
+        'worker error'
+      streamError = errMsg.trim() || 'worker error'
+      continue
+    }
 
     if (eventName === 'result') {
+      if (obj.is_error === true) {
+        const errMsg =
+          (typeof obj.error === 'string' ? obj.error : '') ||
+          extractTextFromContent(obj.result) ||
+          extractTextFromContent(obj.message) ||
+          'worker error'
+        streamError = errMsg.trim() || 'worker error'
+        continue
+      }
       const candidate =
         extractTextFromContent(obj.result) ||
         extractTextFromContent(obj.text) ||
@@ -360,8 +382,12 @@ export function extractAgentReplyText(raw: string): string {
     if (extracted) textChunks.push(extracted)
   }
 
-  if (resultFallback) return resultFallback
-  return textChunks.join('').trim()
+  const text = resultFallback || textChunks.join('').trim()
+  return streamError ? { text, error: streamError } : { text }
+}
+
+export function extractAgentReplyText(raw: string): string {
+  return parseAgentStreamReply(raw).text
 }
 
 export async function dispatchAgyTurn(
@@ -386,9 +412,10 @@ export async function dispatchAgyTurn(
       result_text?: string
     }
     if (typeof dispatched.result_text === 'string' && dispatched.result_text.trim()) {
-      const cleaned = extractAgentReplyText(dispatched.result_text)
-      if (!cleaned) return { dispatched: true, status: 'failed', error: 'empty_reply' }
-      return { dispatched: true, status: 'completed', reply: cleaned }
+      const parsed = parseAgentStreamReply(dispatched.result_text)
+      if (parsed.error) return { dispatched: true, status: 'failed', error: parsed.error }
+      if (!parsed.text) return { dispatched: true, status: 'failed', error: 'empty_reply' }
+      return { dispatched: true, status: 'completed', reply: parsed.text }
     }
     const jobId = dispatched.job_id || dispatched.job?.job_id
     if (!jobId) return { dispatched: false }
@@ -421,11 +448,14 @@ export async function dispatchAgyTurn(
           if (!rawReply) {
             return { dispatched: true, status: 'failed', jobId, error: 'empty_reply' }
           }
-          const cleaned = extractAgentReplyText(rawReply)
-          if (!cleaned) {
+          const parsed = parseAgentStreamReply(rawReply)
+          if (parsed.error) {
+            return { dispatched: true, status: 'failed', jobId, error: parsed.error }
+          }
+          if (!parsed.text) {
             return { dispatched: true, status: 'failed', jobId, error: 'empty_reply' }
           }
-          return { dispatched: true, status: 'completed', jobId, reply: cleaned }
+          return { dispatched: true, status: 'completed', jobId, reply: parsed.text }
         }
         if (st === 'failed' || st === 'cancelled') {
           return { dispatched: true, status: st, jobId, error: err || 'worker error' }
@@ -482,9 +512,10 @@ export async function dispatchHarnessTurn(
       }
     }
     if (typeof dispatched.result_text === 'string' && dispatched.result_text.trim()) {
-      const cleaned = extractAgentReplyText(dispatched.result_text)
-      if (!cleaned) return { dispatched: true, status: 'failed', error: 'empty_reply' }
-      return { dispatched: true, status: 'completed', reply: cleaned }
+      const parsed = parseAgentStreamReply(dispatched.result_text)
+      if (parsed.error) return { dispatched: true, status: 'failed', error: parsed.error }
+      if (!parsed.text) return { dispatched: true, status: 'failed', error: 'empty_reply' }
+      return { dispatched: true, status: 'completed', reply: parsed.text }
     }
     const jobId = dispatched.job_id || dispatched.job?.job_id
     if (!jobId) return { dispatched: false, error: 'missing_job_id' }
@@ -517,11 +548,14 @@ export async function dispatchHarnessTurn(
           if (!rawReply) {
             return { dispatched: true, status: 'failed', jobId, error: 'empty_reply' }
           }
-          const cleaned = extractAgentReplyText(rawReply)
-          if (!cleaned) {
+          const parsed = parseAgentStreamReply(rawReply)
+          if (parsed.error) {
+            return { dispatched: true, status: 'failed', jobId, error: parsed.error }
+          }
+          if (!parsed.text) {
             return { dispatched: true, status: 'failed', jobId, error: 'empty_reply' }
           }
-          return { dispatched: true, status: 'completed', jobId, reply: cleaned }
+          return { dispatched: true, status: 'completed', jobId, reply: parsed.text }
         }
         if (st === 'failed' || st === 'cancelled') {
           return { dispatched: true, status: st, jobId, error: err || 'worker error' }

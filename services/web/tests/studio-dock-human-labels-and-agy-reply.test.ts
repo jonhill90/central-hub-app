@@ -4,7 +4,7 @@ import {
   formatPickedElementHumanLabel,
   isValidReactComponentName,
 } from '@/components/studio/FloatingStudioDock'
-import { extractAgentReplyText } from '@/components/agent-profiles/agyClient'
+import { extractAgentReplyText, parseAgentStreamReply } from '@/components/agent-profiles/agyClient'
 
 describe('Studio Dock human-readable labels', () => {
   it('rejects minified or numeric React component names', () => {
@@ -67,6 +67,17 @@ describe('Studio Dock human-readable labels', () => {
     })
     expect(withComponent).toBe('HealthCard "Platform Health"')
   })
+
+  it('formatPickedElementHumanLabel never leaks text for [REDACTED] vault elements', () => {
+    const label = formatPickedElementHumanLabel({
+      tag: 'div',
+      selector: 'div[data-testid="vault-revealed-value"]',
+      componentName: 'VaultSecret',
+      label: '[REDACTED]',
+      text: '[REDACTED]',
+    })
+    expect(label).toBe('[REDACTED]')
+  })
 })
 
 describe('agy NDJSON reply extraction', () => {
@@ -105,5 +116,24 @@ describe('agy NDJSON reply extraction', () => {
   it('preserves plain text replies containing JSON objects', () => {
     const raw = 'Use this config:\n```json\n{"type":"object","properties":{}}\n```\nThen restart.'
     expect(extractAgentReplyText(raw)).toBe(raw)
+  })
+
+  it('surfaces standalone NDJSON error events as errors', () => {
+    const raw = [
+      '{"event":"init","conversation_id":"abc"}',
+      '{"event":"error","message":"quota exceeded"}',
+    ].join('\n')
+    expect(parseAgentStreamReply(raw).error).toBe('quota exceeded')
+  })
+
+  it('surfaces NDJSON error events even after partial assistant text', () => {
+    const raw = [
+      '{"event":"init","conversation_id":"abc"}',
+      '{"event":"message","message":{"role":"assistant","content":"Working on it..."}}',
+      '{"event":"error","error":{"message":"rate limit hit"}}',
+    ].join('\n')
+    const parsed = parseAgentStreamReply(raw)
+    expect(parsed.error).toBe('rate limit hit')
+    expect(parsed.text).toBe('Working on it...')
   })
 })

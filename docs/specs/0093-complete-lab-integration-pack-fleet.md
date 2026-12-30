@@ -2,7 +2,7 @@
 id: SPEC-0093
 kind: spec
 title: Complete 19-pack lab integration fleet
-status: proposed
+status: accepted
 created: 2026-12-26
 updated: 2026-12-26
 supersedes: []

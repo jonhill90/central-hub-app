@@ -2,7 +2,7 @@
 id: SPEC-0111
 kind: spec
 title: Studio local code edit diff loop and live reality sync
-status: proposed
+status: accepted
 created: 2026-12-27
 updated: 2026-12-27
 supersedes: []

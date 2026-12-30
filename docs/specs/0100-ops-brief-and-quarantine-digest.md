@@ -2,7 +2,7 @@
 id: SPEC-0100
 kind: spec
 title: Ops brief, SQLite FTS5 store, and quarantine digest
-status: proposed
+status: accepted
 created: 2026-12-26
 updated: 2026-12-26
 supersedes: []

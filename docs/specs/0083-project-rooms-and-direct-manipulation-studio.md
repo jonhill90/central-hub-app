@@ -2,7 +2,7 @@
 id: SPEC-0083
 kind: spec
 title: Project rooms, direct-manipulation Studio drag-and-drop and action-gated tutorial HUD
-status: proposed
+status: accepted
 created: 2026-12-12
 updated: 2026-12-12
 supersedes: []

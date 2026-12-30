@@ -2,7 +2,7 @@
 id: SPEC-0088
 kind: spec
 title: Event-driven intake, brain-dump auto-dedupe, speedrun cockpit, effort auto-shifter, and trigger bus
-status: proposed
+status: accepted
 created: 2026-12-26
 updated: 2026-12-26
 supersedes: []

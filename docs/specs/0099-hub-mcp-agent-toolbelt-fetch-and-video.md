@@ -2,7 +2,7 @@
 id: SPEC-0099
 kind: spec
 title: Opt-in 2-tool FOSS agent toolbelt in hub-mcp (fetch_page and watch_video)
-status: proposed
+status: accepted
 created: 2026-12-26
 updated: 2026-12-26
 supersedes: []

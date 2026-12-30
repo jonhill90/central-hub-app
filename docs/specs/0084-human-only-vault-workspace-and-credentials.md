@@ -2,7 +2,7 @@
 id: SPEC-0084
 kind: spec
 title: A human-only reveal, a credentials namespace and the Vault workspace on /connect/guardrails
-status: proposed
+status: accepted
 created: 2026-12-12
 updated: 2026-12-12
 supersedes: []

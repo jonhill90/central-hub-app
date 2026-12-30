@@ -2,7 +2,7 @@
 id: SPEC-0091
 kind: spec
 title: Constrained 5-tool Studio Layout API and local prompt compiler
-status: proposed
+status: accepted
 created: 2026-12-26
 updated: 2026-12-26
 supersedes: []

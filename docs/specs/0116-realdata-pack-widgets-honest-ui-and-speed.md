@@ -2,7 +2,7 @@
 id: SPEC-0116
 kind: spec
 title: Real-data pack widgets honest UI and verification speed
-status: proposed
+status: accepted
 date: 2026-12-27
 created: 2026-12-27
 updated: 2026-12-27

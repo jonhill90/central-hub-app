@@ -2,7 +2,7 @@
 id: SPEC-0128
 kind: spec
 title: Live operator profile page and four-harness rule sync
-status: proposed
+status: accepted
 created: 2026-12-27
 updated: 2026-12-27
 supersedes: []

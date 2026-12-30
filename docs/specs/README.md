@@ -1,6 +1,6 @@
 # Specifications
 
-Index of all `136` specs (`0001`–`0136`): `1` `accepted`, `81` `done`, `54` `proposed`.
+Index of all `136` specs (`0001`–`0136`): `38` `accepted`, `81` `done`, `17` `proposed`.
 
 Generated from each spec's YAML front matter; verify with `python3 scripts/check_doc_facts.py`.
 
@@ -88,57 +88,57 @@ Generated from each spec's YAML front matter; verify with `python3 scripts/check
 | SPEC-0080 | [The MCP gateway forwards to external MCP servers under its policy, /studio's dashboards are kept on the server, and the web app pins Cloudflare's endpoint](0080-mcp-gateway-proxy-studio-persistence-and-cloudflare-ui-pin.md) | `done` |
 | SPEC-0081 | [Native workspace shell, 3-pane self-editor studio, live /work task manager, split-stage /chat, and composable agent profile builder](0081-native-workspace-studio-work-manager-and-agent-profiles.md) | `done` |
 | SPEC-0082 | [Zero-collision multi-agent synergy - workspace leases, handoff packets, central id mint and glossary guard](0082-zero-collision-multi-agent-synergy.md) | `proposed` |
-| SPEC-0083 | [Project rooms, direct-manipulation Studio drag-and-drop and action-gated tutorial HUD](0083-project-rooms-and-direct-manipulation-studio.md) | `proposed` |
-| SPEC-0084 | [A human-only reveal, a credentials namespace and the Vault workspace on /connect/guardrails](0084-human-only-vault-workspace-and-credentials.md) | `proposed` |
-| SPEC-0085 | [Starter Hub single-command Docker runtime and pluggable auth modes](0085-starter-hub-runtime-and-pluggable-auth.md) | `proposed` |
-| SPEC-0086 | [Pluggable MemoryProvider interface and read-only connector assimilation tools](0086-pluggable-memory-provider-and-readonly-connectors.md) | `proposed` |
+| SPEC-0083 | [Project rooms, direct-manipulation Studio drag-and-drop and action-gated tutorial HUD](0083-project-rooms-and-direct-manipulation-studio.md) | `accepted` |
+| SPEC-0084 | [A human-only reveal, a credentials namespace and the Vault workspace on /connect/guardrails](0084-human-only-vault-workspace-and-credentials.md) | `accepted` |
+| SPEC-0085 | [Starter Hub single-command Docker runtime and pluggable auth modes](0085-starter-hub-runtime-and-pluggable-auth.md) | `accepted` |
+| SPEC-0086 | [Pluggable MemoryProvider interface and read-only connector assimilation tools](0086-pluggable-memory-provider-and-readonly-connectors.md) | `accepted` |
 | SPEC-0087 | [Dual-Unlock Integration Pack schema, loader, API, and starter packs](0087-dual-unlock-integration-packs.md) | `proposed` |
-| SPEC-0088 | [Event-driven intake, brain-dump auto-dedupe, speedrun cockpit, effort auto-shifter, and trigger bus](0088-event-driven-intake-speedrun-effort-router-and-trigger-bus.md) | `proposed` |
-| SPEC-0089 | [Live capability manifest, tool mastery runner, passive box scores, and step-timing bottleneck engine](0089-capability-manifest-box-scores-and-step-timing.md) | `proposed` |
-| SPEC-0090 | [Google Antigravity Dual-Unlock Pack and official CLI/ACP/Conversations adapter](0090-antigravity-pack-and-adapter.md) | `proposed` |
-| SPEC-0091 | [Constrained 5-tool Studio Layout API and local prompt compiler](0091-studio-layout-api-and-local-prompt-compiler.md) | `proposed` |
-| SPEC-0092 | [Chrome overlay bridge promotion and live pack widgets feed](0092-chrome-overlay-bridge-and-pack-widgets-feed.md) | `proposed` |
-| SPEC-0093 | [Complete 19-pack lab integration fleet](0093-complete-lab-integration-pack-fleet.md) | `proposed` |
+| SPEC-0088 | [Event-driven intake, brain-dump auto-dedupe, speedrun cockpit, effort auto-shifter, and trigger bus](0088-event-driven-intake-speedrun-effort-router-and-trigger-bus.md) | `accepted` |
+| SPEC-0089 | [Live capability manifest, tool mastery runner, passive box scores, and step-timing bottleneck engine](0089-capability-manifest-box-scores-and-step-timing.md) | `accepted` |
+| SPEC-0090 | [Google Antigravity Dual-Unlock Pack and official CLI/ACP/Conversations adapter](0090-antigravity-pack-and-adapter.md) | `accepted` |
+| SPEC-0091 | [Constrained 5-tool Studio Layout API and local prompt compiler](0091-studio-layout-api-and-local-prompt-compiler.md) | `accepted` |
+| SPEC-0092 | [Chrome overlay bridge promotion and live pack widgets feed](0092-chrome-overlay-bridge-and-pack-widgets-feed.md) | `accepted` |
+| SPEC-0093 | [Complete 19-pack lab integration fleet](0093-complete-lab-integration-pack-fleet.md) | `accepted` |
 | SPEC-0094 | [Agent Profile v2, in-app agy controls, and navigation cleanup](0094-agent-profile-v2-in-app-agy-and-nav-cleanup.md) | `accepted` |
-| SPEC-0095 | [Classroom multi-screen agent wall and inspectable subagent chat feed](0095-multi-screen-wall-and-subagent-chat-feed.md) | `proposed` |
-| SPEC-0096 | [Starter Hub self-migration CLI and declarative pack tech tree](0096-starter-hub-self-migration-and-tech-tree.md) | `proposed` |
+| SPEC-0095 | [Classroom multi-screen agent wall and inspectable subagent chat feed](0095-multi-screen-wall-and-subagent-chat-feed.md) | `accepted` |
+| SPEC-0096 | [Starter Hub self-migration CLI and declarative pack tech tree](0096-starter-hub-self-migration-and-tech-tree.md) | `accepted` |
 | SPEC-0097 | [In-app Studio presets, live pack widget renderer, and theme/density toggles](0097-in-app-studio-presets-and-pack-widget-renderer.md) | `proposed` |
-| SPEC-0098 | [Context-aware dictionary reconciliation, visual hash-lock manifest, tile/table toggle, and centered modals](0098-context-aware-dictionary-visual-lock-and-centered-modals.md) | `proposed` |
-| SPEC-0099 | [Opt-in 2-tool FOSS agent toolbelt in hub-mcp (fetch_page and watch_video)](0099-hub-mcp-agent-toolbelt-fetch-and-video.md) | `proposed` |
-| SPEC-0100 | [Ops brief, SQLite FTS5 store, and quarantine digest](0100-ops-brief-and-quarantine-digest.md) | `proposed` |
-| SPEC-0101 | [Passive real-PR ROTI telemetry](0101-passive-pr-roti-telemetry.md) | `proposed` |
+| SPEC-0098 | [Context-aware dictionary reconciliation, visual hash-lock manifest, tile/table toggle, and centered modals](0098-context-aware-dictionary-visual-lock-and-centered-modals.md) | `accepted` |
+| SPEC-0099 | [Opt-in 2-tool FOSS agent toolbelt in hub-mcp (fetch_page and watch_video)](0099-hub-mcp-agent-toolbelt-fetch-and-video.md) | `accepted` |
+| SPEC-0100 | [Ops brief, SQLite FTS5 store, and quarantine digest](0100-ops-brief-and-quarantine-digest.md) | `accepted` |
+| SPEC-0101 | [Passive real-PR ROTI telemetry](0101-passive-pr-roti-telemetry.md) | `accepted` |
 | SPEC-0102 | [Unified site-wide Studio Mode, 19-pack widgets on every route, and floating bottom dock](0102-unified-site-wide-studio-and-pack-widgets.md) | `proposed` |
 | SPEC-0103 | [Live workstation harness bridge and 19-pack telemetry](0103-live-workstation-harness-bridge-and-pack-telemetry.md) | `proposed` |
 | SPEC-0104 | [Agy ACP bridge fix and taste constraint control surface](0104-agy-acp-bridge-and-taste-constraint-control-surface.md) | `proposed` |
 | SPEC-0105 | [Unified inline widget-grid editor and right widget drawer](0105-unified-inline-widget-grid-editor-and-right-widget-drawer.md) | `proposed` |
-| SPEC-0106 | [Project codex, static architecture guards, and LikeC4 map](0106-project-codex-static-arch-guards-and-likec4-map.md) | `proposed` |
+| SPEC-0106 | [Project codex, static architecture guards, and LikeC4 map](0106-project-codex-static-arch-guards-and-likec4-map.md) | `accepted` |
 | SPEC-0107 | [Single unified editor, signal-first cockpit, and loopback dev lanes](0107-single-unified-editor-signal-cockpit-and-dev-lanes.md) | `proposed` |
-| SPEC-0108 | [Hub-MCP control plane, Rule-of-3 gap loop, single box_exec tool, and live multi-harness telemetry](0108-hub-mcp-control-plane-gap-loop-and-box-exec.md) | `proposed` |
-| SPEC-0109 | [Swappable screen packs, four core slots, and Agent-Box Playwright runtime](0109-swappable-screen-packs-four-core-slots-and-agent-box-playwright.md) | `proposed` |
-| SPEC-0110 | [Deterministic pack admission, stateless wave graphs, and ack replay inbox](0110-deterministic-pack-admission-stateless-graphs-and-ack-replay-inbox.md) | `proposed` |
-| SPEC-0111 | [Studio local code edit diff loop and live reality sync](0111-studio-local-code-edit-diff-loop-and-live-reality-sync.md) | `proposed` |
-| SPEC-0112 | [Durable PG stores, MCP route parity, and executable wave graphs](0112-durable-pg-stores-mcp-route-parity-and-executable-wave-graphs.md) | `proposed` |
-| SPEC-0113 | [Off-mac agent runtimes, 4-mode screens, and declarative pack probes](0113-off-mac-agent-runtimes-4mode-screens-and-declarative-probes.md) | `proposed` |
-| SPEC-0114 | [Self-auditing trust breadcrumbs ledger](0114-self-auditing-trust-breadcrumbs-ledger.md) | `proposed` |
-| SPEC-0115 | [Hub-Brain hybrid semantic recall and radar](0115-hub-brain-hybrid-semantic-recall-and-radar.md) | `proposed` |
-| SPEC-0116 | [Real-data pack widgets honest UI and verification speed](0116-realdata-pack-widgets-honest-ui-and-speed.md) | `proposed` |
+| SPEC-0108 | [Hub-MCP control plane, Rule-of-3 gap loop, single box_exec tool, and live multi-harness telemetry](0108-hub-mcp-control-plane-gap-loop-and-box-exec.md) | `accepted` |
+| SPEC-0109 | [Swappable screen packs, four core slots, and Agent-Box Playwright runtime](0109-swappable-screen-packs-four-core-slots-and-agent-box-playwright.md) | `accepted` |
+| SPEC-0110 | [Deterministic pack admission, stateless wave graphs, and ack replay inbox](0110-deterministic-pack-admission-stateless-graphs-and-ack-replay-inbox.md) | `accepted` |
+| SPEC-0111 | [Studio local code edit diff loop and live reality sync](0111-studio-local-code-edit-diff-loop-and-live-reality-sync.md) | `accepted` |
+| SPEC-0112 | [Durable PG stores, MCP route parity, and executable wave graphs](0112-durable-pg-stores-mcp-route-parity-and-executable-wave-graphs.md) | `accepted` |
+| SPEC-0113 | [Off-mac agent runtimes, 4-mode screens, and declarative pack probes](0113-off-mac-agent-runtimes-4mode-screens-and-declarative-probes.md) | `accepted` |
+| SPEC-0114 | [Self-auditing trust breadcrumbs ledger](0114-self-auditing-trust-breadcrumbs-ledger.md) | `accepted` |
+| SPEC-0115 | [Hub-Brain hybrid semantic recall and radar](0115-hub-brain-hybrid-semantic-recall-and-radar.md) | `accepted` |
+| SPEC-0116 | [Real-data pack widgets honest UI and verification speed](0116-realdata-pack-widgets-honest-ui-and-speed.md) | `accepted` |
 | SPEC-0117 | [Interactive 4-mode screens live triggers visual graphs and pack actions](0117-interactive-4mode-screens-live-triggers-visual-graphs-and-pack-actions.md) | `proposed` |
-| SPEC-0118 | [Cross-harness event bus lean hub-mcp profile taste ontology and transcripts](0118-cross-harness-event-bus-lean-mcp-and-taste-ontology.md) | `proposed` |
+| SPEC-0118 | [Cross-harness event bus lean hub-mcp profile taste ontology and transcripts](0118-cross-harness-event-bus-lean-mcp-and-taste-ontology.md) | `accepted` |
 | SPEC-0119 | [X knowledge distiller tool-output sanitizer affectui traces and ztk compactor](0119-x-radar-sanitizer-and-affectui.md) | `proposed` |
 | SPEC-0120 | [Postgres parity, honest UI surfaces, and dead-code subtraction](0120-pg-parity-honest-ui-and-dead-code-subtraction.md) | `proposed` |
-| SPEC-0121 | [A11 governance, brokered egress secret proxy, passive ROTI collector, and OpenAPI pack forge](0121-a11-governance-brokered-egress-and-pack-forge.md) | `proposed` |
+| SPEC-0121 | [A11 governance, brokered egress secret proxy, passive ROTI collector, and OpenAPI pack forge](0121-a11-governance-brokered-egress-and-pack-forge.md) | `accepted` |
 | SPEC-0122 | [Security and prod hardening for graphs RBAC, emergency-stop honesty, egress, and PG parity](0122-security-prod-hardening-egress-and-pg-x-radar.md) | `proposed` |
 | SPEC-0123 | [Zero-trust audit closure for c1 parity and honest UI](0123-zero-trust-audit-closure-c1-parity-and-honest-ui.md) | `proposed` |
 | SPEC-0124 | [Clock-1 warm RTS dev lane](0124-clock1-warm-rts-dev-lane.md) | `proposed` |
 | SPEC-0125 | [Operator profile rules and atomic idea conservation ledger](0125-operator-rules-and-idea-conservation-ledger.md) | `proposed` |
 | SPEC-0126 | [Remote Studio code edit and live pack probes](0126-remote-studio-code-edit-and-live-pack-probes.md) | `proposed` |
 | SPEC-0127 | [Deterministic Ask-to-Live Runner](0127-deterministic-ask-to-live-runner.md) | `proposed` |
-| SPEC-0128 | [Live operator profile page and four-harness rule sync](0128-live-operator-profile-ui-and-harness-sync.md) | `proposed` |
-| SPEC-0129 | [Categorized integration packs with placeable widget blocks, and one operator profile across web and MCP](0129-categorized-packs-widgets-and-unified-profile.md) | `proposed` |
-| SPEC-0130 | [Universal harness Connect drawer with a brokered 1-click CLI sign-in](0130-universal-harness-connect-drawer.md) | `proposed` |
-| SPEC-0131 | [Profile calibration studio](0131-profile-calibration-studio.md) | `proposed` |
-| SPEC-0132 | [Live parallel Kanban, delivery speed graph and the graphs and loops split](0132-live-kanban-speed-graph-and-graphs-loops-split.md) | `proposed` |
-| SPEC-0133 | [Brain training visual learning studio](0133-brain-training-visual-learning-studio.md) | `proposed` |
-| SPEC-0134 | [Knowledge Navigator taxonomy and actions](0134-knowledge-navigator-taxonomy-and-actions.md) | `proposed` |
-| SPEC-0135 | [Live operator profile wiring and compare](0135-live-operator-profile-wiring-and-compare.md) | `proposed` |
-| SPEC-0136 | [Stitch/Figma visual canvas studio and deterministic publish](0136-stitch-figma-visual-canvas-studio.md) | `proposed` |
+| SPEC-0128 | [Live operator profile page and four-harness rule sync](0128-live-operator-profile-ui-and-harness-sync.md) | `accepted` |
+| SPEC-0129 | [Categorized integration packs with placeable widget blocks, and one operator profile across web and MCP](0129-categorized-packs-widgets-and-unified-profile.md) | `accepted` |
+| SPEC-0130 | [Universal harness Connect drawer with a brokered 1-click CLI sign-in](0130-universal-harness-connect-drawer.md) | `accepted` |
+| SPEC-0131 | [Profile calibration studio](0131-profile-calibration-studio.md) | `accepted` |
+| SPEC-0132 | [Live parallel Kanban, delivery speed graph and the graphs and loops split](0132-live-kanban-speed-graph-and-graphs-loops-split.md) | `accepted` |
+| SPEC-0133 | [Brain training visual learning studio](0133-brain-training-visual-learning-studio.md) | `accepted` |
+| SPEC-0134 | [Knowledge Navigator taxonomy and actions](0134-knowledge-navigator-taxonomy-and-actions.md) | `accepted` |
+| SPEC-0135 | [Live operator profile wiring and compare](0135-live-operator-profile-wiring-and-compare.md) | `accepted` |
+| SPEC-0136 | [Stitch/Figma visual canvas studio and deterministic publish](0136-stitch-figma-visual-canvas-studio.md) | `accepted` |

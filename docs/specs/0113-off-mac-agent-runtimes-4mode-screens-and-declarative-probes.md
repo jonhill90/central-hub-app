@@ -2,7 +2,7 @@
 id: SPEC-0113
 kind: spec
 title: Off-mac agent runtimes, 4-mode screens, and declarative pack probes
-status: proposed
+status: accepted
 date: 2026-12-27
 created: 2026-12-27
 updated: 2026-12-27

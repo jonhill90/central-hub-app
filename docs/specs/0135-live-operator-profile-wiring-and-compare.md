@@ -2,7 +2,7 @@
 id: SPEC-0135
 kind: spec
 title: Live operator profile wiring and compare
-status: proposed
+status: accepted
 created: 2026-12-28
 updated: 2026-12-29
 supersedes: []

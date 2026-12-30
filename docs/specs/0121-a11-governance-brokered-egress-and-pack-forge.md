@@ -2,7 +2,7 @@
 id: SPEC-0121
 kind: spec
 title: A11 governance, brokered egress secret proxy, passive ROTI collector, and OpenAPI pack forge
-status: proposed
+status: accepted
 date: 2026-12-27
 created: 2026-12-27
 updated: 2026-12-27

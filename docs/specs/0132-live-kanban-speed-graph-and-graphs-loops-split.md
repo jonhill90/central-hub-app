@@ -2,7 +2,7 @@
 id: SPEC-0132
 kind: spec
 title: Live parallel Kanban, delivery speed graph and the graphs and loops split
-status: proposed
+status: accepted
 created: 2026-12-28
 updated: 2026-12-28
 supersedes: []

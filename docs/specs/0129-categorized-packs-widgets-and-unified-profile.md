@@ -2,7 +2,7 @@
 id: SPEC-0129
 kind: spec
 title: Categorized integration packs with placeable widget blocks, and one operator profile across web and MCP
-status: proposed
+status: accepted
 created: 2026-12-27
 updated: 2026-12-28
 supersedes: []

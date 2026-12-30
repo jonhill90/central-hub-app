@@ -2,7 +2,7 @@
 id: SPEC-0109
 kind: spec
 title: Swappable screen packs, four core slots, and Agent-Box Playwright runtime
-status: proposed
+status: accepted
 created: 2026-12-27
 updated: 2026-12-27
 supersedes: []

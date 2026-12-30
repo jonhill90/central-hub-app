@@ -2,7 +2,7 @@
 id: SPEC-0136
 kind: spec
 title: Stitch/Figma visual canvas studio and deterministic publish
-status: proposed
+status: accepted
 created: 2026-12-29
 updated: 2026-12-29
 supersedes: []

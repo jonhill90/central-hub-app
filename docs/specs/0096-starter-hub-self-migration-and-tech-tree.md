@@ -2,7 +2,7 @@
 id: SPEC-0096
 kind: spec
 title: Starter Hub self-migration CLI and declarative pack tech tree
-status: proposed
+status: accepted
 created: 2026-12-26
 updated: 2026-12-26
 ---

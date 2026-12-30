@@ -2,7 +2,7 @@
 id: SPEC-0106
 kind: spec
 title: Project codex, static architecture guards, and LikeC4 map
-status: proposed
+status: accepted
 created: 2026-12-27
 updated: 2026-12-27
 supersedes: []

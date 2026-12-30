@@ -2,7 +2,7 @@
 id: SPEC-0110
 kind: spec
 title: Deterministic pack admission, stateless wave graphs, and ack replay inbox
-status: proposed
+status: accepted
 created: 2026-12-27
 updated: 2026-12-27
 supersedes: []

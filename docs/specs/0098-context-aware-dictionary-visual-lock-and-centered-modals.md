@@ -2,7 +2,7 @@
 id: SPEC-0098
 kind: spec
 title: Context-aware dictionary reconciliation, visual hash-lock manifest, tile/table toggle, and centered modals
-status: proposed
+status: accepted
 created: 2026-12-26
 updated: 2026-12-26
 supersedes: []

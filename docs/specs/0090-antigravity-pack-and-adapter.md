@@ -2,7 +2,7 @@
 id: SPEC-0090
 kind: spec
 title: Google Antigravity Dual-Unlock Pack and official CLI/ACP/Conversations adapter
-status: proposed
+status: accepted
 created: 2026-12-26
 updated: 2026-12-26
 supersedes: []

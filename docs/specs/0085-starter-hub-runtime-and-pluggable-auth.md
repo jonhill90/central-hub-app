@@ -2,7 +2,7 @@
 id: SPEC-0085
 kind: spec
 title: Starter Hub single-command Docker runtime and pluggable auth modes
-status: proposed
+status: accepted
 created: 2026-12-26
 updated: 2026-12-26
 supersedes: []

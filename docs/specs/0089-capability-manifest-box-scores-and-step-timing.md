@@ -2,7 +2,7 @@
 id: SPEC-0089
 kind: spec
 title: Live capability manifest, tool mastery runner, passive box scores, and step-timing bottleneck engine
-status: proposed
+status: accepted
 created: 2026-12-26
 updated: 2026-12-26
 supersedes: []

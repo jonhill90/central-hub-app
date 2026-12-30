@@ -2,7 +2,7 @@
 id: SPEC-0108
 kind: spec
 title: Hub-MCP control plane, Rule-of-3 gap loop, single box_exec tool, and live multi-harness telemetry
-status: proposed
+status: accepted
 created: 2026-12-27
 updated: 2026-12-27
 supersedes: []

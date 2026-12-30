@@ -2,7 +2,7 @@
 id: SPEC-0133
 kind: spec
 title: Brain training visual learning studio
-status: proposed
+status: accepted
 created: 2026-12-28
 updated: 2026-12-28
 supersedes: []

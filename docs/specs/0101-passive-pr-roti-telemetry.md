@@ -2,7 +2,7 @@
 id: SPEC-0101
 kind: spec
 title: Passive real-PR ROTI telemetry
-status: proposed
+status: accepted
 created: 2026-12-26
 updated: 2026-12-26
 supersedes: []

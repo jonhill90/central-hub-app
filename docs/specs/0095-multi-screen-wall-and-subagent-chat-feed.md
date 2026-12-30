@@ -2,7 +2,7 @@
 id: SPEC-0095
 kind: spec
 title: Classroom multi-screen agent wall and inspectable subagent chat feed
-status: proposed
+status: accepted
 created: 2026-12-26
 updated: 2026-12-26
 ---

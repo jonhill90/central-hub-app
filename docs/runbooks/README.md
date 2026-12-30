@@ -8,7 +8,7 @@ A runbook is living: it is edited in place, and git keeps the history. No hostna
 
 | Runbook | Service | Covers (as of 2026-12-23) | Mode | Status |
 |---|---|---|---|---|
-| [Build and test the web app](build-and-test-web.md) | `services/web` | Lint, Vitest (incl. `/signals?view=graph` Execution Graph, Vault, ASK-25), PostgreSQL 16 reader tests, Next.js standalone build, `105`-op OpenAPI contract tests, OIDC & SSR menu checks, container image | manual | draft |
+| [Build and test the web app](build-and-test-web.md) | `services/web` | Lint, Vitest (incl. `/signals?view=graph` Execution Graph, Vault, ASK-25), PostgreSQL 16 reader tests, Next.js standalone build, `106`-op OpenAPI contract tests, OIDC & SSR menu checks, container image | manual | draft |
 | [Run and test hub-mcp](run-and-test-mcp.md) | `services/mcp` | `uv.lock` & hash-verified `requirements.txt`, `pytest` (PostgreSQL 16, `39`-tool default inventory, verified OIDC actor attribution, opt-in `synergy`, `code_graph_*`, and `memory_*` bridges) | manual | draft |
 | [Run and test loop-engine](run-and-test-loop-engine.md) | `services/loop-engine` | `uv.lock` & hash-verified `requirements.txt`, `pytest` (PostgreSQL 16, verified actor & `--mcp-token-env`, signals `depends_on`/`done_gate`, synergy/glossary), `19` bundled graphs validation & dry-run, cross-service `e2e` | manual | draft |
 | [Connect a harness to hub-mcp](connect-harnesses-to-hub-mcp.md) | `services/mcp` | Static `client_id="hub-mcp"` OAuth & `mcp-remote` setup, verified OIDC actor rules, opt-in tool groups (`46` on c1 with synergy), and read-proof receipts across agent front ends | manual | draft |

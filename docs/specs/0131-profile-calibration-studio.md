@@ -2,7 +2,7 @@
 id: SPEC-0131
 kind: spec
 title: Profile calibration studio
-status: proposed
+status: accepted
 created: 2026-12-28
 updated: 2026-12-28
 supersedes: []

@@ -2,7 +2,7 @@
 id: SPEC-0092
 kind: spec
 title: Chrome overlay bridge promotion and live pack widgets feed
-status: proposed
+status: accepted
 created: 2026-12-26
 updated: 2026-12-26
 supersedes: []

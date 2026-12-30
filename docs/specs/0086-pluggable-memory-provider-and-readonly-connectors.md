@@ -2,7 +2,7 @@
 id: SPEC-0086
 kind: spec
 title: Pluggable MemoryProvider interface and read-only connector assimilation tools
-status: proposed
+status: accepted
 created: 2026-12-26
 updated: 2026-12-26
 supersedes: []

@@ -2,7 +2,7 @@
 id: SPEC-0114
 kind: spec
 title: Self-auditing trust breadcrumbs ledger
-status: proposed
+status: accepted
 date: 2026-12-27
 created: 2026-12-27
 updated: 2026-12-27

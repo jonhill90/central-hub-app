@@ -2,7 +2,7 @@
 id: SPEC-0130
 kind: spec
 title: Universal harness Connect drawer with a brokered 1-click CLI sign-in
-status: proposed
+status: accepted
 created: 2026-12-27
 updated: 2026-12-27
 supersedes: []
